@@ -46,7 +46,7 @@ class WarningLogger:
         try:
             time_str = datetime.fromtimestamp(current_time).strftime("%d/%m/%Y %H:%M:%S")
             with open(self.text_log_file, "a", encoding="utf-8") as f:
-                f.write(f"[{time_str}] [HE THONG] Đạt 5 mức cảnh báo vàng -> Nâng cấp CẢNH BÁO ĐỎ và RESET biến đếm về 0.\n")
+                f.write(f"[{time_str}] [HE THONG] Đạt 5 mức cảnh báo vàng -> Nâng cấp CẢNH BÁO CAM (80/100) và RESET biến đếm về 0.\n")
         except Exception:
             pass
 
@@ -84,7 +84,13 @@ class WarningLogger:
 
         # 2. Ghi nhật ký vào file TXT trực quan dễ xem
         try:
-            type_label = "CANH BAO VANG" if warning_type.upper() == "YELLOW" else "CANH BAO DO"
+            w_type = warning_type.upper()
+            if w_type == "YELLOW":
+                type_label = "CANH BAO VANG"
+            elif w_type == "ORANGE":
+                type_label = "CANH BAO CAM"
+            else:
+                type_label = "CANH BAO DO"
             with open(self.text_log_file, "a", encoding="utf-8") as f:
                 f.write(f"[{time_str}] [{type_label}] Diem: {score}/100 | Ly do: {reason}\n")
         except Exception as e:
@@ -194,6 +200,12 @@ def generate_sound():
         tts2 = gTTS(van_ban_buon_ngu, lang='vi')
         tts2.save("canh_bao_buon_ngu.mp3")
         print("Thành công! Đã tạo file canh_bao_buon_ngu.mp3")
+
+        # Tạo file âm thanh giọng nói nhắc nhở nhẹ nhàng khi Cảnh Báo Cam (5 lần vàng)
+        van_ban_nhac_nho = "Bạn có dấu hiệu mệt mỏi rồi, tỉnh táo lên nhé!"
+        tts3 = gTTS(van_ban_nhac_nho, lang='vi')
+        tts3.save("nhac_nho_tap_trung.mp3")
+        print("Thành công! Đã tạo file nhac_nho_tap_trung.mp3")
     except Exception as e:
         print(f"Không thể tạo âm thanh gTTS: {e}")
 

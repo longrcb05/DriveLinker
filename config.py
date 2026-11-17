@@ -109,19 +109,34 @@ class Config:
 
 
     # ==========================================================
-    # 7. WARNING LEVELS - PHÂN CẤP CẢNH BÁO
+    # 7. WARNING LEVELS - PHÂN CẤP CẢNH BÁO (4 MỨC: XANH, VÀNG, CAM, ĐỎ)
     # ==========================================================
 
-    WARNING_LEVEL_1 = 30             # Điểm từ 30 đến dưới 60: cảnh báo mức 1
-    WARNING_LEVEL_2 = 60             # Điểm từ 60 đến dưới 85: cảnh báo mức 2 (Cảnh báo vàng)
-    WARNING_LEVEL_3 = 85             # Điểm từ 85 trở lên: cảnh báo mức 3 (Cảnh báo đỏ / nguy hiểm)
+    # 4 MỨC ĐIỀU KHIỂN DUY NHẤT:
+    # 1. XANH (Normal): Điểm < 60 - Tỉnh táo, an toàn (Màu Xanh lá)
+    # 2. VÀNG (Warning): 60 <= Điểm < 80 - Chớp mắt chậm, ngáp sâu (Màu Vàng - KHÔNG còi)
+    # 3. CAM (Orange): Điểm = 80 - Tích lũy 5 Cảnh báo Vàng (Màu Cam - Phát giọng nói cảnh báo)
+    # 4. ĐỎ (Danger): Điểm = 100 - Ngủ gật >= 1.5s, gục đầu nhắm mắt >= 0.7s (Màu Đỏ - Hú còi khẩn cấp)
 
+    WARNING_LEVEL_YELLOW = 60        # Ngưỡng bắt đầu Cảnh báo Vàng (60đ)
+    WARNING_LEVEL_ORANGE = 80        # Ngưỡng bắt đầu Cảnh báo Cam (80đ)
+    WARNING_LEVEL_RED = 100          # Ngưỡng Cảnh báo Đỏ khẩn cấp (100đ)
+
+    # Các hằng số tương thích ngược
+    WARNING_LEVEL_1 = 60             # Mức chuyển sang Vàng (60đ)
+    WARNING_LEVEL_2 = 80             # Mức chuyển sang Cam (80đ)
+    WARNING_LEVEL_3 = 100            # Mức chuyển sang Đỏ (100đ)
+
+    SCORE_ORANGE = 80                # Điểm số khi kích hoạt Cảnh báo Cam (80/100)
     YELLOW_WARNING_WINDOW = 600.0    # Cửa sổ theo dõi cảnh báo vàng: 10 phút (600 giây)
-    YELLOW_TO_RED_COUNT = 5          # 5 cảnh báo vàng trong 10 phút sẽ tương đương cảnh báo đỏ và phát âm thanh
+    YELLOW_TO_ORANGE_COUNT = 5       # 5 cảnh báo vàng trong 10 phút sẽ tương đương Cảnh Báo Cam (80/100đ)
+    YELLOW_TO_RED_COUNT = 5          # Alias giữ tương thích ngược
     WARNING_LOG_FILE = "canh_bao_log.json" # File lưu dữ liệu cảnh báo (JSON)
     WARNING_TEXT_LOG_FILE = "canh_bao_log.txt" # File text nhật ký cảnh báo trực quan
-    DROWSY_VOICE_FILE = "canh_bao_buon_ngu.mp3" # File âm thanh giọng nói khi đạt 5 cảnh báo vàng
-    DROWSY_VOICE_DURATION = 6.5      # Thời lượng phát giọng nói nhắc nhở buồn ngủ (sau 5 cảnh báo vàng)
+    ORANGE_VOICE_FILE = "nhac_nho_tap_trung.mp3" # File âm thanh giọng nói nhắc nhở nhẹ nhàng khi Cảnh báo Cam
+    DROWSY_VOICE_FILE = "nhac_nho_tap_trung.mp3" # Alias tương thích ngược
+    ORANGE_VOICE_DURATION = 4.5      # Thời lượng phát giọng nói nhắc nhở (sau khi kết thúc sẽ reset điểm về 0)
+    DROWSY_VOICE_DURATION = 4.5      # Alias tương thích ngược
 
     WARNING_CONFIRM_TIME = 1.0       # Điểm vượt ngưỡng liên tục 1 giây mới xác nhận cảnh báo thông thường
     WARNING_REPEAT_INTERVAL = 5.0    # Nếu nguy cơ vẫn tồn tại, nhắc lại cảnh báo sau 5 giây (thay vì 10s)
@@ -156,3 +171,17 @@ class Config:
     ENABLE_LOGGING = True            # Bật chức năng ghi nhật ký hoạt động của AI
     LOG_EVENTS = True                # Lưu sự kiện: nhắm mắt, ngáp, gục đầu, cảnh báo...
     SAVE_RAW_VIDEO = False           # Mặc định không lưu video gốc để bảo vệ riêng tư
+
+
+    # ==========================================================
+    # 10. VEHICLE INFO - THÔNG TIN XE & LÁI XE (Hiển thị trên ảnh bằng chứng)
+    # ==========================================================
+
+    BIEN_SO_XE    = "51F-123.45"     # Biển số xe (chỉnh theo xe thực tế)
+    DINH_VI       = "Chưa có GPS"    # Vị trí định vị (cập nhật thủ công hoặc từ module GPS)
+    TOC_DO        = "0 km/h"         # Tốc độ hiện tại (cập nhật từ OBD hoặc GPS nếu có)
+
+    # Thư mục con lưu ảnh phân loại theo mức cảnh báo
+    EVIDENCE_DIR_VANG = "bang_chung/CanhBaoVang"
+    EVIDENCE_DIR_CAM  = "bang_chung/CanhBaoCam"
+    EVIDENCE_DIR_DO   = "bang_chung/CanhBaoDo"

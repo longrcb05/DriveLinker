@@ -51,8 +51,8 @@ class FatigueManager:
                 text_log_file=Config.WARNING_TEXT_LOG_FILE
             )
 
-        self.is_yellow_red_alert = False # cờ đánh dấu trạng thái Cảnh Báo Đỏ do tích lũy 5 cảnh báo vàng
-        self.yellow_red_alert_start_time = 0.0 # mốc thời gian kích hoạt Cảnh Báo Đỏ (5 vàng -> đỏ)
+        self.is_orange_alert = False # cờ đánh dấu trạng thái Cảnh Báo Cam do tích lũy 5 cảnh báo vàng
+        self.orange_alert_start_time = 0.0 # mốc thời gian kích hoạt Cảnh Báo Cam (5 vàng -> cam 80đ)
         self.slow_blink_until = 0.0 # mốc thời gian giữ hiển thị cảnh báo vàng chớp mắt chậm
 
         # cơ chế giảm điểm (decay) thời gian thực
@@ -61,37 +61,58 @@ class FatigueManager:
         self.last_decay_time = now
 
     @property
+    def is_yellow_red_alert(self):
+        """Thuộc tính tương thích ngược cho cờ cảnh báo tích lũy vàng."""
+        return self.is_orange_alert
+
+    @is_yellow_red_alert.setter
+    def is_yellow_red_alert(self, value):
+        self.is_orange_alert = value
+
+    @property
+    def yellow_red_alert_start_time(self):
+        return self.orange_alert_start_time
+
+    @yellow_red_alert_start_time.setter
+    def yellow_red_alert_start_time(self, value):
+        self.orange_alert_start_time = value
+
+    @property
     def is_active_hazard(self):
         """Trả về True nếu ngay tại thời điểm này tài xế đang ngủ gật hoặc đang gục đầu nhắm mắt."""
         return self.is_sleeping or self.is_active_head_drop
 
-    def _check_and_trigger_yellow_to_red(self, current_time):
+    def _check_and_trigger_yellow_to_orange(self, current_time):
         """
         QUY TẮC:
-        1. 5 cảnh báo vàng trong 10p tương đương cảnh báo đỏ và phát âm thanh.
+        1. 5 cảnh báo vàng trong 10p tương đương CẢNH BÁO CAM (80/100 điểm) và phát giọng nói.
         2. Sau khi đạt 5 mức cảnh báo vàng thì sẽ reset biến đếm đó về 0.
         """
+        threshold = getattr(Config, 'YELLOW_TO_ORANGE_COUNT', getattr(Config, 'YELLOW_TO_RED_COUNT', 5))
         count = self.warning_logger.count_yellow_warnings_in_window(
             window_seconds=Config.YELLOW_WARNING_WINDOW,
             current_time=current_time
         )
-        if count >= Config.YELLOW_TO_RED_COUNT:
-            self.is_yellow_red_alert = True
-            self.yellow_red_alert_start_time = current_time
-            self.score = 100
-            self.violation_reason = f"CANH BAO DO (DAT {count} LAN VANG/10P)"
+        if count >= threshold:
+            self.is_orange_alert = True
+            self.orange_alert_start_time = current_time
+            self.score = getattr(Config, 'SCORE_ORANGE', 80)
+            self.violation_reason = f"CANH BAO CAM (DAT {count} LAN VANG/10P)"
 
-            # Ghi nhận cảnh báo đỏ vào file cảnh báo
+            # Ghi nhận cảnh báo cam vào file cảnh báo
             self.warning_logger.log_warning(
-                warning_type="RED",
-                score=100,
+                warning_type="ORANGE",
+                score=self.score,
                 reason=self.violation_reason,
                 timestamp=current_time
             )
-            print(f"🚨 [CẢNH BÁO ĐỎ] Đã đạt {count} mức cảnh báo vàng! Phát giọng nói nhắc nhở buồn ngủ.")
+            print(f"🟠 [CẢNH BÁO CAM] Đã đạt {count} mức cảnh báo vàng! Điểm: {self.score}/100. Phát giọng nói nhắc nhở buồn ngủ.")
 
             # Sau khi đạt 5 cảnh báo vàng: RESET BIẾN ĐẾM ĐÓ VỀ 0
             self.warning_logger.reset_yellow_counter(current_time)
+
+    # Alias giữ tương thích ngược
+    _check_and_trigger_yellow_to_red = _check_and_trigger_yellow_to_orange
 
     @property
     def is_driver_alert(self):
@@ -100,7 +121,7 @@ class FatigueManager:
         - Mắt mở bình thường (không nhắm, không ngủ gật)
         - Miệng bình thường (không ngáp, không đang há miệng ngáp)
         - Đầu ở tư thế bình thường (không cúi, không gục đầu)
-        - Không đang trong đợt cảnh báo đỏ do tích lũy 5 cảnh báo vàng
+        - Không đang trong đợt cảnh báo cam do tích lũy 5 cảnh báo vàng
         """
         return (
             not self.is_eye_closed and
@@ -109,7 +130,7 @@ class FatigueManager:
             self.yawn_candidate_start == 0 and
             not self.is_head_dropped and
             not self.is_active_head_drop and
-            not self.is_yellow_red_alert
+            not self.is_orange_alert
         )
 
     def _reset_score_if_alert(self):
@@ -216,8 +237,8 @@ class FatigueManager:
             )
             print(f"⚠️ [Cảnh Báo Vàng] Đã ghi nhận CHỚP MẮT CHẬM ({duration:.2f}s) vào file cảnh báo. Điểm: {self.score}")
 
-            # Kiểm tra: nếu đạt đủ 5 cảnh báo vàng -> kích hoạt Cảnh Báo Đỏ và reset biến đếm
-            self._check_and_trigger_yellow_to_red(current_time)
+            # Kiểm tra: nếu đạt đủ 5 cảnh báo vàng -> kích hoạt Cảnh Báo Cam (80/100) và reset biến đếm
+            self._check_and_trigger_yellow_to_orange(current_time)
 
     def update_mouth(self, mar, current_time=None):
         """
@@ -265,8 +286,8 @@ class FatigueManager:
                     )
                     print(f"⚠️ [Cảnh Báo Vàng] Đã ghi nhận NGÁP SÂU >= {yawn_mar_threshold} trên {yawn_time_threshold}s vào file cảnh báo. Điểm: {self.score}")
 
-                    # Kiểm tra: nếu đạt đủ 5 cảnh báo vàng -> kích hoạt Cảnh Báo Đỏ và reset biến đếm
-                    self._check_and_trigger_yellow_to_red(current_time)
+                    # Kiểm tra: nếu đạt đủ 5 cảnh báo vàng -> kích hoạt Cảnh Báo Cam (80/100) và reset biến đếm
+                    self._check_and_trigger_yellow_to_orange(current_time)
 
         # Tài xế đã ngậm miệng lại (MAR < ngưỡng Config)
         else:
@@ -274,12 +295,14 @@ class FatigueManager:
             self.is_yawning = False
             self.yawn_candidate_start = 0
             self.yawn_warning_logged = False
-            self.is_yellow_red_alert = False
+            if not self.is_orange_alert:
+                self.is_yellow_red_alert = False
 
             if was_yawning_event:
-                # TÀI XẾ ĐÃ NGẬM MIỆNG TỈNH TÁO: Lập tức trở về 0đ!
-                self.violation_reason = ""
-                self._reset_score_if_alert()
+                # Nếu không đang trong đợt Cảnh Báo Cam thì giải tỏa về 0đ (nếu đang Cam thì đợi đọc xong giọng nói)
+                if not self.is_orange_alert:
+                    self.violation_reason = ""
+                    self._reset_score_if_alert()
             elif self.violation_reason.startswith("DANG NGAP"):
                 self.violation_reason = ""
                 self._reset_score_if_alert()
@@ -407,65 +430,75 @@ class FatigueManager:
 
     def get_status(self, current_time=None):
         """
-        Xác định trạng thái và cấp độ cảnh báo:
+        Xác định trạng thái và cấp độ cảnh báo (ĐÚNG 4 MỨC DUY NHẤT: ĐỎ, CAM, VÀNG, XANH):
         QUY TẮC CỐT LÕI:
-        1. CẢNH BÁO VÀNG KHÔNG CẦN PHÁT ÂM THANH (should_alert = False).
-        2. CHỈ CẢNH BÁO ĐỎ MỚI PHÁT ÂM THANH (should_alert = True khi status == 'Danger').
-        3. Sau khi đạt 5 mức cảnh báo vàng thì kích hoạt Cảnh Báo Đỏ và reset biến đếm.
-        4. Mỗi lần tỉnh táo: điểm lập tức trở về 0đ.
+        1. ĐỎ (Danger): Điểm 100, Màu Đỏ (0, 0, 255) - Ngủ gật (>= 1.5s), gục đầu nhắm mắt (>= 0.7s) -> HÚ CÒI KHẨN CẤP.
+        2. CAM (Orange): Điểm 80, Màu Cam (0, 165, 255) - 5 Cảnh báo Vàng = 1 Cảnh báo Cam (80/100) -> PHÁT GIỌNG NÓI NHẮC NHỞ.
+        3. VÀNG (Warning): Điểm 60-79, Màu Vàng (0, 255, 255) - Ngáp sâu >= 3s, chớp mắt chậm -> KHÔNG PHÁT ÂM THANH.
+        4. XANH (Normal): Điểm < 60, Màu Xanh lá (0, 255, 0) - Tỉnh táo, an toàn -> KHÔNG PHÁT ÂM THANH.
+        5. Mỗi lần tỉnh táo: điểm lập tức trở về 0đ.
         """
         if current_time is None:
             current_time = time.time()
 
-        # Tự động giải tỏa Cảnh Báo Đỏ sau khi còi hú đủ thời gian (ALERT_MAX_DURATION) hoặc đọc xong giọng nói và tài xế đã tỉnh táo
-        if self.is_yellow_red_alert:
-            alert_max_dur = getattr(Config, 'DROWSY_VOICE_DURATION', getattr(Config, 'ALERT_MAX_DURATION', 3.0))
-            if (current_time - self.yellow_red_alert_start_time) >= alert_max_dur:
-                if not self.is_active_hazard and not self.is_yawning:
-                    self.is_yellow_red_alert = False
-                    self.score = 0
-                    self.violation_reason = ""
+        # Tự động giải tỏa Cảnh Báo Cam sau khi kết thúc giọng nói: RESET TOÀN BỘ ĐIỂM PHẠT VỀ 0
+        if self.is_orange_alert:
+            voice_dur = getattr(Config, 'ORANGE_VOICE_DURATION', getattr(Config, 'DROWSY_VOICE_DURATION', 6.3))
+            if (current_time - self.orange_alert_start_time) >= voice_dur:
+                if not self.is_active_hazard:
+                    self.reset_all_penalties()
 
         # Đảm bảo điểm số luôn trong khoảng 0-100
         self.score = max(Config.SCORE_MIN, min(Config.SCORE_MAX, self.score))
 
-        # Kiểm tra trạng thái Cảnh Báo Đỏ (Danger):
-        # 1. Đang ngủ gật (nhắm mắt >= 1.5s) hoặc gục đầu nhắm mắt (>= 2.0s)
-        # 2. Đang trong đợt Cảnh Báo Đỏ do đạt 5 cảnh báo vàng (is_yellow_red_alert)
-        # 3. Điểm số vượt ngưỡng nguy hiểm (score >= WARNING_LEVEL_3, tức >= 85)
-        is_danger_alert = (
-            self.is_active_hazard or
-            self.is_yellow_red_alert or
-            self.score >= Config.WARNING_LEVEL_3
-        )
-
+        # 1. CẢNH BÁO ĐỎ (Danger / Red): Điểm 100
+        is_danger_alert = self.is_active_hazard or (self.score >= 100)
         if is_danger_alert:
-            # CHỈ CẢNH BÁO ĐỎ MỚI PHÁT ÂM THANH:
             status = "Danger"
-            color = (0, 0, 255) # Đỏ
-            should_alert = True
+            color = (0, 0, 255) # Đỏ BGR
+            should_alert = True # Hú còi khẩn cấp
             return status, color, should_alert, self.violation_reason
 
-        # QUY TẮC: CẢNH BÁO VÀNG (hoặc Normal/Tired) TUYỆT ĐỐI KHÔNG PHÁT ÂM THANH:
-        should_alert = False
+        # 2. CẢNH BÁO CAM (Orange): Điểm 80 (5 Cảnh báo Vàng = 1 Cảnh báo Cam 80/100)
+        is_orange_alert = self.is_orange_alert or (80 <= self.score < 100)
+        if is_orange_alert:
+            status = "Orange"
+            color = (0, 165, 255) # Cam BGR (B=0, G=165, R=255)
+            should_alert = True # Kích hoạt phát giọng nói nhắc nhở
+            return status, color, should_alert, self.violation_reason
 
-        if self.score < Config.WARNING_LEVEL_1:
-            return "Normal", (0, 255, 0), should_alert, self.violation_reason
-        elif self.score < Config.WARNING_LEVEL_2:
-            return "Tired", (0, 255, 255), should_alert, self.violation_reason
-        else:
-            # Mức điểm từ WARNING_LEVEL_2 (60đ) đến dưới WARNING_LEVEL_3 (85đ): Cảnh Báo Vàng
-            # Ví dụ: ngáp sâu trên 3s = 60đ, chớp mắt chậm = 60đ
-            # Màu Vàng: (0, 255, 255) trong OpenCV BGR
-            # KHÔNG PHÁT ÂM THANH: should_alert = False
-            return "Warning", (0, 255, 255), should_alert, self.violation_reason
+        # 3. CẢNH BÁO VÀNG (Warning / Yellow): Điểm 60-79 (Ngáp sâu, chớp mắt chậm)
+        if self.score >= 60:
+            status = "Warning"
+            color = (0, 255, 255) # Vàng BGR
+            should_alert = False # Tuyệt đối không phát âm thanh
+            return status, color, should_alert, self.violation_reason
+
+        # 4. XANH (Normal / Green): Điểm < 60
+        status = "Normal"
+        color = (0, 255, 0) # Xanh lá BGR
+        should_alert = False # Không phát âm thanh
+        return status, color, should_alert, self.violation_reason
+
+    def reset_all_penalties(self):
+        """Reset toàn bộ điểm phạt và trạng thái về 0 sau khi kết thúc giọng nói nhắc nhở."""
+        self.score = 0
+        self.violation_reason = ""
+        self.is_orange_alert = False
+        self.orange_alert_start_time = 0.0
+        self.slow_blink_count = 0
+        self.slow_blink_until = 0.0
+        self.confirmed_yawns = []
+        self.is_yawning = False
+        self.yawn_candidate_start = 0
+        self.yawn_warning_logged = False
 
     def reset(self):
         """Reset trạng thái và điểm về 0 khi kết thúc hoàn toàn phiên vi phạm."""
         self.score = 0
         self.violation_reason = ""
-        self.is_yellow_red_alert = False
-        self.yellow_red_alert_start_time = 0.0
+        self.is_orange_alert = False
+        self.orange_alert_start_time = 0.0
         self.slow_blink_until = 0.0
 
         self.eye_closed_time = 0

@@ -246,10 +246,10 @@ def test_face_lost_does_not_accumulate_into_sleep(temp_warning_logger):
     assert fm.is_active_hazard is False
 
 
-def test_5_yellow_warnings_triggers_red_alert_and_resets_counter(temp_warning_logger):
+def test_5_yellow_warnings_triggers_orange_alert_and_resets_counter(temp_warning_logger):
     """
-    QUY TẮC:
-    1. Trong 10p, 5 cảnh báo vàng sẽ tương đương cảnh báo đỏ và phát âm thanh.
+    QUY TẮC MỚI:
+    1. Trong 10p, 5 cảnh báo vàng sẽ bằng 1 CẢNH BÁO CAM (80/100 điểm) và phát giọng nói cảnh báo.
     2. Sau khi đạt 5 mức cảnh báo vàng thì sẽ RESET biến đếm đó về 0.
     """
     fm = FatigueManager(warning_logger=temp_warning_logger)
@@ -265,6 +265,7 @@ def test_5_yellow_warnings_triggers_red_alert_and_resets_counter(temp_warning_lo
         # Cảnh báo vàng: không phát âm thanh
         status, color, should_alert, reason = fm.get_status(current_time=t_yawn + 3.1)
         assert status == "Warning"
+        assert color == (0, 255, 255)
         assert should_alert is False
 
         # Ngậm miệng lại -> tỉnh táo về 0đ
@@ -279,19 +280,62 @@ def test_5_yellow_warnings_triggers_red_alert_and_resets_counter(temp_warning_lo
     fm.update_mouth(mar_val, current_time=t_5)
     fm.update_mouth(mar_val, current_time=t_5 + 3.1)
 
-    # ĐÁNH GIÁ 1: Đạt 5 cảnh báo vàng -> NÂNG CẤP THÀNH CẢNH BÁO ĐỎ VÀ PHÁT ÂM THANH!
+    # ĐÁNH GIÁ 1: Đạt 5 cảnh báo vàng -> NÂNG CẤP THÀNH CẢNH BÁO CAM (80/100đ) VÀ PHÁT ÂM THANH!
     status, color, should_alert, reason = fm.get_status(current_time=t_5 + 3.1)
-    assert status == "Danger"  # Cảnh báo Đỏ!
-    assert color == (0, 0, 255)  # Màu Đỏ!
-    assert should_alert is True  # Chỉ Cảnh Báo Đỏ mới phát âm thanh!
-    assert "CANH BAO DO" in reason
+    assert status == "Orange"  # Cảnh báo Cam!
+    assert color == (0, 165, 255)  # Màu Cam trong OpenCV BGR!
+    assert fm.score == 80  # Điểm chính xác là 80/100!
+    assert should_alert is True  # Kích hoạt phát giọng nói nhắc nhở!
+    assert "CANH BAO CAM" in reason
 
     # ĐÁNH GIÁ 2: SAU KHI ĐẠT 5 CẢNH BÁO VÀNG -> BIẾN ĐẾM ĐÃ ĐƯỢC RESET VỀ 0!
     current_yellow_count = temp_warning_logger.count_yellow_warnings_in_window(window_seconds=600.0, current_time=t_5 + 3.1)
     assert current_yellow_count == 0  # Biến đếm đã reset về 0 hoàn hảo!
 
-    # ĐÁNH GIÁ 3: Cờ is_yellow_red_alert được kích hoạt để phát giọng nói cảnh báo buồn ngủ
-    assert fm.is_yellow_red_alert is True
+    # ĐÁNH GIÁ 3: Cờ is_orange_alert được kích hoạt để phát giọng nói cảnh báo buồn ngủ
+    assert fm.is_orange_alert is True
+
+    # ĐÁNH GIÁ 4: SAU KHI KẾT THÚC GIỌNG NÓI NHẮC NHỞ -> RESET LẠI TOÀN BỘ ĐIỂM PHẠT VỀ 0!
+    voice_dur = getattr(Config, 'ORANGE_VOICE_DURATION', 6.3)
+    status_after, color_after, should_alert_after, _ = fm.get_status(current_time=t_5 + 3.1 + voice_dur + 0.1)
+    assert fm.score == 0  # Toàn bộ điểm phạt đã được reset về 0!
+    assert status_after == "Normal"  # Trở lại trạng thái Xanh (Normal)
+    assert color_after == (0, 255, 0)
+    assert should_alert_after is False
+    assert fm.is_orange_alert is False
+
+
+def test_four_warning_levels_strictly_defined(temp_warning_logger):
+    """KIỂM TRA HỆ THỐNG: Đúng 4 mức cảnh báo Xanh, Vàng, Cam, Đỏ."""
+    fm = FatigueManager(warning_logger=temp_warning_logger)
+
+    # 1. Mức XANH (Normal): Điểm < 60
+    fm.score = 25
+    st, col, alert, _ = fm.get_status()
+    assert st == "Normal"
+    assert col == (0, 255, 0)
+    assert alert is False
+
+    # 2. Mức VÀNG (Warning): 60 <= Điểm < 80
+    fm.score = 60
+    st, col, alert, _ = fm.get_status()
+    assert st == "Warning"
+    assert col == (0, 255, 255)
+    assert alert is False
+
+    # 3. Mức CAM (Orange): 80 <= Điểm < 100
+    fm.score = 80
+    st, col, alert, _ = fm.get_status()
+    assert st == "Orange"
+    assert col == (0, 165, 255)
+    assert alert is True
+
+    # 4. Mức ĐỎ (Danger): Điểm = 100
+    fm.score = 100
+    st, col, alert, _ = fm.get_status()
+    assert st == "Danger"
+    assert col == (0, 0, 255)
+    assert alert is True
 
 
 def test_slow_blink_holds_warning_and_normal_blink_clears(temp_warning_logger):

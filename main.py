@@ -22,11 +22,81 @@ from config import Config
 from fatigue_manager import FatigueManager
 from utils import calculate_ear, calculate_mar, calculate_head_pitch
 
-# thiết lập thư mục lưu bằng chứng 
+# ============================================================
+# Thiết lập 3 thư mục phân loại bằng chứng theo mức cảnh báo
+# ============================================================
 EVIDENCE_DIR = "bang_chung"
-if not os.path.exists(EVIDENCE_DIR): # kiểm tra xem ổ cứng đã có thư mục này chưa 
-    os.makedirs(EVIDENCE_DIR) # nếu chưa sẽ tạo để tránh lỗi khi lưu 
-    print(f"Đã tạo thư mục lưu ảnh: {EVIDENCE_DIR}")
+EVIDENCE_DIR_VANG = getattr(Config, 'EVIDENCE_DIR_VANG', "bang_chung/CanhBaoVang")
+EVIDENCE_DIR_CAM  = getattr(Config, 'EVIDENCE_DIR_CAM',  "bang_chung/CanhBaoCam")
+EVIDENCE_DIR_DO   = getattr(Config, 'EVIDENCE_DIR_DO',   "bang_chung/CanhBaoDo")
+
+for _d in [EVIDENCE_DIR, EVIDENCE_DIR_VANG, EVIDENCE_DIR_CAM, EVIDENCE_DIR_DO]:
+    if not os.path.exists(_d):
+        os.makedirs(_d)
+        print(f"Đã tạo thư mục: {_d}")
+
+
+def _chup_anh_bang_chung(frame, reason_text, warning_level, timestamp_str, display_time):
+    """
+    Chụp và lưu ảnh bằng chứng vào đúng thư mục theo mức cảnh báo.
+    Overlay nhiều dòng thông tin để tránh mất chữ.
+
+    warning_level: 'Warning' | 'Orange' | 'Danger'
+    """
+    # 1. Chọn thư mục đích theo mức cảnh báo
+    if warning_level == "Warning":
+        save_dir  = EVIDENCE_DIR_VANG
+        level_lbl = "VANG"
+        lbl_color = (0, 255, 255)   # Vàng (BGR)
+    elif warning_level == "Orange":
+        save_dir  = EVIDENCE_DIR_CAM
+        level_lbl = "CAM"
+        lbl_color = (0, 165, 255)   # Cam
+    else:                            # Danger hoặc mặc định
+        save_dir  = EVIDENCE_DIR_DO
+        level_lbl = "DO"
+        lbl_color = (0, 0, 255)     # Đỏ
+
+    # 2. Lấy thông tin xe từ Config
+    bien_so  = getattr(Config, 'BIEN_SO_XE', 'N/A')
+    dinh_vi  = getattr(Config, 'DINH_VI',    'N/A')
+    toc_do   = getattr(Config, 'TOC_DO',     'N/A')
+
+    # 3. Danh sách các dòng chú thích sẽ in lên ảnh
+    lines = [
+        f"MUC CANH BAO : {level_lbl}",
+        f"VI PHAM      : {reason_text}",
+        f"THOI GIAN    : {display_time}",
+        f"BIEN SO XE   : {bien_so}",
+        f"TOC DO       : {toc_do}",
+        f"DINH VI      : {dinh_vi}",
+    ]
+
+    # 4. Vẽ nền mờ phía trên để chữ luôn dễ đọc
+    evidence_frame = frame.copy()
+    font      = cv2.FONT_HERSHEY_SIMPLEX
+    font_scale = 0.55
+    thickness  = 1
+    line_height = 24          # khoảng cách giữa các dòng (pixel)
+    padding    = 8
+    block_h    = line_height * len(lines) + padding * 2
+
+    overlay = evidence_frame.copy()
+    cv2.rectangle(overlay, (0, 0), (evidence_frame.shape[1], block_h), (0, 0, 0), -1)
+    cv2.addWeighted(overlay, 0.55, evidence_frame, 0.45, 0, evidence_frame)
+
+    # 5. In từng dòng lên ảnh
+    for i, line in enumerate(lines):
+        y = padding + line_height * i + 16
+        # Dòng đầu (mức cảnh báo) dùng màu riêng; các dòng còn lại dùng trắng
+        color = lbl_color if i == 0 else (255, 255, 255)
+        cv2.putText(evidence_frame, line, (8, y), font, font_scale, color, thickness, cv2.LINE_AA)
+
+    # 6. Lưu file
+    safe_name = reason_text.replace(" ", "_").replace("/", "_").replace("(", "").replace(")", "")
+    img_path  = os.path.join(save_dir, f"{level_lbl}_{safe_name}_{timestamp_str}.jpg")
+    cv2.imwrite(img_path, evidence_frame)
+    return img_path
 
 # 3. main
 if __name__ == "__main__":
@@ -43,10 +113,10 @@ if __name__ == "__main__":
         except Exception:
             face_missing_sound = None
 
-        # Nạp âm thanh giọng nói cảnh báo tích lũy 5 cảnh báo vàng
+        # Nạp âm thanh giọng nói nhắc nhở nhẹ nhàng khi Cảnh Báo Cam (5 lần vàng)
         try:
-            drowsy_voice_file = getattr(Config, 'DROWSY_VOICE_FILE', 'canh_bao_buon_ngu.mp3')
-            drowsy_voice_sound = pygame.mixer.Sound(drowsy_voice_file)
+            orange_voice_file = getattr(Config, 'ORANGE_VOICE_FILE', getattr(Config, 'DROWSY_VOICE_FILE', 'nhac_nho_tap_trung.mp3'))
+            drowsy_voice_sound = pygame.mixer.Sound(orange_voice_file)
         except Exception:
             drowsy_voice_sound = None
 
@@ -79,6 +149,7 @@ if __name__ == "__main__":
     last_alert_stop_time = 0
     last_evidence_time = 0
     last_evidence_reason = ""
+    prev_status = "Normal"          # Theo dõi trạng thái khung hình trước để phát hiện chuyển cấp
     last_face_seen_time = time.time()
     is_face_missing_alerting = False
     last_face_missing_sound_time = 0
@@ -183,8 +254,8 @@ if __name__ == "__main__":
             if is_alerting:
                 alert_elapsed = current_loop_time - alert_start_time
 
-                # Nếu đang phát giọng nói 5 cảnh báo vàng mà tài xế đột nhiên ngủ gật/gục đầu -> ưu tiên còi hú khẩn cấp
-                if alert_reason_type == "YELLOW_RED_VOICE" and fatigue_manager.is_active_hazard:
+                # Nếu đang phát giọng nói Cảnh Báo Cam mà tài xế đột nhiên ngủ gật/gục đầu -> ưu tiên còi hú khẩn cấp
+                if alert_reason_type == "ORANGE_VOICE" and fatigue_manager.is_active_hazard:
                     if HAS_PYGAME and drowsy_voice_sound:
                         drowsy_voice_sound.stop()
                     alert_reason_type = "EMERGENCY"
@@ -200,23 +271,53 @@ if __name__ == "__main__":
                     if (not fatigue_manager.is_yawning) or (alert_elapsed >= Config.YAWN_ALERT_DURATION):
                         dismiss_alert = True
                 
-                # Nếu là cảnh báo giọng nói 5 cảnh báo vàng: kết thúc khi đọc xong hoặc tài xế đã tỉnh táo
-                elif alert_reason_type == "YELLOW_RED_VOICE":
-                    voice_dur = getattr(Config, 'DROWSY_VOICE_DURATION', 6.5)
-                    if alert_elapsed >= voice_dur or (not fatigue_manager.is_yellow_red_alert and not fatigue_manager.is_active_hazard):
+                # Nếu là Cảnh Báo Cam (giọng nói nhắc nhở): kết thúc khi đọc xong giọng nói -> RESET TOÀN BỘ ĐIỂM PHẠT
+                elif alert_reason_type == "ORANGE_VOICE":
+                    voice_dur = getattr(Config, 'ORANGE_VOICE_DURATION', getattr(Config, 'DROWSY_VOICE_DURATION', 6.3))
+                    if alert_elapsed >= voice_dur or (not fatigue_manager.is_orange_alert and not fatigue_manager.is_active_hazard):
                         dismiss_alert = True
+                        # Sau khi kết thúc giọng nói: reset lại toàn bộ điểm phạt về 0
+                        fatigue_manager.reset_all_penalties()
+                        print("✅ [CẢNH BÁO CAM] Đã kết thúc giọng nói nhắc nhở -> Reset toàn bộ điểm phạt về 0đ!")
 
-                # Nếu là cảnh báo nguy cấp (ngủ gật / gục đầu / đỏ): TÀI XẾ ĐÃ TỈNH TÁO (MỞ MẮT, NGẬM MIỆNG, NGẨNG ĐẦU)
+                # Nếu là giọng nói nhắc nhở sau cảnh báo đỏ (POST_RED_VOICE):
+                elif alert_reason_type == "POST_RED_VOICE":
+                    if fatigue_manager.is_active_hazard:
+                        # Nếu tài xế buồn ngủ lại -> lập tức ngắt giọng nói, hú còi khẩn cấp
+                        if HAS_PYGAME and drowsy_voice_sound:
+                            drowsy_voice_sound.stop()
+                        alert_reason_type = "EMERGENCY"
+                        alert_start_time = current_loop_time
+                        if HAS_PYGAME and alert_sound:
+                            alert_sound.play(-1)
+                    else:
+                        voice_dur = getattr(Config, 'ORANGE_VOICE_DURATION', getattr(Config, 'DROWSY_VOICE_DURATION', 6.3))
+                        if alert_elapsed >= voice_dur:
+                            dismiss_alert = True
+                            fatigue_manager.reset_all_penalties()
+                            print("✅ [HẬU CẢNH BÁO ĐỎ] Đã kết thúc giọng nói nhắc nhở -> Reset toàn bộ điểm phạt về 0đ!")
+
+                # Nếu là Cảnh Báo Đỏ khẩn cấp (ngủ gật / gục đầu):
                 elif alert_reason_type == "EMERGENCY":
-                    if not fatigue_manager.is_active_hazard and not fatigue_manager.is_yawning and status != "Danger":
-                        dismiss_alert = True
-                
-                # Trường hợp thông thường nếu không còn ở mức Danger
-                elif not should_alert:
-                    dismiss_alert = True
+                    # Tài xế đã tỉnh táo (mở mắt, ngẩng đầu) HOẶC còi đã kêu đủ thời gian tối đa (3s)
+                    siren_dismiss = (not fatigue_manager.is_active_hazard and not fatigue_manager.is_yawning and status != "Danger") or (alert_elapsed >= Config.ALERT_MAX_DURATION)
+                    if siren_dismiss:
+                        # 1. Cơ chế TẮT CÒI VẪN GIỮ NGUYÊN: tắt còi ngay lập tức khi mở mắt/ngẩng đầu
+                        if HAS_PYGAME and alert_sound:
+                            alert_sound.stop()
+                        print("✅ Còi hú báo động đỏ đã dừng (Tài xế đã mở mắt / ngẩng đầu).")
 
-                # Hết thời gian cảnh báo tối đa mỗi đợt cho còi hú (ALERT_MAX_DURATION = 3s)
-                if alert_reason_type == "EMERGENCY" and alert_elapsed >= Config.ALERT_MAX_DURATION:
+                        # 2. Bổ sung thêm giọng nói nhắc nhở nhẹ nhàng như cảnh báo cam
+                        if not fatigue_manager.is_active_hazard and HAS_PYGAME and drowsy_voice_sound:
+                            alert_reason_type = "POST_RED_VOICE"
+                            alert_start_time = current_loop_time
+                            drowsy_voice_sound.play(0)
+                            print("📢 [HẬU CẢNH BÁO ĐỎ] Bổ sung giọng nói nhắc nhở nhẹ nhàng: 'Bạn có dấu hiệu mệt mỏi rồi, tỉnh táo lên nhé!'")
+                        else:
+                            dismiss_alert = True
+                
+                # Trường hợp thông thường nếu không còn ở mức Danger / Orange
+                elif not should_alert:
                     dismiss_alert = True
 
                 if dismiss_alert:
@@ -231,23 +332,23 @@ if __name__ == "__main__":
 
             else:
                 # --- ĐIỀU KIỆN 2: BẮT ĐẦU CẢNH BÁO MỚI ---
-                # Nguy cấp (ngủ gật >= 1.5s, gục đầu >= 0.7s hoặc Đỏ do 5 cảnh báo vàng): BÁO ĐỘNG NGAY LẬP TỨC
-                is_emergency_event = fatigue_manager.is_active_hazard or (status == "Danger")
+                # Nguy cấp (ngủ gật >= 1.5s, gục đầu >= 0.7s) hoặc Cam (do 5 cảnh báo vàng): BÁO ĐỘNG NGAY
+                is_emergency_event = fatigue_manager.is_active_hazard or (status in ["Danger", "Orange"])
                 can_alert = is_emergency_event or (current_loop_time - last_alert_stop_time >= Config.ALERT_COOLDOWN)
                 if should_alert and can_alert:
                     is_alerting = True
                     alert_start_time = current_loop_time
 
-                    # 1. Nếu do tích lũy 5 cảnh báo vàng -> Đọc thông báo giọng nói tiếng Việt
-                    if fatigue_manager.is_yellow_red_alert:
-                        alert_reason_type = "YELLOW_RED_VOICE"
+                    # 1. CẢNH BÁO CAM (5 cảnh báo vàng) -> Đọc giọng nói nhắc nhở nhẹ nhàng
+                    if status == "Orange" or fatigue_manager.is_orange_alert:
+                        alert_reason_type = "ORANGE_VOICE"
                         if HAS_PYGAME and drowsy_voice_sound:
                             drowsy_voice_sound.play(0)
-                            print("📢 CẢNH BÁO GIỌNG NÓI (5 Cảnh báo vàng): Cảnh báo! Tài xế có dấu hiệu buồn ngủ, vui lòng giữ tỉnh táo!")
+                            print("📢 [CẢNH BÁO CAM] Phát giọng nói nhắc nhở: 'Bạn có dấu hiệu mệt mỏi rồi, tỉnh táo lên nhé!'")
                         elif HAS_PYGAME and alert_sound:
                             alert_sound.play(-1) # Fallback nếu không có file mp3
 
-                    # 2. Nếu do ngủ gật / gục đầu trực tiếp -> Còi hú báo động khẩn cấp
+                    # 2. CẢNH BÁO ĐỎ (ngủ gật / gục đầu trực tiếp) -> Còi hú báo động khẩn cấp
                     elif fatigue_manager.is_active_hazard or status == "Danger":
                         alert_reason_type = "EMERGENCY"
                         if HAS_PYGAME and alert_sound:
@@ -263,23 +364,29 @@ if __name__ == "__main__":
                         if HAS_PYGAME and alert_sound:
                             alert_sound.play(0)
 
-                    # === chụp ảnh bằng chứng (chống chụp lặp cho cùng một lỗi trong 10s) ===
-                    reason_text = violation_reason if violation_reason else "BUON NGU"
-                    if (reason_text != last_evidence_reason) or (current_loop_time - last_evidence_time >= 10.0):
-                        timestamp = time.strftime("%Y%m%d_%H%M%S")
-                        display_time = time.strftime("%d/%m/%Y %H:%M:%S")
-                        evidence_frame = display_frame.copy()
-                        alert_text = f"VI PHAM: {reason_text} - {display_time}"
-                        
-                        cv2.putText(evidence_frame, alert_text, (10, 30), 
-                                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
-                        
-                        safe_reason_name = reason_text.replace(" ", "_").replace("/", "_").replace("(", "").replace(")", "")
-                        img_path = os.path.join(EVIDENCE_DIR, f"{safe_reason_name}_{timestamp}.jpg")
-                        cv2.imwrite(img_path, evidence_frame)
-                        last_evidence_reason = reason_text
-                        last_evidence_time = current_loop_time
-                        print(f"📸 ĐÃ CHỤP ẢNH BẰNG CHỨNG [{reason_text}]: {img_path}")
+            # === Chụp ảnh bằng chứng: CHỈ chụp đúng 1 lần tại thời điểm VI PHẠM ĐƯỢC XÁC NHẬN ===
+            # Điều kiện: status vừa chuyển cấp lên Warning/Orange/Danger (không chụp lặp lại khi đang giữ trạng thái)
+            status_just_escalated = (
+                status in ("Warning", "Orange", "Danger") and
+                status != prev_status and
+                violation_reason
+            )
+            if status_just_escalated:
+                timestamp_str = time.strftime("%Y%m%d_%H%M%S")
+                display_time  = time.strftime("%d/%m/%Y %H:%M:%S")
+                img_path = _chup_anh_bang_chung(
+                    frame         = display_frame,
+                    reason_text   = violation_reason,
+                    warning_level = status,
+                    timestamp_str = timestamp_str,
+                    display_time  = display_time,
+                )
+                last_evidence_reason = violation_reason
+                last_evidence_time   = current_loop_time
+                print(f"📸 ĐÃ CHỤP ẢNH BẰNG CHỨNG [{status}] [{violation_reason}]: {img_path}")
+
+            # Lưu lại trạng thái hiện tại để so sánh frame tiếp theo
+            prev_status = status
 
             # 4. Vẽ thông số điểm và trạng thái lên display_frame
             cv2.putText(display_frame, f"Score: {fatigue_manager.score}/100", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, color, 2)
@@ -303,8 +410,9 @@ if __name__ == "__main__":
                 window_seconds=Config.YELLOW_WARNING_WINDOW,
                 current_time=current_loop_time
             )
-            yellow_ui_color = (0, 0, 255) if yellow_count_10m >= Config.YELLOW_TO_RED_COUNT else (0, 255, 255)
-            cv2.putText(display_frame, f"Canh bao vang (10p): {yellow_count_10m}/{Config.YELLOW_TO_RED_COUNT}", 
+            yellow_threshold = getattr(Config, 'YELLOW_TO_ORANGE_COUNT', getattr(Config, 'YELLOW_TO_RED_COUNT', 5))
+            yellow_ui_color = (0, 165, 255) if yellow_count_10m >= yellow_threshold else (0, 255, 255)
+            cv2.putText(display_frame, f"Canh bao vang (10p): {yellow_count_10m}/{yellow_threshold}", 
                         (20, 215), cv2.FONT_HERSHEY_SIMPLEX, 0.55, yellow_ui_color, 1)
             
             cv2.imshow("DriveLinker Edge AI", display_frame)
