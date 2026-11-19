@@ -44,14 +44,14 @@ class Config:
 
 
     # ==========================================================
-    # 3. MOUTH DETECTION - NHẬN DIỆN MIỆNG VÀ NGÁP (CHỈ CÒN NGÁP SÂU)
+    # 3. MOUTH DETECTION - NHẬN DIỆN MIỆNG VÀ NGÁP (NGÁP NHẸ & NGÁP SÂU)
     # ==========================================================
 
-    MAR_LIGHT_YAWN = 0.70            # MAR >= 0.70: ngưỡng xác định miệng mở ở mức ngáp sâu
-    MAR_DEEP_YAWN = 0.70             # Đồng bộ ngưỡng ngáp sâu (không còn ngáp nhẹ)
-    YAWN_CONFIRM_TIME = 3.00         # Ngáp ở mức >= 0.70 kéo dài trên 3 giây mới bị tính điểm phạt
-    LIGHT_YAWN_MIN_TIME = 3.00       # Đồng bộ thời gian xác nhận ngáp: 3.0 giây
-    DEEP_YAWN_TIME = 3.00            # Hành vi ngáp kéo dài trên 3 giây
+    MAR_LIGHT_YAWN = 0.70            # MAR >= 0.70: ngưỡng xác định miệng mở ở mức ngáp nhẹ
+    MAR_DEEP_YAWN = 0.85             # MAR >= 0.85: ngưỡng xác định miệng mở ở mức ngáp sâu
+    LIGHT_YAWN_MIN_TIME = 1.50       # Ngáp nhẹ: kéo dài liên tục từ 1.5 giây
+    DEEP_YAWN_TIME = 3.00            # Ngáp sâu: kéo dài liên tục từ 3.0 giây
+    YAWN_CONFIRM_TIME = 1.50         # Thời gian tối thiểu xác nhận ngáp: 1.5 giây (cho ngáp nhẹ)
 
     YAWN_COUNT_WINDOW = 600.0        # Theo dõi tổng số lần ngáp trong 600 giây (10 phút)
     YAWN_REPEAT_WARNING = 5          # Ngáp ít nhất 5 lần trong 600 giây: cảnh báo liên tục
@@ -94,9 +94,9 @@ class Config:
     SCORE_MIN = 0                    # Điểm buồn ngủ thấp nhất là 0
     SCORE_MAX = 100                  # Điểm buồn ngủ cao nhất là 100
 
-    SCORE_YAWN = 60                  # Khi ngáp ở mức 0.70 trên 3s thì bị tính 60 điểm (cảnh báo vàng)
-    SCORE_LIGHT_YAWN = 60            # Đồng bộ điểm ngáp: 60 điểm
-    SCORE_DEEP_YAWN = 60             # Đồng bộ điểm ngáp: 60 điểm
+    SCORE_YAWN = 60                  # Điểm ngáp mặc định: 60 điểm (cảnh báo vàng)
+    SCORE_LIGHT_YAWN = 60            # Điểm ngáp nhẹ: 60 điểm (cảnh báo vàng)
+    SCORE_DEEP_YAWN = 80             # Điểm ngáp sâu: 80 điểm (cảnh báo cam)
 
     SCORE_SLOW_BLINK = 60            # Chớp mắt chậm tính là 60 điểm (tương đương cảnh báo vàng)
     SCORE_REPEATED_YAWN = 15         # Cộng thêm 15 điểm khi đạt điều kiện ngáp lặp lại

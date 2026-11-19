@@ -26,9 +26,13 @@ class FatigueManager:
         # miệng
         self.yawn_start_time = 0 # lưu lại thời gian khi tài xế há miệng to
         self.yawn_candidate_start = 0 # mốc thời gian bắt đầu vượt ngưỡng để lọc nhiễu
-        self.is_yawning = False # đánh dấu đang trong một đợt ngáp hợp lệ (đã đủ 3s)
+        self.is_yawning = False # đánh dấu đang trong một đợt ngáp hợp lệ (đã đủ 1.5s ngáp nhẹ hoặc 3s ngáp sâu)
+        self.is_deep_yawn = False # cờ đánh dấu ngáp sâu (MAR >= 0.85 và thời gian >= 3.0s -> CẢNH BÁO CAM)
+        self.yawn_max_mar = 0.0 # lưu MAR lớn nhất ghi nhận được trong đợt ngáp hiện tại
         self.yawn_alert_triggered = False # cờ chống lặp cảnh báo ngáp bất tận
-        self.yawn_warning_logged = False # cờ đảm bảo chỉ ghi 1 lần cảnh báo vàng cho mỗi đợt ngáp
+        self.yawn_warning_logged = False
+        self.deep_yawn_warning_logged = False # cờ đảm bảo chỉ ghi 1 lần cảnh báo vàng cho mỗi đợt ngáp
+        self.deep_yawn_warning_logged = False # cờ đảm bảo chỉ ghi 1 lần cảnh báo cam cho mỗi đợt ngáp sâu
         self.confirmed_yawns = [] # danh sách timestamps các lần ngáp đã xác nhận trong 120s
         self.last_yawn_time = 0 # lưu lại mốc thời gian ngáp cuối cùng 
 
@@ -242,12 +246,12 @@ class FatigueManager:
 
     def update_mouth(self, mar, current_time=None):
         """
-        Cơ chế ngáp: CHỈ CÒN NGÁP SÂU, KHÔNG CÒN NGÁP NHẸ (Đồng bộ theo Config).
-        1. Khi ngáp ở mức MAR >= ngưỡng trong Config (ví dụ 0.70) trên thời gian Config (3s):
-           xác nhận NGAP SAU và bị tính điểm (60đ - Cảnh báo vàng).
-           Trong lúc há miệng chưa đủ thời gian: hiển thị DANG NGAP ({elapsed:.1f}s), chưa bị tính điểm phạt.
-        2. Mỗi lần ngậm miệng tỉnh táo: lập tức trở về 0đ.
-        3. Ghi nhận sự kiện cảnh báo vàng vào file cảnh báo để theo dõi giới hạn 10 phút.
+        Cơ chế ngáp 2 mức: NGÁP NHẸ và NGÁP SÂU.
+        1. Ngáp nhẹ: MAR >= 0.70 kéo dài liên tục >= 1.5s -> Cảnh báo Vàng (60đ), ghi nhận 'NGAP NHE (x.xs)'.
+        2. Ngáp sâu: MAR >= 0.85 kéo dài liên tục >= 3.0s -> Cảnh báo Vàng (60đ), ghi nhận 'NGAP SAU (x.xs)'.
+        3. Dưới 1.5s: hiển thị DANG NGAP ({elapsed:.1f}s), chưa bị tính điểm phạt.
+        4. Mỗi lần ngậm miệng tỉnh táo (MAR < 0.70): lập tức trở về 0đ.
+        5. Ghi nhận sự kiện cảnh báo vàng vào file cảnh báo để theo dõi giới hạn 10 phút.
         """
         if current_time is None:
             current_time = time.time()
@@ -255,46 +259,81 @@ class FatigueManager:
         self.confirmed_yawns = [t for t in self.confirmed_yawns if (current_time - t) <= Config.YAWN_COUNT_WINDOW]
 
         # Đồng bộ các ngưỡng từ Config
-        yawn_mar_threshold = getattr(Config, 'MAR_LIGHT_YAWN', getattr(Config, 'MAR_DEEP_YAWN', 0.70))
-        yawn_time_threshold = getattr(Config, 'YAWN_CONFIRM_TIME', getattr(Config, 'DEEP_YAWN_TIME', 3.00))
-        yawn_score_value = getattr(Config, 'SCORE_YAWN', getattr(Config, 'SCORE_LIGHT_YAWN', getattr(Config, 'SCORE_DEEP_YAWN', 60)))
+        mar_light = getattr(Config, 'MAR_LIGHT_YAWN', 0.70)
+        mar_deep = getattr(Config, 'MAR_DEEP_YAWN', 0.85)
+        time_light = getattr(Config, 'LIGHT_YAWN_MIN_TIME', getattr(Config, 'YAWN_CONFIRM_TIME', 1.50))
+        time_deep = getattr(Config, 'DEEP_YAWN_TIME', 3.00)
+        score_light = getattr(Config, 'SCORE_LIGHT_YAWN', getattr(Config, 'SCORE_YAWN', 60))
+        score_deep = getattr(Config, 'SCORE_DEEP_YAWN', getattr(Config, 'SCORE_YAWN', 60))
 
-        # Kiểm tra miệng mở ở mức ngáp sâu (MAR >= ngưỡng Config)
-        if mar >= yawn_mar_threshold:
+        # Kiểm tra miệng mở từ mức ngáp nhẹ trở lên (MAR >= 0.70)
+        if mar >= mar_light:
             if self.yawn_candidate_start == 0:
                 self.yawn_candidate_start = current_time
+                self.yawn_max_mar = mar
+            else:
+                self.yawn_max_mar = max(self.yawn_max_mar, mar)
+
             elapsed = current_time - self.yawn_candidate_start
             
-            if elapsed < yawn_time_threshold:
-                # Há miệng dưới thời gian quy định (ví dụ 3 giây): hiển thị tiến trình, CHƯA BỊ TÍNH ĐIỂM
+            if elapsed < time_light:
+                # Há miệng dưới 1.5 giây: hiển thị tiến trình, CHƯA BỊ TÍNH ĐIỂM
                 self.violation_reason = f"DANG NGAP ({elapsed:.1f}s)"
             else:
-                # Ngáp sâu vượt ngưỡng thời gian: BỊ TÍNH ĐIỂM (NGÁP SÂU)
+                # Đã đạt từ 1.5s trở lên: XÁC NHẬN NGÁP
                 self.is_yawning = True
-                self.score = max(self.score, yawn_score_value)
-                self.violation_reason = f"NGAP SAU ({elapsed:.1f}s)"
 
-                # Ghi nhận cảnh báo vàng vào file cảnh báo (chỉ ghi 1 lần cho đợt ngáp này)
-                if not self.yawn_warning_logged:
-                    self.yawn_warning_logged = True
-                    self.confirmed_yawns.append(current_time)
-                    self.warning_logger.log_warning(
-                        warning_type="YELLOW",
-                        score=self.score,
-                        reason=f"NGAP SAU ({elapsed:.1f}s)",
-                        timestamp=current_time
-                    )
-                    print(f"⚠️ [Cảnh Báo Vàng] Đã ghi nhận NGÁP SÂU >= {yawn_mar_threshold} trên {yawn_time_threshold}s vào file cảnh báo. Điểm: {self.score}")
+                # Kiểm tra điều kiện NGÁP SÂU (thời gian >= 3.0s VÀ (MAR >= 0.85 hoặc đã từng đạt >= 0.85 trong đợt ngáp))
+                is_deep = (elapsed >= time_deep and (mar >= mar_deep or self.yawn_max_mar >= mar_deep)) or self.is_deep_yawn
 
-                    # Kiểm tra: nếu đạt đủ 5 cảnh báo vàng -> kích hoạt Cảnh Báo Cam (80/100) và reset biến đếm
-                    self._check_and_trigger_yellow_to_orange(current_time)
+                if is_deep:
+                    self.is_deep_yawn = True
+                    self.is_orange_alert = True
+                    if self.orange_alert_start_time == 0.0:
+                        self.orange_alert_start_time = current_time
+                    self.score = max(self.score, score_deep)
+                    self.violation_reason = f"NGAP SAU ({elapsed:.1f}s)"
 
-        # Tài xế đã ngậm miệng lại (MAR < ngưỡng Config)
+                    # Ghi nhận cảnh báo cam vào file cảnh báo (chỉ ghi 1 lần cho đợt ngáp sâu này)
+                    if not self.deep_yawn_warning_logged:
+                        self.deep_yawn_warning_logged = True
+                        self.yawn_warning_logged = True  # Đã nâng lên cam thì khóa cờ vàng
+                        self.confirmed_yawns.append(current_time)
+                        self.warning_logger.log_warning(
+                            warning_type="ORANGE",
+                            score=self.score,
+                            reason=self.violation_reason,
+                            timestamp=current_time
+                        )
+                        print(f"🟠 [CẢNH BÁO CAM] Phát hiện NGÁP SÂU >= {mar_deep} trên {time_deep}s! Điểm: {self.score}/100. Kích hoạt Cảnh Báo Cam.")
+                else:
+                    self.score = max(self.score, score_light)
+                    self.violation_reason = f"NGAP NHE ({elapsed:.1f}s)"
+
+                    # Ghi nhận cảnh báo vàng vào file cảnh báo (chỉ ghi 1 lần cho đợt ngáp nhẹ này)
+                    if not self.yawn_warning_logged:
+                        self.yawn_warning_logged = True
+                        self.confirmed_yawns.append(current_time)
+                        self.warning_logger.log_warning(
+                            warning_type="YELLOW",
+                            score=self.score,
+                            reason=self.violation_reason,
+                            timestamp=current_time
+                        )
+                        print(f"⚠️ [Cảnh Báo Vàng] Đã ghi nhận NGÁP NHẸ vào file cảnh báo. Điểm: {self.score}")
+
+                        # Kiểm tra: nếu đạt đủ 5 cảnh báo vàng -> kích hoạt Cảnh Báo Cam (80/100) và reset biến đếm
+                        self._check_and_trigger_yellow_to_orange(current_time)
+
+        # Tài xế đã ngậm miệng lại (MAR < 0.70)
         else:
             was_yawning_event = self.is_yawning or (self.yawn_candidate_start > 0)
             self.is_yawning = False
+            self.is_deep_yawn = False
             self.yawn_candidate_start = 0
+            self.yawn_max_mar = 0.0
             self.yawn_warning_logged = False
+            self.deep_yawn_warning_logged = False
             if not self.is_orange_alert:
                 self.is_yellow_red_alert = False
 
@@ -401,8 +440,11 @@ class FatigueManager:
         self.eye_closed_time = 0
         self.is_eye_closed = False
         self.yawn_candidate_start = 0
+        self.yawn_max_mar = 0.0
         self.is_yawning = False
+        self.is_deep_yawn = False
         self.yawn_warning_logged = False
+        self.deep_yawn_warning_logged = False
         self.sleep_warning_logged = False
         self.head_drop_warning_logged = False
         self.is_yellow_red_alert = False
@@ -446,7 +488,7 @@ class FatigueManager:
             voice_dur = getattr(Config, 'ORANGE_VOICE_DURATION', getattr(Config, 'DROWSY_VOICE_DURATION', 6.3))
             if (current_time - self.orange_alert_start_time) >= voice_dur:
                 if not self.is_active_hazard:
-                    self.reset_all_penalties()
+                    self.reset_all_penalties(current_time)
 
         # Đảm bảo điểm số luôn trong khoảng 0-100
         self.score = max(Config.SCORE_MIN, min(Config.SCORE_MAX, self.score))
@@ -480,8 +522,13 @@ class FatigueManager:
         should_alert = False # Không phát âm thanh
         return status, color, should_alert, self.violation_reason
 
-    def reset_all_penalties(self):
-        """Reset toàn bộ điểm phạt và trạng thái về 0 sau khi kết thúc giọng nói nhắc nhở."""
+    def reset_all_penalties(self, current_time=None):
+        """
+        Reset toàn bộ điểm phạt và trạng thái về 0 sau khi kết thúc cảnh báo Cam hoặc Đỏ.
+        QUY TẮC MỚI: Sau khi cảnh báo Cam và Đỏ xong thì cộng dồn của cảnh báo vàng cũng sẽ reset theo!
+        """
+        if current_time is None:
+            current_time = time.time()
         self.score = 0
         self.violation_reason = ""
         self.is_orange_alert = False
@@ -490,11 +537,20 @@ class FatigueManager:
         self.slow_blink_until = 0.0
         self.confirmed_yawns = []
         self.is_yawning = False
+        self.is_deep_yawn = False
         self.yawn_candidate_start = 0
+        self.yawn_max_mar = 0.0
         self.yawn_warning_logged = False
+        self.deep_yawn_warning_logged = False
 
-    def reset(self):
+        # Reset cộng dồn cảnh báo vàng trong warning_logger về 0
+        if self.warning_logger is not None:
+            self.warning_logger.reset_yellow_counter(current_time, reason="Hoàn tất Cảnh Báo Cam/Đỏ")
+
+    def reset(self, current_time=None):
         """Reset trạng thái và điểm về 0 khi kết thúc hoàn toàn phiên vi phạm."""
+        if current_time is None:
+            current_time = time.time()
         self.score = 0
         self.violation_reason = ""
         self.is_orange_alert = False
@@ -508,9 +564,12 @@ class FatigueManager:
         
         self.yawn_start_time = 0
         self.yawn_candidate_start = 0
+        self.yawn_max_mar = 0.0
         self.is_yawning = False
+        self.is_deep_yawn = False
         self.yawn_alert_triggered = False
         self.yawn_warning_logged = False
+        self.deep_yawn_warning_logged = False
         self.confirmed_yawns = []
         self.last_yawn_time = 0
         
@@ -520,3 +579,7 @@ class FatigueManager:
         self.is_active_head_drop = False
         self.sleep_warning_logged = False
         self.head_drop_warning_logged = False
+
+        # Reset cộng dồn cảnh báo vàng trong warning_logger về 0
+        if self.warning_logger is not None:
+            self.warning_logger.reset_yellow_counter(current_time, reason="Reset hệ thống")

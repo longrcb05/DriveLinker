@@ -1069,7 +1069,7 @@
     "type": "YELLOW",
     "score": 60,
     "reason": "CHOP MAT CHAM (0.51s)",
-    "consumed": false
+    "consumed": true
   },
   {
     "timestamp": 1794904662.039,
@@ -1085,7 +1085,7 @@
     "type": "YELLOW",
     "score": 60,
     "reason": "CHOP MAT CHAM (0.56s)",
-    "consumed": false
+    "consumed": true
   },
   {
     "timestamp": 1794904677.399,
@@ -1093,6 +1093,126 @@
     "type": "RED",
     "score": 100,
     "reason": "NGU GAT (1.6s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795086388.29,
+    "datetime": "19/11/2026 18:06:28",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795086391.56,
+    "datetime": "19/11/2026 18:06:31",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795086393.07,
+    "datetime": "19/11/2026 18:06:33",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "NGAP SAU (3.0s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795086403.219,
+    "datetime": "19/11/2026 18:06:43",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.6s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795086847.972,
+    "datetime": "19/11/2026 18:14:07",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.81s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795086851.942,
+    "datetime": "19/11/2026 18:14:11",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795086853.436,
+    "datetime": "19/11/2026 18:14:13",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "NGAP SAU (3.0s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795086868.801,
+    "datetime": "19/11/2026 18:14:28",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795086872.333,
+    "datetime": "19/11/2026 18:14:32",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.83s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795086873.758,
+    "datetime": "19/11/2026 18:14:33",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (1.35s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795086880.104,
+    "datetime": "19/11/2026 18:14:40",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.52s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795086882.998,
+    "datetime": "19/11/2026 18:14:42",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795086893.796,
+    "datetime": "19/11/2026 18:14:53",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (1.04s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795086897.767,
+    "datetime": "19/11/2026 18:14:57",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795086899.248,
+    "datetime": "19/11/2026 18:14:59",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "NGAP SAU (3.0s)",
     "consumed": false
   }
 ]

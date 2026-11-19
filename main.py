@@ -271,14 +271,14 @@ if __name__ == "__main__":
                     if (not fatigue_manager.is_yawning) or (alert_elapsed >= Config.YAWN_ALERT_DURATION):
                         dismiss_alert = True
                 
-                # Nếu là Cảnh Báo Cam (giọng nói nhắc nhở): kết thúc khi đọc xong giọng nói -> RESET TOÀN BỘ ĐIỂM PHẠT
+                # Nếu là Cảnh Báo Cam (giọng nói nhắc nhở): kết thúc khi đọc xong giọng nói -> RESET TOÀN BỘ ĐIỂM PHẠT VÀ BIẾN ĐẾM VÀNG
                 elif alert_reason_type == "ORANGE_VOICE":
                     voice_dur = getattr(Config, 'ORANGE_VOICE_DURATION', getattr(Config, 'DROWSY_VOICE_DURATION', 6.3))
                     if alert_elapsed >= voice_dur or (not fatigue_manager.is_orange_alert and not fatigue_manager.is_active_hazard):
                         dismiss_alert = True
-                        # Sau khi kết thúc giọng nói: reset lại toàn bộ điểm phạt về 0
-                        fatigue_manager.reset_all_penalties()
-                        print("✅ [CẢNH BÁO CAM] Đã kết thúc giọng nói nhắc nhở -> Reset toàn bộ điểm phạt về 0đ!")
+                        # Sau khi kết thúc giọng nói: reset lại toàn bộ điểm phạt và biến đếm vàng về 0
+                        fatigue_manager.reset_all_penalties(current_loop_time)
+                        print("✅ [CẢNH BÁO CAM] Đã kết thúc giọng nói nhắc nhở -> Reset toàn bộ điểm phạt và biến đếm vàng về 0!")
 
                 # Nếu là giọng nói nhắc nhở sau cảnh báo đỏ (POST_RED_VOICE):
                 elif alert_reason_type == "POST_RED_VOICE":
@@ -294,8 +294,8 @@ if __name__ == "__main__":
                         voice_dur = getattr(Config, 'ORANGE_VOICE_DURATION', getattr(Config, 'DROWSY_VOICE_DURATION', 6.3))
                         if alert_elapsed >= voice_dur:
                             dismiss_alert = True
-                            fatigue_manager.reset_all_penalties()
-                            print("✅ [HẬU CẢNH BÁO ĐỎ] Đã kết thúc giọng nói nhắc nhở -> Reset toàn bộ điểm phạt về 0đ!")
+                            fatigue_manager.reset_all_penalties(current_loop_time)
+                            print("✅ [HẬU CẢNH BÁO ĐỎ] Đã kết thúc giọng nói nhắc nhở -> Reset toàn bộ điểm phạt và biến đếm vàng về 0!")
 
                 # Nếu là Cảnh Báo Đỏ khẩn cấp (ngủ gật / gục đầu):
                 elif alert_reason_type == "EMERGENCY":
@@ -315,6 +315,8 @@ if __name__ == "__main__":
                             print("📢 [HẬU CẢNH BÁO ĐỎ] Bổ sung giọng nói nhắc nhở nhẹ nhàng: 'Bạn có dấu hiệu mệt mỏi rồi, tỉnh táo lên nhé!'")
                         else:
                             dismiss_alert = True
+                            fatigue_manager.reset_all_penalties(current_loop_time)
+                            print("✅ [HẬU CẢNH BÁO ĐỎ] Hoàn tất cảnh báo đỏ -> Reset toàn bộ điểm phạt và biến đếm vàng về 0!")
                 
                 # Trường hợp thông thường nếu không còn ở mức Danger / Orange
                 elif not should_alert:

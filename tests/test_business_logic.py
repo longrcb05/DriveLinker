@@ -29,8 +29,8 @@ def temp_warning_logger(tmp_path):
     return WarningLogger(log_file=log_json, text_log_file=log_txt)
 
 
-def test_yawn_filtered_when_under_3s(temp_warning_logger):
-    """YÊU CẦU: Há miệng MAR >= ngưỡng dưới 3s chưa bị tính điểm, hiển thị DANG NGAP."""
+def test_yawn_filtered_when_under_1_5s(temp_warning_logger):
+    """YÊU CẦU: Há miệng MAR >= 0.70 dưới 1.5s chưa bị tính điểm, hiển thị DANG NGAP."""
     fm = FatigueManager(warning_logger=temp_warning_logger)
     t0 = 100.0
     mar_val = getattr(Config, 'MAR_LIGHT_YAWN', 0.70) + 0.05
@@ -38,41 +38,77 @@ def test_yawn_filtered_when_under_3s(temp_warning_logger):
     assert fm.score == 0
     assert fm.is_yawning is False
 
-    # 1.5s: hiển thị DANG NGAP, chưa tính điểm (không còn ngáp nhẹ 1.5s)
-    fm.update_mouth(mar_val, current_time=t0 + 1.5)
+    # 1.0s: hiển thị DANG NGAP, chưa tính điểm (dưới 1.5s)
+    fm.update_mouth(mar_val, current_time=t0 + 1.0)
     assert fm.score == 0
     assert fm.is_yawning is False
     assert "DANG NGAP" in fm.violation_reason
 
-    # 2.8s: vẫn đang trong tiến trình đếm
-    fm.update_mouth(mar_val, current_time=t0 + 2.8)
-    assert fm.score == 0
-    assert fm.is_yawning is False
-
-    # Ngậm miệng lại trước 3s -> tỉnh táo về 0đ
-    fm.update_mouth(0.30, current_time=t0 + 2.9)
+    # Ngậm miệng lại trước 1.5s -> tỉnh táo về 0đ
+    fm.update_mouth(0.30, current_time=t0 + 1.2)
     assert fm.score == 0
     assert fm.is_yawning is False
 
 
-def test_deep_yawn_confirmed_at_3s_calculates_60_points(temp_warning_logger):
-    """YÊU CẦU: Ngáp ở mức >= ngưỡng Config (0.70) trên 3s thì bị tính 60đ."""
+def test_light_yawn_confirmed_at_1_5s_with_mar_0_70(temp_warning_logger):
+    """YÊU CẦU: Ngáp nhẹ với MAR >= 0.70 và thời gian >= 1.5s thì tính 60đ (Cảnh báo vàng)."""
     fm = FatigueManager(warning_logger=temp_warning_logger)
     t0 = 100.0
-    mar_val = getattr(Config, 'MAR_LIGHT_YAWN', 0.70) + 0.05
+    mar_val = 0.75  # MAR >= 0.70 nhưng < 0.85
     fm.update_mouth(mar_val, current_time=t0)
-    fm.update_mouth(mar_val, current_time=t0 + 1.5)
+    fm.update_mouth(mar_val, current_time=t0 + 1.0)
     assert fm.is_yawning is False
     assert "DANG NGAP" in fm.violation_reason
 
-    # Đúng 3.0s: Xác nhận NGÁP SÂU, bị tính 60 điểm (Cảnh báo vàng)
-    fm.update_mouth(mar_val, current_time=t0 + 3.1)
+    # Đúng 1.5s: Xác nhận NGÁP NHẸ, tính 60 điểm (Cảnh báo vàng)
+    fm.update_mouth(mar_val, current_time=t0 + 1.5)
     assert fm.is_yawning is True
     assert fm.score == 60
+    assert "NGAP NHE" in fm.violation_reason
+
+    # Kéo dài đến 3.2s nhưng MAR = 0.75 (< 0.85) -> vẫn là NGÁP NHẸ, không thành ngáp sâu
+    fm.update_mouth(mar_val, current_time=t0 + 3.2)
+    assert fm.score == 60
+    assert "NGAP NHE" in fm.violation_reason
+
+    # Đã ghi vào file cảnh báo 1 sự kiện YELLOW
+    assert temp_warning_logger.count_yellow_warnings_in_window(window_seconds=600.0, current_time=t0 + 3.2) == 1
+
+
+def test_deep_yawn_confirmed_at_3s_with_mar_0_85(temp_warning_logger):
+    """YÊU CẦU MỚI: Ngáp sâu với MAR >= 0.85 và thời gian >= 3.0s thì tính CẢNH BÁO CAM (80 điểm)."""
+    fm = FatigueManager(warning_logger=temp_warning_logger)
+    t0 = 100.0
+    mar_val = 0.90  # MAR >= 0.85
+    fm.update_mouth(mar_val, current_time=t0)
+    
+    # Tại 1.5s: vượt ngưỡng ngáp nhẹ (MAR >= 0.70 và >= 1.5s) -> Cảnh báo Vàng 60đ
+    fm.update_mouth(mar_val, current_time=t0 + 1.5)
+    assert fm.is_yawning is True
+    assert fm.score == 60
+    assert "NGAP NHE" in fm.violation_reason
+    st, col, alert, _ = fm.get_status(current_time=t0 + 1.5)
+    assert st == "Warning"
+    assert alert is False
+
+    # Đúng 3.0s: MAR >= 0.85 và >= 3.0s -> Xác nhận NGÁP SÂU, TÍNH VÀO CẢNH BÁO CAM (80đ)!
+    fm.update_mouth(mar_val, current_time=t0 + 3.1)
+    assert fm.is_yawning is True
+    assert fm.is_deep_yawn is True
+    assert fm.score == 80  # Điểm 80/100 (Cảnh báo Cam)
     assert "NGAP SAU" in fm.violation_reason
 
-    # Kiểm tra đã ghi vào file cảnh báo 1 sự kiện YELLOW
-    assert temp_warning_logger.count_yellow_warnings_in_window(window_seconds=600.0, current_time=t0 + 3.1) == 1
+    # Kiểm tra trạng thái chuyển thành Orange và kích hoạt âm thanh giọng nói nhắc nhở
+    status, color, should_alert, reason = fm.get_status(current_time=t0 + 3.1)
+    assert status == "Orange"
+    assert color == (0, 165, 255)
+    assert should_alert is True
+    assert fm.is_orange_alert is True
+
+    # Kiểm tra log ghi nhận cảnh báo ORANGE
+    recent_orange = temp_warning_logger.get_recent_warnings(window_seconds=600.0, warning_type="ORANGE", current_time=t0 + 3.1)
+    assert len(recent_orange) == 1
+    assert "NGAP SAU" in recent_orange[0]["reason"]
 
 
 def test_yellow_warning_does_not_play_sound(temp_warning_logger):
@@ -362,5 +398,69 @@ def test_slow_blink_holds_warning_and_normal_blink_clears(temp_warning_logger):
     fm.update_eyes((0.30, 0.30, 0.30), current_time=t_normal + 0.15)
     assert fm.score == 0
     assert fm.violation_reason == ""
+
+
+def test_red_alert_finish_resets_yellow_counter(temp_warning_logger):
+    """QUY TẮC MỚI: Sau khi cảnh báo ĐỎ xong thì cộng dồn của cảnh báo vàng cũng sẽ reset theo."""
+    fm = FatigueManager(warning_logger=temp_warning_logger)
+    t0 = 200.0
+
+    # 1. Giả lập tích lũy 3 lần cảnh báo vàng (3 lần chớp mắt chậm)
+    for i in range(3):
+        t_blink = t0 + i * 30.0
+        fm.update_eyes((0.15, 0.15, 0.15), current_time=t_blink)
+        fm.update_eyes((0.30, 0.30, 0.30), current_time=t_blink + 0.40)
+    assert temp_warning_logger.count_yellow_warnings_in_window(window_seconds=600.0, current_time=t0 + 100.0) == 3
+
+    # 2. Xảy ra sự kiện CẢNH BÁO ĐỎ (ngủ gật liên tục 1.5s)
+    t_sleep = t0 + 120.0
+    fm.update_eyes((0.15, 0.15, 0.15), current_time=t_sleep)
+    fm.update_eyes((0.15, 0.15, 0.15), current_time=t_sleep + 1.6)
+    assert fm.score == 100
+    st, _, alert, _ = fm.get_status(current_time=t_sleep + 1.6)
+    assert st == "Danger"
+    assert alert is True
+
+    # 3. Khi cảnh báo đỏ hoàn tất (tài xế mở mắt, kết thúc câu nhắc nhở và reset_all_penalties được gọi):
+    t_finish = t_sleep + 1.6 + 4.5
+    fm.reset_all_penalties(current_time=t_finish)
+
+    # ĐÁNH GIÁ: Toàn bộ điểm phạt về 0 VÀ biến đếm cộng dồn cảnh báo vàng cũng đã reset về 0!
+    assert fm.score == 0
+    assert temp_warning_logger.count_yellow_warnings_in_window(window_seconds=600.0, current_time=t_finish) == 0
+
+
+def test_orange_alert_finish_resets_yellow_counter(temp_warning_logger):
+    """QUY TẮC MỚI: Sau khi cảnh báo CAM xong thì cộng dồn của cảnh báo vàng cũng sẽ reset theo."""
+    fm = FatigueManager(warning_logger=temp_warning_logger)
+    t0 = 500.0
+
+    # 1. Giả lập có 2 lần cảnh báo vàng tích lũy
+    for i in range(2):
+        t_blink = t0 + i * 30.0
+        fm.update_eyes((0.15, 0.15, 0.15), current_time=t_blink)
+        fm.update_eyes((0.30, 0.30, 0.30), current_time=t_blink + 0.40)
+    assert temp_warning_logger.count_yellow_warnings_in_window(window_seconds=600.0, current_time=t0 + 70.0) == 2
+
+    # 2. Xảy ra CẢNH BÁO CAM do ngáp sâu (MAR >= 0.85 & 3.0s)
+    t_yawn = t0 + 100.0
+    fm.update_mouth(0.90, current_time=t_yawn)
+    fm.update_mouth(0.90, current_time=t_yawn + 3.1)
+    assert fm.score == 80
+    st, _, alert, _ = fm.get_status(current_time=t_yawn + 3.1)
+    assert st == "Orange"
+    assert alert is True
+    assert fm.is_orange_alert is True
+
+    # 3. Hết thời gian phát giọng nói nhắc nhở của cảnh báo cam (ORANGE_VOICE_DURATION):
+    voice_dur = getattr(Config, 'ORANGE_VOICE_DURATION', 4.5)
+    t_finish = t_yawn + 3.1 + voice_dur + 0.1
+    st_after, _, alert_after, _ = fm.get_status(current_time=t_finish)
+
+    # ĐÁNH GIÁ: Hệ thống tự động giải tỏa về Normal (0đ) VÀ biến đếm vàng cũng đã được reset về 0!
+    assert fm.score == 0
+    assert st_after == "Normal"
+    assert alert_after is False
+    assert temp_warning_logger.count_yellow_warnings_in_window(window_seconds=600.0, current_time=t_finish) == 0
 
 

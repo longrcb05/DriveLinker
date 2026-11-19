@@ -19,10 +19,12 @@ class WarningLogger:
         self.text_log_file = text_log_file
         self.last_yellow_reset_time = 0.0
 
-    def reset_yellow_counter(self, current_time=None):
+    def reset_yellow_counter(self, current_time=None, reason="Đạt 5 mức cảnh báo vàng hoặc hoàn tất Cảnh Báo Cam/Đỏ"):
         """
-        QUY TẮC: Sau khi đạt 5 mức cảnh báo vàng thì sẽ reset biến đếm đó về 0.
-        Đánh dấu các cảnh báo vàng cũ là đã tiêu thụ (consumed) và ghi log.
+        QUY TẮC: Reset biến đếm cộng dồn cảnh báo vàng về 0.
+        Được gọi khi:
+        1. Đạt đủ 5 cảnh báo vàng trong 10 phút.
+        2. Hoàn tất chu trình Cảnh Báo Cam hoặc Cảnh Báo Đỏ.
         """
         if current_time is None:
             current_time = time.time()
@@ -46,11 +48,11 @@ class WarningLogger:
         try:
             time_str = datetime.fromtimestamp(current_time).strftime("%d/%m/%Y %H:%M:%S")
             with open(self.text_log_file, "a", encoding="utf-8") as f:
-                f.write(f"[{time_str}] [HE THONG] Đạt 5 mức cảnh báo vàng -> Nâng cấp CẢNH BÁO CAM (80/100) và RESET biến đếm về 0.\n")
+                f.write(f"[{time_str}] [HE THONG] {reason} -> RESET biến đếm cảnh báo vàng về 0.\n")
         except Exception:
             pass
 
-        print(f"🔄 [Cảnh Báo] Đã reset biến đếm cảnh báo vàng về 0 tại mốc thời gian {current_time:.1f}.")
+        print(f"🔄 [Cảnh Báo] Đã reset biến đếm cảnh báo vàng về 0 tại mốc thời gian {current_time:.1f} ({reason}).")
 
     def log_warning(self, warning_type, score, reason, timestamp=None):
         """

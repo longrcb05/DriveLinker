@@ -156,3 +156,24 @@
 [17/11/2026 15:37:42] [HE THONG] Đạt 5 mức cảnh báo vàng -> Nâng cấp CẢNH BÁO CAM (80/100) và RESET biến đếm về 0.
 [17/11/2026 15:37:51] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.56s)
 [17/11/2026 15:37:57] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.6s)
+[19/11/2026 18:06:28] [CANH BAO VANG] Diem: 60/100 | Ly do: NGAP NHE (1.5s)
+[19/11/2026 18:06:31] [CANH BAO VANG] Diem: 60/100 | Ly do: NGAP NHE (1.5s)
+[19/11/2026 18:06:33] [CANH BAO CAM] Diem: 80/100 | Ly do: NGAP SAU (3.0s)
+[19/11/2026 18:06:43] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.6s)
+[19/11/2026 18:14:07] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.81s)
+[19/11/2026 18:14:11] [CANH BAO VANG] Diem: 60/100 | Ly do: NGAP NHE (1.5s)
+[19/11/2026 18:14:13] [CANH BAO CAM] Diem: 80/100 | Ly do: NGAP SAU (3.0s)
+[19/11/2026 18:14:17] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[19/11/2026 18:14:17] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[19/11/2026 18:14:28] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[19/11/2026 18:14:32] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.83s)
+[19/11/2026 18:14:33] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (1.35s)
+[19/11/2026 18:14:33] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[19/11/2026 18:14:40] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.52s)
+[19/11/2026 18:14:42] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[19/11/2026 18:14:48] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[19/11/2026 18:14:53] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (1.04s)
+[19/11/2026 18:14:57] [CANH BAO VANG] Diem: 60/100 | Ly do: NGAP NHE (1.5s)
+[19/11/2026 18:14:59] [CANH BAO CAM] Diem: 80/100 | Ly do: NGAP SAU (3.0s)
+[19/11/2026 18:15:03] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[19/11/2026 18:15:03] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
