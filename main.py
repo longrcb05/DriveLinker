@@ -93,7 +93,7 @@ def _chup_anh_bang_chung(frame, reason_text, warning_level, timestamp_str, displ
         cv2.putText(evidence_frame, line, (8, y), font, font_scale, color, thickness, cv2.LINE_AA)
 
     # 6. Lưu file
-    safe_name = reason_text.replace(" ", "_").replace("/", "_").replace("(", "").replace(")", "")
+    safe_name = reason_text.replace(" ", "_").replace("/", "_").replace("(", "").replace(")", "").replace("|", "_")
     img_path  = os.path.join(save_dir, f"{level_lbl}_{safe_name}_{timestamp_str}.jpg")
     cv2.imwrite(img_path, evidence_frame)
     return img_path
@@ -153,6 +153,7 @@ if __name__ == "__main__":
     last_face_seen_time = time.time()
     is_face_missing_alerting = False
     last_face_missing_sound_time = 0
+    face_was_lost = False
 
     print("Đang khởi động camera...Vui lòng chờ")
     cap = cv2.VideoCapture(Config.CAMERA_INDEX)
@@ -231,7 +232,30 @@ if __name__ == "__main__":
                 # Giảm dần điểm khi lái xe an toàn tỉnh táo ổn định
                 fatigue_manager.apply_decay(current_loop_time)
 
+                # TỐI ƯU HÓA: Nếu trước đó mất mặt ngay sau cảnh báo đỏ (hoặc đang trong cảnh báo nguy hiểm),
+                # khi thấy lại khuôn mặt ở trạng thái bình thường -> LẬP TỨC TRỞ VỀ TRẠNG THÁI BÌNH THƯỜNG
+                if face_was_lost:
+                    if fatigue_manager.is_driver_alert:
+                        if getattr(fatigue_manager, 'red_alert_face_lost', False) or is_alerting:
+                            if HAS_PYGAME:
+                                if alert_sound:
+                                    alert_sound.stop()
+                                if drowsy_voice_sound:
+                                    drowsy_voice_sound.stop()
+                                if face_missing_sound:
+                                    face_missing_sound.stop()
+                            is_alerting = False
+                            alert_reason_type = None
+                            last_alert_stop_time = current_loop_time
+                            fatigue_manager.red_alert_face_lost = False
+                            fatigue_manager.score = 0
+                            fatigue_manager.violation_reason = ""
+                            fatigue_manager.reset_all_penalties(current_loop_time)
+                            print("✅ [PHỤC HỒI NHANH] Đã nhận diện lại khuôn mặt ở trạng thái bình thường -> Lập tức trở về trạng thái bình thường (0đ)!")
+                    face_was_lost = False
+
             else:
+                face_was_lost = True
                 # Bug I-01: Mất dấu khuôn mặt -> ngắt ngay các bộ đếm nhắm mắt/ngáp
                 fatigue_manager.on_face_lost(current_loop_time)
                 missing_duration = current_loop_time - last_face_seen_time
@@ -254,14 +278,18 @@ if __name__ == "__main__":
             if is_alerting:
                 alert_elapsed = current_loop_time - alert_start_time
 
-                # Nếu đang phát giọng nói Cảnh Báo Cam mà tài xế đột nhiên ngủ gật/gục đầu -> ưu tiên còi hú khẩn cấp
-                if alert_reason_type == "ORANGE_VOICE" and fatigue_manager.is_active_hazard:
-                    if HAS_PYGAME and drowsy_voice_sound:
-                        drowsy_voice_sound.stop()
+                # QUY TẮC ƯU TIÊN TUYỆT ĐỐI: Bất kể đang có cảnh báo gì (ngáp, giọng nói nhắc nhở, v.v.),
+                # nếu phát hiện nguy hiểm khẩn cấp (Ngủ gật >= 1.5s hoặc Gục đầu nhắm mắt >= 0.7s) -> LẬP TỨC hú còi khẩn cấp!
+                if fatigue_manager.is_active_hazard and alert_reason_type != "EMERGENCY":
+                    if HAS_PYGAME:
+                        if drowsy_voice_sound:
+                            drowsy_voice_sound.stop()
+                        if alert_sound:
+                            alert_sound.stop()
+                            alert_sound.play(-1)
                     alert_reason_type = "EMERGENCY"
                     alert_start_time = current_loop_time
-                    if HAS_PYGAME and alert_sound:
-                        alert_sound.play(-1)
+                    print("🚨 [NÂNG CẤP KHẨN CẤP] Phát hiện Ngủ gật / Gục đầu -> Ưu tiên còi hú báo động đỏ liên tục!")
 
                 # --- ĐIỀU KIỆN 1: TỰ ĐỘNG TẮT CÒI / GIỌNG NÓI KHI GIẢI TỎA NGUY HIỂM ---
                 dismiss_alert = False
@@ -307,8 +335,14 @@ if __name__ == "__main__":
                             alert_sound.stop()
                         print("✅ Còi hú báo động đỏ đã dừng (Tài xế đã mở mắt / ngẩng đầu).")
 
-                        # 2. Bổ sung thêm giọng nói nhắc nhở nhẹ nhàng như cảnh báo cam
-                        if not fatigue_manager.is_active_hazard and HAS_PYGAME and drowsy_voice_sound:
+                        # 2. Nếu phục hồi sau khi mất mặt, tuyệt đối không phát giọng nói nhắc nhở mà kết thúc ngay
+                        if getattr(fatigue_manager, 'red_alert_face_lost', False) or face_was_lost:
+                            dismiss_alert = True
+                            fatigue_manager.red_alert_face_lost = False
+                            fatigue_manager.reset_all_penalties(current_loop_time)
+                            print("✅ [PHỤC HỒI NHANH] Trở về trạng thái bình thường ngay lập tức (không phát giọng nói nhắc nhở)!")
+                        # Trường hợp bình thường (vừa tỉnh dậy không bị mất mặt): phát giọng nói nhẹ nhàng nhắc nhở
+                        elif not fatigue_manager.is_active_hazard and HAS_PYGAME and drowsy_voice_sound:
                             alert_reason_type = "POST_RED_VOICE"
                             alert_start_time = current_loop_time
                             drowsy_voice_sound.play(0)
@@ -391,31 +425,39 @@ if __name__ == "__main__":
             prev_status = status
 
             # 4. Vẽ thông số điểm và trạng thái lên display_frame
-            cv2.putText(display_frame, f"Score: {fatigue_manager.score}/100", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, color, 2)
-            cv2.putText(display_frame, f"State: {status}", (20, 80), cv2.FONT_HERSHEY_SIMPLEX, 1, color, 2)
+            cv2.putText(display_frame, f"Score: {fatigue_manager.score}/100", (20, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.85, color, 2)
+            cv2.putText(display_frame, f"State: {status}", (20, 65), cv2.FONT_HERSHEY_SIMPLEX, 0.85, color, 2)
             
             if violation_reason:
-                cv2.putText(display_frame, f"Reason: {violation_reason}", (20, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+                cv2.putText(display_frame, f"Reason: {violation_reason}", (20, 95), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 255), 2)
+
+            behaviors = fatigue_manager.get_all_behaviors(current_loop_time)
+
+            # Hiển thị trạng thái thời gian thực của từng hành vi riêng biệt (Mắt, Miệng, Đầu)
+            eye_txt = behaviors["eye_reason"] if behaviors["eye_reason"] else "Mat: Mo (Binh thuong)"
+            mouth_txt = behaviors["mouth_reason"] if behaviors["mouth_reason"] else "Mieng: Ngam (Binh thuong)"
+            head_txt = behaviors["head_reason"] if behaviors["head_reason"] else "Dau: Thang (Binh thuong)"
+
+            cv2.putText(display_frame, f"Mat: {eye_txt}", (20, 125), cv2.FONT_HERSHEY_SIMPLEX, 0.55, 
+                        (0, 0, 255) if behaviors["is_sleeping"] else ((0, 165, 255) if behaviors["is_eye_closed"] else (0, 255, 0)), 1)
+            cv2.putText(display_frame, f"Mieng: {mouth_txt}", (20, 145), cv2.FONT_HERSHEY_SIMPLEX, 0.55, 
+                        (0, 165, 255) if (behaviors["is_yawning"] or behaviors["is_deep_yawn"]) else (0, 255, 0), 1)
+            cv2.putText(display_frame, f"Dau: {head_txt}", (20, 165), cv2.FONT_HERSHEY_SIMPLEX, 0.55, 
+                        (0, 0, 255) if behaviors["is_active_head_drop"] else ((0, 165, 255) if behaviors["is_head_dropped"] else (0, 255, 0)), 1)
+
+            # Hiển thị bộ đếm tất cả hành vi vi phạm tích lũy
+            cnt_str = f"Dem vi pham: Ngu gat: {behaviors['microsleep_count']} | Ngap: {behaviors['light_yawn_count'] + behaviors['deep_yawn_count']} | Chop mat cham: {behaviors['slow_blink_count']} | Guc dau: {behaviors['head_drop_count']} | Vang: {behaviors['yellow_count']}/5"
+            cv2.putText(display_frame, cnt_str, (20, 190), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
 
             # Hiển thị số liệu cảm biến thời gian thực (EAR, MAR, Pitch)
             ear_show = ear[2] if 'ear' in locals() and isinstance(ear, (tuple, list)) else (ear if 'ear' in locals() else 0.0)
             mar_show = mar if 'mar' in locals() else 0.0
             pitch_show = pitch_val if 'pitch_val' in locals() else 0.0
             cv2.putText(display_frame, f"EAR: {ear_show:.2f} | MAR: {mar_show:.2f} | Pitch: {pitch_show:.1f} deg", 
-                        (20, 155), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 0), 1)
+                        (20, 215), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 0), 1)
 
             current_time_str = time.strftime("%d/%m/%Y %H:%M:%S", time.localtime())
-            cv2.putText(display_frame, current_time_str, (20, 185), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1)
-
-            # Hiển thị số lượng cảnh báo vàng trong 10 phút dựa trên file cảnh báo
-            yellow_count_10m = fatigue_manager.warning_logger.count_yellow_warnings_in_window(
-                window_seconds=Config.YELLOW_WARNING_WINDOW,
-                current_time=current_loop_time
-            )
-            yellow_threshold = getattr(Config, 'YELLOW_TO_ORANGE_COUNT', getattr(Config, 'YELLOW_TO_RED_COUNT', 5))
-            yellow_ui_color = (0, 165, 255) if yellow_count_10m >= yellow_threshold else (0, 255, 255)
-            cv2.putText(display_frame, f"Canh bao vang (10p): {yellow_count_10m}/{yellow_threshold}", 
-                        (20, 215), cv2.FONT_HERSHEY_SIMPLEX, 0.55, yellow_ui_color, 1)
+            cv2.putText(display_frame, current_time_str, (20, 235), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (200, 200, 200), 1)
             
             cv2.imshow("DriveLinker Edge AI", display_frame)
 

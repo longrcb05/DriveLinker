@@ -282,6 +282,67 @@ def test_face_lost_does_not_accumulate_into_sleep(temp_warning_logger):
     assert fm.is_active_hazard is False
 
 
+def test_red_alert_followed_by_face_lost_and_reappearing_normal_resets_immediately(temp_warning_logger):
+    """
+    YÊU CẦU MỚI:
+    Tối ưu trạng thái khi bị cảnh báo đỏ liền kề đó là mất khuôn mặt,
+    khi có lại khuôn mặt ở trạng thái bình thường thì sẽ lập tức trở về trạng thái bình thường (0đ, Normal).
+    """
+    fm = FatigueManager(warning_logger=temp_warning_logger)
+    t0 = 100.0
+
+    # 1. Bị cảnh báo đỏ (ngủ gật >= 1.5s)
+    fm.update_eyes((0.10, 0.10, 0.10), current_time=t0)
+    fm.update_eyes((0.10, 0.10, 0.10), current_time=t0 + 1.6)
+    status, color, should_alert, reason = fm.get_status(current_time=t0 + 1.6)
+    assert status == "Danger"
+    assert fm.score == 100
+    assert fm.is_sleeping is True
+
+    # 2. Liền kề đó bị mất khuôn mặt (quay mặt đi, cúi khuất camera)
+    fm.on_face_lost(current_time=t0 + 2.0)
+    assert fm.red_alert_face_lost is True
+    assert fm.is_sleeping is False
+
+    # 3. Có lại khuôn mặt ở trạng thái bình thường (mắt mở to, đầu thẳng, không ngáp)
+    fm.update_eyes((0.30, 0.30, 0.30), current_time=t0 + 3.0)
+    fm.update_mouth(0.10, current_time=t0 + 3.0)
+    fm.update_head(0.0, current_time=t0 + 3.0)
+    fm.apply_decay(current_time=t0 + 3.0)
+
+    status, color, should_alert, reason = fm.get_status(current_time=t0 + 3.0)
+    assert status == "Normal"
+    assert fm.score == 0
+    assert reason == ""
+    assert should_alert is False
+    assert fm.red_alert_face_lost is False
+    assert fm.is_sleeping is False
+
+    # Kiểm tra biến đếm cảnh báo vàng cũng được reset
+    assert temp_warning_logger.count_yellow_warnings_in_window(current_time=t0 + 3.0) == 0
+
+
+def test_red_alert_followed_by_face_lost_does_not_reset_if_eyes_still_closed(temp_warning_logger):
+    """Nếu có lại khuôn mặt nhưng mắt vẫn nhắm (không bình thường) thì không được trở về bình thường."""
+    fm = FatigueManager(warning_logger=temp_warning_logger)
+    t0 = 100.0
+
+    # 1. Bị cảnh báo đỏ
+    fm.update_eyes((0.10, 0.10, 0.10), current_time=t0)
+    fm.update_eyes((0.10, 0.10, 0.10), current_time=t0 + 1.6)
+    assert fm.score == 100
+
+    # 2. Mất mặt
+    fm.on_face_lost(current_time=t0 + 2.0)
+    assert fm.red_alert_face_lost is True
+
+    # 3. Thấy lại mặt nhưng mắt đang nhắm tịt (0.10)
+    fm.update_eyes((0.10, 0.10, 0.10), current_time=t0 + 3.0)
+    fm.apply_decay(current_time=t0 + 3.0)
+    assert fm.is_driver_alert is False
+    assert fm.score > 0
+
+
 def test_5_yellow_warnings_triggers_orange_alert_and_resets_counter(temp_warning_logger):
     """
     QUY TẮC MỚI:
@@ -462,5 +523,78 @@ def test_orange_alert_finish_resets_yellow_counter(temp_warning_logger):
     assert st_after == "Normal"
     assert alert_after is False
     assert temp_warning_logger.count_yellow_warnings_in_window(window_seconds=600.0, current_time=t_finish) == 0
+
+
+def test_concurrent_yawn_and_sleep_triggers_red_alert_and_tracks_both(temp_warning_logger):
+    """
+    KIỂM THỬ TÍNH NĂNG MỚI:
+    Trường hợp tài xế vừa ngáp vừa nhắm mắt:
+    - Ngáp được 0.5s rồi ngậm miệng lại trong khi mắt vẫn nhắm liên tục 1.5s
+    -> Cảnh báo ĐỎ (100đ, Danger, NGU GAT) vẫn kích hoạt chính xác, không bị nuốt hoặc xóa mất!
+    """
+    fm = FatigueManager(warning_logger=temp_warning_logger)
+    t0 = 100.0
+
+    # 1. Tại t0: Bắt đầu ngáp (MAR = 0.80) và bắt đầu nhắm mắt (EAR = 0.10)
+    fm.update_eyes((0.10, 0.10, 0.10), current_time=t0)
+    fm.update_mouth(0.80, current_time=t0)
+    fm.update_head(0.0, current_time=t0)
+    fm.apply_decay(current_time=t0)
+
+    # Cả hai hành vi đang diễn ra đồng thời
+    assert "NHAM MAT" in fm.eye_reason
+    assert "DANG NGAP" in fm.mouth_reason
+    assert "NHAM MAT" in fm.violation_reason
+    assert "DANG NGAP" in fm.violation_reason
+
+    # 2. Tại t0 + 0.5s: Ngậm miệng lại (MAR = 0.20), nhưng mắt vẫn tiếp tục nhắm (EAR = 0.10)
+    fm.update_eyes((0.10, 0.10, 0.10), current_time=t0 + 0.5)
+    fm.update_mouth(0.20, current_time=t0 + 0.5)
+    fm.update_head(0.0, current_time=t0 + 0.5)
+    fm.apply_decay(current_time=t0 + 0.5)
+
+    assert fm.mouth_reason == "" # Miệng đã ngậm lại
+    assert "NHAM MAT (0.5s)" in fm.eye_reason
+    assert "NHAM MAT (0.5s)" in fm.violation_reason # Lý do mắt vẫn được bảo toàn, KHÔNG bị xóa trắng!
+
+    # 3. Tại t0 + 1.5s: Mắt đã nhắm đủ 1.5s liên tục
+    fm.update_eyes((0.10, 0.10, 0.10), current_time=t0 + 1.5)
+    fm.update_mouth(0.20, current_time=t0 + 1.5)
+    fm.update_head(0.0, current_time=t0 + 1.5)
+    fm.apply_decay(current_time=t0 + 1.5)
+
+    status, color, should_alert, reason = fm.get_status(current_time=t0 + 1.5)
+    assert status == "Danger"
+    assert fm.score == 100
+    assert should_alert is True
+    assert "NGU GAT (1.5s)" in reason
+    assert fm.microsleep_count == 1 # Bộ đếm ngủ gật được tăng lên 1
+
+
+def test_simultaneous_yawn_and_sleep_combines_reasons_and_counts_both(temp_warning_logger):
+    """
+    Trường hợp tài xế ngáp nhẹ kéo dài 1.5s VÀ nhắm mắt 1.5s cùng lúc:
+    - Lý do vi phạm hiển thị đồng thời cả hai hành vi: NGU GAT (1.5s) | NGAP NHE (1.5s)
+    - Cảnh báo ĐỎ (Danger, điểm 100) được ưu tiên hàng đầu
+    - Cả hai bộ đếm vi phạm (microsleep_count và light_yawn_count) đều được ghi nhận
+    """
+    fm = FatigueManager(warning_logger=temp_warning_logger)
+    t0 = 200.0
+
+    for step in range(16):
+        t = t0 + step * 0.1
+        fm.update_eyes((0.10, 0.10, 0.10), current_time=t)
+        fm.update_mouth(0.75, current_time=t) # MAR >= 0.70
+        fm.update_head(0.0, current_time=t)
+        fm.apply_decay(current_time=t)
+
+    status, color, should_alert, reason = fm.get_status(current_time=t0 + 1.5)
+    assert status == "Danger"
+    assert fm.score == 100
+    assert should_alert is True
+    assert "NGU GAT (1.5s)" in reason
+    assert "NGAP NHE (1.5s)" in reason
+    assert fm.microsleep_count == 1
+    assert fm.light_yawn_count == 1
 
 

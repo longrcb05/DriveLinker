@@ -177,3 +177,57 @@
 [19/11/2026 18:14:59] [CANH BAO CAM] Diem: 80/100 | Ly do: NGAP SAU (3.0s)
 [19/11/2026 18:15:03] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
 [19/11/2026 18:15:03] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[24/11/2026 19:43:54] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[24/11/2026 19:43:59] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[24/11/2026 19:45:41] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[24/11/2026 19:45:44] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[24/11/2026 19:45:47] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[24/11/2026 19:45:50] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[24/11/2026 19:45:56] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[24/11/2026 19:46:36] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[24/11/2026 19:46:41] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[24/11/2026 19:46:41] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[24/11/2026 19:46:45] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[24/11/2026 19:46:48] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[24/11/2026 19:46:56] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[24/11/2026 19:47:12] [CANH BAO VANG] Diem: 60/100 | Ly do: NGAP NHE (1.5s)
+[24/11/2026 19:47:15] [CANH BAO VANG] Diem: 60/100 | Ly do: NGAP NHE (1.5s)
+[01/01/1970 07:01:41] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.6s)
+[01/01/1970 07:01:41] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[01/01/1970 07:01:41] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[01/01/1970 07:01:41] [CANH BAO VANG] Diem: 100/100 | Ly do: NGAP NHE (1.5s)
+[01/01/1970 07:01:41] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[01/01/1970 07:03:21] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[01/01/1970 07:03:21] [CANH BAO VANG] Diem: 100/100 | Ly do: NGAP NHE (1.5s)
+[01/01/1970 07:01:41] [CANH BAO VANG] Diem: 60/100 | Ly do: NGAP NHE (1.5s)
+[01/01/1970 07:01:41] [CANH BAO CAM] Diem: 80/100 | Ly do: CANH BAO CAM (DAT 5 LAN VANG/10P)
+[01/01/1970 07:01:41] [HE THONG] Đạt 5 mức cảnh báo vàng hoặc hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[01/01/1970 07:01:41] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[26/11/2026 19:02:26] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.6s)
+[26/11/2026 19:02:32] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[26/11/2026 19:02:59] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.51s)
+[26/11/2026 19:03:06] [CANH BAO VANG] Diem: 60/100 | Ly do: NGAP NHE (1.6s)
+[26/11/2026 19:03:07] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.6s)
+[26/11/2026 19:03:07] [CANH BAO CAM] Diem: 100/100 | Ly do: NGAP SAU (3.1s)
+[26/11/2026 19:03:09] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[26/11/2026 19:03:09] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[26/11/2026 19:03:22] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.83s)
+[26/11/2026 19:03:25] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.57s)
+[26/11/2026 19:03:44] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.59s)
+[26/11/2026 19:03:54] [CANH BAO DO] Diem: 100/100 | Ly do: GUC DAU (NHAM MAT) (0.7s)
+[26/11/2026 19:03:59] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[26/11/2026 19:04:05] [CANH BAO VANG] Diem: 60/100 | Ly do: NGAP NHE (1.5s)
+[26/11/2026 19:04:10] [CANH BAO VANG] Diem: 60/100 | Ly do: NGAP NHE (1.5s)
+[26/11/2026 19:04:12] [CANH BAO CAM] Diem: 80/100 | Ly do: NGAP SAU (3.1s)
+[26/11/2026 19:04:14] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[26/11/2026 19:04:31] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[26/11/2026 19:04:31] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[26/11/2026 19:52:24] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[26/11/2026 19:52:25] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[26/11/2026 19:52:25] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[26/11/2026 19:52:32] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[26/11/2026 19:52:37] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[26/11/2026 19:52:42] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[26/11/2026 19:52:48] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[26/11/2026 19:52:48] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[26/11/2026 19:52:52] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.

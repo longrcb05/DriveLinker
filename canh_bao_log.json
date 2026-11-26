@@ -1214,5 +1214,277 @@
     "score": 80,
     "reason": "NGAP SAU (3.0s)",
     "consumed": false
+  },
+  {
+    "timestamp": 1795524234.551,
+    "datetime": "24/11/2026 19:43:54",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795524341.698,
+    "datetime": "24/11/2026 19:45:41",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795524396.868,
+    "datetime": "24/11/2026 19:46:36",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795524401.834,
+    "datetime": "24/11/2026 19:46:41",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795524405.747,
+    "datetime": "24/11/2026 19:46:45",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795524432.548,
+    "datetime": "24/11/2026 19:47:12",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795524435.781,
+    "datetime": "24/11/2026 19:47:15",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 101.6,
+    "datetime": "01/01/1970 07:01:41",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.6s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 101.5,
+    "datetime": "01/01/1970 07:01:41",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 101.5,
+    "datetime": "01/01/1970 07:01:41",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 101.5,
+    "datetime": "01/01/1970 07:01:41",
+    "type": "YELLOW",
+    "score": 100,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 101.5,
+    "datetime": "01/01/1970 07:01:41",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 201.5,
+    "datetime": "01/01/1970 07:03:21",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 201.5,
+    "datetime": "01/01/1970 07:03:21",
+    "type": "YELLOW",
+    "score": 100,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 101.5,
+    "datetime": "01/01/1970 07:01:41",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 101.5,
+    "datetime": "01/01/1970 07:01:41",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "CANH BAO CAM (DAT 5 LAN VANG/10P)",
+    "consumed": false
+  },
+  {
+    "timestamp": 101.8,
+    "datetime": "01/01/1970 07:01:41",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795694546.136,
+    "datetime": "26/11/2026 19:02:26",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.6s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795694579.831,
+    "datetime": "26/11/2026 19:02:59",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.51s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795694586.07,
+    "datetime": "26/11/2026 19:03:06",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.6s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795694587.469,
+    "datetime": "26/11/2026 19:03:07",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.6s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795694587.58,
+    "datetime": "26/11/2026 19:03:07",
+    "type": "ORANGE",
+    "score": 100,
+    "reason": "NGAP SAU (3.1s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795694602.371,
+    "datetime": "26/11/2026 19:03:22",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.83s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795694605.679,
+    "datetime": "26/11/2026 19:03:25",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.57s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795694624.703,
+    "datetime": "26/11/2026 19:03:44",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.59s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795694634.817,
+    "datetime": "26/11/2026 19:03:54",
+    "type": "RED",
+    "score": 100,
+    "reason": "GUC DAU (NHAM MAT) (0.7s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795694645.618,
+    "datetime": "26/11/2026 19:04:05",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795694650.481,
+    "datetime": "26/11/2026 19:04:10",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795694652.031,
+    "datetime": "26/11/2026 19:04:12",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "NGAP SAU (3.1s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795694671.072,
+    "datetime": "26/11/2026 19:04:31",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795697544.922,
+    "datetime": "26/11/2026 19:52:24",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795697552.168,
+    "datetime": "26/11/2026 19:52:32",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795697562.848,
+    "datetime": "26/11/2026 19:52:42",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795697568.994,
+    "datetime": "26/11/2026 19:52:48",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
   }
 ]
