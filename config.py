@@ -147,6 +147,12 @@ class Config:
     YAWN_ALERT_DURATION = 1.5        # Thời gian cảnh báo ngáp chỉ 1.5 giây (nhắc nhở ngắn, không réo còi dai)
     DISMISS_BUFFER_TIME = 0.2        # Độ trễ tắt còi 0.2s sau khi mở mắt/ngậm miệng để chống chập chờn
 
+    # Cấu hình tối ưu khung nhận diện khuôn mặt (chuẩn hóa kích thước, chống giật)
+    YOLO_CONF_THRESHOLD = 0.45       # Ngưỡng tin cậy tối thiểu của YOLO để tránh bắt nhầm nền tường
+    YOLO_SMOOTH_ALPHA = 0.35         # Hệ số làm mịn EMA (0.35: mượt mà, không rung lắc, bám sát khuôn mặt)
+    MAX_BOX_WIDTH_RATIO = 0.70       # Chiều rộng tối đa của khung so với khung hình (loại bỏ khung to bất thường)
+    MAX_BOX_HEIGHT_RATIO = 0.80      # Chiều cao tối đa của khung so với khung hình
+
 
     # ==========================================================
     # 8. SYSTEM SAFETY - KIỂM SOÁT ĐỘ TIN CẬY VÀ AN TOÀN

@@ -598,3 +598,86 @@ def test_simultaneous_yawn_and_sleep_combines_reasons_and_counts_both(temp_warni
     assert fm.light_yawn_count == 1
 
 
+def test_smooth_box_filter_and_smart_face_box():
+    """
+    Kiểm thử bộ lọc làm mịn SmoothBox (EMA) và hàm vẽ khung khuôn mặt công nghệ cao:
+    - SmoothBox khởi tạo và cập nhật mượt mà, không nhảy vọt đột ngột
+    - Khi reset (mất mặt), trả về None
+    - draw_smart_face_box vẽ đầy đủ không ném lỗi trên ảnh numpy
+    """
+    import numpy as np
+    from main import SmoothBox, draw_smart_face_box
+
+    smoother = SmoothBox(alpha=0.35)
+    # Khung ban đầu
+    b1 = [100, 100, 200, 200]
+    out1 = smoother.update(b1)
+    assert out1 == b1
+
+    # Khung dịch chuyển đột ngột sang 150
+    b2 = [150, 150, 250, 250]
+    out2 = smoother.update(b2)
+    # Với alpha=0.35, tọa độ mới = 0.35*150 + 0.65*100 = 117.5 -> 118 (làm mịn, không nhảy ngay tới 150)
+    assert out2[0] < b2[0]
+    assert out2[0] > b1[0]
+
+    # Reset smoother
+    smoother.reset()
+    assert smoother.current_box is None
+    assert smoother.update(None) is None
+
+    # Kiểm tra vẽ khung trên ma trận ảnh thực tế
+    test_img = np.zeros((480, 640, 3), dtype=np.uint8)
+    draw_smart_face_box(test_img, [100, 100, 250, 280], label="Alert 95%", color=(0, 255, 0))
+    # Đảm bảo có pixel đã được vẽ (không còn toàn màu đen 0)
+    assert np.count_nonzero(test_img) > 0
+
+
+def test_completed_violations_captured_at_end(temp_warning_logger):
+    """
+    Kiểm thử cơ chế bắt vi phạm KHI KẾT THÚC VI PHẠM:
+    1. Chớp mắt chậm 0.56s: khi mắt vừa mở lại, phát sinh sự kiện kết thúc vi phạm với đúng 0.56s
+    2. Ngáp nhẹ 1.8s: khi ngậm miệng lại, phát sinh sự kiện kết thúc vi phạm với đúng 1.8s
+    3. Ngủ gật 2.2s: khi mở mắt lại sau ngủ gật, phát sinh sự kiện kết thúc vi phạm Danger với đúng 2.2s
+    """
+    fm = FatigueManager(warning_logger=temp_warning_logger)
+    t0 = 300.0
+
+    # 1. Chớp mắt chậm (0.56s)
+    fm.update_eyes((0.10, 0.10, 0.10), current_time=t0)
+    fm.update_eyes((0.10, 0.10, 0.10), current_time=t0 + 0.3)
+    # Mắt mở lại tại t0 + 0.56s -> kết thúc chớp mắt chậm
+    fm.update_eyes((0.35, 0.35, 0.35), current_time=t0 + 0.56)
+    completed = fm.pop_completed_violations()
+    assert len(completed) >= 1
+    assert completed[0]['warning_level'] == 'Warning'
+    assert completed[0]['category'] == 'eye'
+    assert "CHOP MAT CHAM (0.56s)" in completed[0]['reason']
+
+    # 2. Ngáp nhẹ (1.8s)
+    t1 = 400.0
+    fm.update_mouth(0.75, current_time=t1)
+    fm.update_mouth(0.75, current_time=t1 + 1.0)
+    # Ngậm miệng lại tại t1 + 1.8s -> kết thúc ngáp nhẹ
+    fm.update_mouth(0.20, current_time=t1 + 1.8)
+    completed = fm.pop_completed_violations()
+    assert len(completed) == 1
+    assert completed[0]['warning_level'] == 'Warning'
+    assert completed[0]['category'] == 'mouth'
+    assert "NGAP NHE (1.8s)" in completed[0]['reason']
+
+    # 3. Ngủ gật (2.2s)
+    t2 = 500.0
+    fm.update_eyes((0.10, 0.10, 0.10), current_time=t2)
+    fm.update_eyes((0.10, 0.10, 0.10), current_time=t2 + 1.6) # Đã vượt 1.5s (ngủ gật)
+    # Mở mắt tỉnh dậy tại t2 + 2.2s -> kết thúc ngủ gật
+    fm.update_eyes((0.35, 0.35, 0.35), current_time=t2 + 2.2)
+    completed = fm.pop_completed_violations()
+    assert len(completed) >= 1
+    assert completed[0]['warning_level'] == 'Danger'
+    assert completed[0]['category'] == 'eye'
+    assert "NGU GAT (2.2s)" in completed[0]['reason']
+
+
+
+

@@ -70,11 +70,18 @@ class FatigueManager:
         self.is_orange_alert = False # cờ đánh dấu trạng thái Cảnh Báo Cam do tích lũy 5 cảnh báo vàng
         self.orange_alert_start_time = 0.0 # mốc thời gian kích hoạt Cảnh Báo Cam (5 vàng -> cam 80đ)
         self.slow_blink_until = 0.0 # mốc thời gian giữ hiển thị cảnh báo vàng chớp mắt chậm
+        self.completed_violations = [] # Danh sách các vi phạm vừa kết thúc trong frame hiện tại
 
         # cơ chế giảm điểm (decay) thời gian thực
         now = time.time()
         self.last_safe_time = now
         self.last_decay_time = now
+
+    def pop_completed_violations(self):
+        """Lấy và xóa danh sách các vi phạm vừa kết thúc."""
+        violations = list(self.completed_violations)
+        self.completed_violations.clear()
+        return violations
 
     @property
     def is_yellow_red_alert(self):
@@ -124,6 +131,14 @@ class FatigueManager:
                 timestamp=current_time
             )
             print(f"🟠 [CẢNH BÁO CAM] Đã đạt {count} mức cảnh báo vàng! Điểm: {self.score}/100. Phát giọng nói nhắc nhở buồn ngủ.")
+
+            self.completed_violations.append({
+                'warning_level': 'Orange',
+                'reason': self.orange_reason,
+                'category': 'orange_threshold',
+                'duration': 0.0,
+                'timestamp': current_time
+            })
 
             # Sau khi đạt 5 cảnh báo vàng: RESET BIẾN ĐẾM ĐÓ VỀ 0
             self.warning_logger.reset_yellow_counter(current_time)
@@ -299,16 +314,34 @@ class FatigueManager:
         else:
             if self.is_eye_closed:
                 blink_duration = current_time - self.eye_closed_time
+                was_sleeping = self.is_sleeping
+                was_active_head_drop = self.is_active_head_drop
                 self.is_eye_closed = False
                 self.eye_closed_time = 0
                 self.sleep_warning_logged = False
                 
                 # NẾU VỪA MỞ MẮT SAU KHI BỊ BÁO ĐỘNG NGỦ GẬT HOẶC GỤC ĐẦU NHẮM MẮT:
-                if self.is_sleeping or self.is_active_head_drop:
+                if was_sleeping or was_active_head_drop:
                     self.is_sleeping = False
                     self.is_active_head_drop = False
                     self.is_yellow_red_alert = False
                     self.eye_reason = "DA MO MAT"
+                    if was_sleeping:
+                        self.completed_violations.append({
+                            'warning_level': 'Danger',
+                            'reason': f"NGU GAT ({blink_duration:.1f}s)",
+                            'category': 'eye',
+                            'duration': blink_duration,
+                            'timestamp': current_time
+                        })
+                    if was_active_head_drop:
+                        self.completed_violations.append({
+                            'warning_level': 'Danger',
+                            'reason': f"GUC DAU NHAM MAT ({blink_duration:.1f}s)",
+                            'category': 'head',
+                            'duration': blink_duration,
+                            'timestamp': current_time
+                        })
                     # Mở mắt tỉnh táo -> lập tức trở về 0đ
                     if not self.is_yawning:
                         self.score = 0
@@ -349,6 +382,14 @@ class FatigueManager:
                 timestamp=current_time
             )
             print(f"⚠️ [Cảnh Báo Vàng] Đã ghi nhận CHỚP MẮT CHẬM ({duration:.2f}s) vào file cảnh báo. Điểm: {self.score}")
+
+            self.completed_violations.append({
+                'warning_level': 'Warning',
+                'reason': self.eye_reason,
+                'category': 'eye',
+                'duration': duration,
+                'timestamp': current_time
+            })
 
             # Kiểm tra: nếu đạt đủ 5 cảnh báo vàng -> kích hoạt Cảnh Báo Cam (80/100) và reset biến đếm
             self._check_and_trigger_yellow_to_orange(current_time)
@@ -439,6 +480,25 @@ class FatigueManager:
         # Tài xế đã ngậm miệng lại (MAR < 0.70)
         else:
             was_yawning_event = self.is_yawning or (self.yawn_candidate_start > 0)
+            if self.yawn_candidate_start > 0:
+                yawn_duration = current_time - self.yawn_candidate_start
+                if self.is_deep_yawn or (self.yawn_max_mar >= mar_deep and yawn_duration >= time_deep):
+                    self.completed_violations.append({
+                        'warning_level': 'Orange',
+                        'reason': f"NGAP SAU ({yawn_duration:.1f}s)",
+                        'category': 'mouth',
+                        'duration': yawn_duration,
+                        'timestamp': current_time
+                    })
+                elif self.is_yawning or (yawn_duration >= time_light):
+                    self.completed_violations.append({
+                        'warning_level': 'Warning',
+                        'reason': f"NGAP NHE ({yawn_duration:.1f}s)",
+                        'category': 'mouth',
+                        'duration': yawn_duration,
+                        'timestamp': current_time
+                    })
+
             self.is_yawning = False
             self.is_deep_yawn = False
             self.yawn_candidate_start = 0
@@ -473,6 +533,8 @@ class FatigueManager:
             was_head_dropped = (
                 self.is_head_dropped or self.is_active_head_drop
             )
+            head_start = self.head_drop_start_time
+            had_logged_warning = self.head_drop_warning_logged
 
             self.head_drop_start_time = 0
             self.head_open_start_time = None
@@ -485,6 +547,15 @@ class FatigueManager:
             self.head_reason = ""
 
             if was_head_dropped:
+                if had_logged_warning and head_start > 0:
+                    drop_duration = current_time - head_start
+                    self.completed_violations.append({
+                        'warning_level': 'Danger',
+                        'reason': f"GUC DAU NHAM MAT ({drop_duration:.1f}s)",
+                        'category': 'head',
+                        'duration': drop_duration,
+                        'timestamp': current_time
+                    })
                 # Ngẩng đầu tỉnh táo: lập tức trở về 0đ
                 self.head_drop_warning_logged = False
                 if not self.is_sleeping and not self.is_yawning and not self.is_yellow_red_alert and current_time >= self.slow_blink_until:

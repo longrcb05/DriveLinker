@@ -1486,5 +1486,557 @@
     "score": 100,
     "reason": "NGU GAT (1.5s)",
     "consumed": false
+  },
+  {
+    "timestamp": 1795777828.59,
+    "datetime": "27/11/2026 18:10:28",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.36s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795777933.806,
+    "datetime": "27/11/2026 18:12:13",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.48s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795777988.403,
+    "datetime": "27/11/2026 18:13:08",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.34s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795780805.69,
+    "datetime": "27/11/2026 19:00:05",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.48s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795780808.263,
+    "datetime": "27/11/2026 19:00:08",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (1.17s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795780810.216,
+    "datetime": "27/11/2026 19:00:10",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795780811.735,
+    "datetime": "27/11/2026 19:00:11",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "NGAP SAU (3.0s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795780820.634,
+    "datetime": "27/11/2026 19:00:20",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795780822.146,
+    "datetime": "27/11/2026 19:00:22",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "NGAP SAU (3.0s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795780829.101,
+    "datetime": "27/11/2026 19:00:29",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (1.50s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795780855.635,
+    "datetime": "27/11/2026 19:00:55",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795780857.122,
+    "datetime": "27/11/2026 19:00:57",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "NGAP SAU (3.0s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795780858.575,
+    "datetime": "27/11/2026 19:00:58",
+    "type": "YELLOW",
+    "score": 80,
+    "reason": "CHOP MAT CHAM (0.33s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795780874.295,
+    "datetime": "27/11/2026 19:01:14",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.39s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795780975.421,
+    "datetime": "27/11/2026 19:02:55",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.89s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795780977.338,
+    "datetime": "27/11/2026 19:02:57",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.48s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795780980.677,
+    "datetime": "27/11/2026 19:03:00",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.56s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795780984.013,
+    "datetime": "27/11/2026 19:03:04",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.68s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795780984.013,
+    "datetime": "27/11/2026 19:03:04",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "CANH BAO CAM (DAT 5 LAN VANG/10P)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795780995.057,
+    "datetime": "27/11/2026 19:03:15",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.33s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795781002.839,
+    "datetime": "27/11/2026 19:03:22",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795781003.15,
+    "datetime": "27/11/2026 19:03:23",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (1.15s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795781319.239,
+    "datetime": "27/11/2026 19:08:39",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.49s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795781321.828,
+    "datetime": "27/11/2026 19:08:41",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.50s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795781321.828,
+    "datetime": "27/11/2026 19:08:41",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "CANH BAO CAM (DAT 5 LAN VANG/10P)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795781338.873,
+    "datetime": "27/11/2026 19:08:58",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.37s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795781351.206,
+    "datetime": "27/11/2026 19:09:11",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.41s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795781353.63,
+    "datetime": "27/11/2026 19:09:13",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795781384.33,
+    "datetime": "27/11/2026 19:09:44",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.37s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795781386.007,
+    "datetime": "27/11/2026 19:09:46",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.47s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795781386.007,
+    "datetime": "27/11/2026 19:09:46",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "CANH BAO CAM (DAT 5 LAN VANG/10P)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795781437.237,
+    "datetime": "27/11/2026 19:10:37",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.35s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795781438.54,
+    "datetime": "27/11/2026 19:10:38",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.36s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795781440.213,
+    "datetime": "27/11/2026 19:10:40",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.46s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795782867.488,
+    "datetime": "27/11/2026 19:34:27",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.72s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795782870.47,
+    "datetime": "27/11/2026 19:34:30",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (1.02s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795782873.523,
+    "datetime": "27/11/2026 19:34:33",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795782874.961,
+    "datetime": "27/11/2026 19:34:34",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795782875.023,
+    "datetime": "27/11/2026 19:34:35",
+    "type": "ORANGE",
+    "score": 100,
+    "reason": "NGAP SAU (3.0s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795866702.61,
+    "datetime": "28/11/2026 18:51:42",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.6s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795866704.092,
+    "datetime": "28/11/2026 18:51:44",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "NGAP SAU (3.0s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795867036.621,
+    "datetime": "28/11/2026 18:57:16",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795867038.126,
+    "datetime": "28/11/2026 18:57:18",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "NGAP SAU (3.0s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795867044.899,
+    "datetime": "28/11/2026 18:57:24",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.96s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795867047.585,
+    "datetime": "28/11/2026 18:57:27",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.39s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795867051.763,
+    "datetime": "28/11/2026 18:57:31",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.64s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795867265.951,
+    "datetime": "28/11/2026 19:01:05",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795867272.075,
+    "datetime": "28/11/2026 19:01:12",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (1.32s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795867279.338,
+    "datetime": "28/11/2026 19:01:19",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795867280.859,
+    "datetime": "28/11/2026 19:01:20",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "NGAP SAU (3.0s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795867290.405,
+    "datetime": "28/11/2026 19:01:30",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795867297.333,
+    "datetime": "28/11/2026 19:01:37",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.86s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795867298.431,
+    "datetime": "28/11/2026 19:01:38",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.58s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795867304.571,
+    "datetime": "28/11/2026 19:01:44",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795876330.643,
+    "datetime": "28/11/2026 21:32:10",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795876332.129,
+    "datetime": "28/11/2026 21:32:12",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "NGAP SAU (3.0s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795876336.352,
+    "datetime": "28/11/2026 21:32:16",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795876342.005,
+    "datetime": "28/11/2026 21:32:22",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795876343.473,
+    "datetime": "28/11/2026 21:32:23",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "NGAP SAU (3.0s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795876792.491,
+    "datetime": "28/11/2026 21:39:52",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795876793.072,
+    "datetime": "28/11/2026 21:39:53",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795876815.092,
+    "datetime": "28/11/2026 21:40:15",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795876817.099,
+    "datetime": "28/11/2026 21:40:17",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.76s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795876819.391,
+    "datetime": "28/11/2026 21:40:19",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795876819.526,
+    "datetime": "28/11/2026 21:40:19",
+    "type": "YELLOW",
+    "score": 100,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795876827.381,
+    "datetime": "28/11/2026 21:40:27",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.6s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795876828.842,
+    "datetime": "28/11/2026 21:40:28",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "NGAP SAU (3.0s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795876830.436,
+    "datetime": "28/11/2026 21:40:30",
+    "type": "YELLOW",
+    "score": 80,
+    "reason": "CHOP MAT CHAM (0.55s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795876834.427,
+    "datetime": "28/11/2026 21:40:34",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
   }
 ]
