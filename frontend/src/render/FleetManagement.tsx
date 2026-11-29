@@ -458,7 +458,24 @@ export default function FleetManagement() {
     setIsModalOpen(true);
   };
 
-  // Lưu Form Thêm / Sửa
+  /**
+   * Phương thức: handleSubmitForm
+   * Mục đích: Xử lý lưu dữ liệu Form cho cả 2 luồng: Thêm mới (Create) và Cập nhật (Edit) phương tiện.
+   * 
+   * Chi tiết luồng xử lý và các điều kiện ràng buộc:
+   * 1. Bước 1 - Kiểm tra Biển số xe: Biển số là trường định danh bắt buộc, không được để trống hoặc chỉ chứa khoảng trắng.
+   * 2. Bước 2 - Kiểm tra Số điện thoại tài xế (nếu có nhập): Phải tuân theo định dạng 10 chữ số và bắt đầu bằng số 0.
+   * 3. Bước 3 - Phân luồng nghiệp vụ:
+   *    - Trường hợp Cập nhật (editingVehicle !== null):
+   *      + Bảo toàn tuyệt đối giá trị `firstImageReceivedAt` đã ghi nhận ban đầu từ thiết bị, ngăn chặn việc bị ghi đè
+   *        khi người dùng chỉ muốn cập nhật thông tin biển số, tài xế hoặc ngày lắp đặt.
+   *      + Gọi `vehicleService.updateVehicle` để đồng bộ dữ liệu.
+   *    - Trường hợp Thêm mới (editingVehicle === null):
+   *      + Khởi tạo phương tiện với `firstImageReceivedAt = ''` (rỗng) vì xe mới tạo chưa lắp đặt xong thiết bị
+   *        và chưa chụp bức ảnh đầu tiên về hệ thống.
+   *      + Gọi `vehicleService.createVehicle` để lưu mới.
+   * 4. Bước 4 - Hoàn tất: Đóng modal, xóa thông báo lỗi và tải lại danh sách đội xe để cập nhật giao diện người dùng.
+   */
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.plate.trim()) {
@@ -482,7 +499,10 @@ export default function FleetManagement() {
           firstImageReceivedAt: preservedFirstImage
         });
       } else {
-        await vehicleService.createVehicle(tenantId, formData);
+        await vehicleService.createVehicle(tenantId, {
+          ...formData,
+          firstImageReceivedAt: '', // Khi tạo mới chưa có ảnh, sẽ tính khi lắp đặt xong và chụp về
+        });
       }
       setIsModalOpen(false);
       await loadVehicles();
@@ -980,7 +1000,9 @@ export default function FleetManagement() {
                     {editingVehicle ? t('fleet.editVehicle') : t('fleet.addVehicle')}
                   </h3>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    {t('fleet.deviceSectionDesc')}
+                    {editingVehicle
+                      ? (t('fleet.editVehicleSubtitle') || 'Cập nhật thông tin phương tiện, thiết bị phần cứng và mốc kích hoạt nhận diện')
+                      : (t('fleet.addVehicleSubtitle') || 'Mã định danh phần cứng (IMEI, Serial) và ngày lắp đặt thiết bị')}
                   </p>
                 </div>
               </div>
@@ -1252,7 +1274,7 @@ export default function FleetManagement() {
                           <option value="">
                             {activeCameraOptions.length > 0
                               ? `-- ${t('fleet.selectCameraPlaceholder') || 'Chọn Serial Camera từ Admin...'} --`
-                              : `-- ${t('fleet.noCameraAvailable') || 'Không có Camera AI khả dụng (đã gắn hết)'} --`}
+                              : `-- ${t('fleet.noCameraAvailable') || 'Không có Camera khả dụng (đã gắn hết)'} --`}
                           </option>
                           {activeCameraOptions.map(dev => (
                             <option key={dev.id || dev.serial} value={dev.serial}>
@@ -1275,36 +1297,58 @@ export default function FleetManagement() {
                         />
                       </div>
 
-                      {/* Thời gian nhận hình ảnh đầu tiên khi active thiết bị */}
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">
-                          {t('fleet.firstImageTime')}
-                        </label>
-                        {editingVehicle?.firstImageReceivedAt ? (
-                          <div className="space-y-1">
-                            <input
-                              type="datetime-local"
-                              readOnly
-                              value={formData.firstImageReceivedAt}
-                              className="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg text-xs font-mono font-medium text-slate-600 outline-none cursor-not-allowed select-all"
-                            />
-                            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600">
-                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-                              <span>{t('fleet.firstImageRecorded') || 'Đã ghi nhận mốc kích hoạt ban đầu (Bảo toàn dữ liệu)'}</span>
+                      {/* 
+                        KHỐI HIỂN THỊ THỜI GIAN NHẬN HÌNH ẢNH ĐẦU TIÊN KHI ACTIVE:
+                        - Quy tắc hiển thị: Chỉ xuất hiện ở chế độ Cập nhật phương tiện (editingVehicle !== null).
+                          Ẩn hoàn toàn khi Thêm phương tiện mới vì xe mới chưa hoàn thành lắp đặt phần cứng.
+                        - Phân nhánh 1 - Đã có mốc ảnh: Hiển thị mốc thời gian dạng chỉ đọc (Read-only) và thông báo
+                          trạng thái "Camera hoạt động ổn định" với biểu tượng tích xanh.
+                        - Phân nhánh 2 - Chưa có mốc ảnh: Hiển thị khung cảnh báo màu vàng giải thích quy trình tự động:
+                          khi lắp đặt xong, bức ảnh đầu tiên chụp gửi về sẽ tự động ghi nhận làm mốc kích hoạt,
+                          kèm nút bấm thử nghiệm cho phép người dùng mô phỏng quá trình này nếu muốn.
+                      */}
+                      {editingVehicle && (
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">
+                            {t('fleet.firstImageTime')}
+                          </label>
+                          {editingVehicle.firstImageReceivedAt || formData.firstImageReceivedAt ? (
+                            <div className="space-y-1.5">
+                              <div className="flex items-center gap-2 px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg">
+                                <Camera className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                <span className="font-mono text-xs font-bold text-slate-800">
+                                  {(editingVehicle.firstImageReceivedAt || formData.firstImageReceivedAt).replace('T', ' ')}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600">
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                                <span>{t('fleet.firstImageRecorded') || 'Camera hoạt động ổn định'}</span>
+                              </div>
                             </div>
-                          </div>
-                        ) : (
-                          <input
-                            type="datetime-local"
-                            value={formData.firstImageReceivedAt}
-                            onChange={e => setFormData({ ...formData, firstImageReceivedAt: e.target.value })}
-                            className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-lg text-xs font-mono font-medium text-slate-800 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-200"
-                          />
-                        )}
-                        <p className="text-[10px] text-slate-400 mt-1 leading-tight">
-                          {t('fleet.firstImageHint')}
-                        </p>
-                      </div>
+                          ) : (
+                            <div className="p-2.5 bg-amber-50/90 border border-amber-200/90 rounded-lg flex items-start gap-2">
+                              <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                              <div className="text-[11px] text-amber-900 leading-relaxed">
+                                <span className="font-bold block">{t('fleet.firstImagePending') || 'Chưa nhận hình ảnh đầu tiên'}</span>
+                                <span className="text-amber-700">
+                                  {t('fleet.firstImagePendingDesc') || 'Khi lắp đặt xong, hình ảnh đầu tiên Camera chụp gửi về sẽ tự động được tính làm mốc kích hoạt ban đầu.'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nowIso = new Date().toISOString().slice(0, 16);
+                                    setFormData(prev => ({ ...prev, firstImageReceivedAt: nowIso }));
+                                  }}
+                                  className="mt-2 text-[11px] font-bold text-indigo-700 hover:text-indigo-900 flex items-center gap-1 cursor-pointer bg-white/80 hover:bg-white px-2 py-1 rounded border border-amber-200 transition"
+                                >
+                                  <Camera className="w-3 h-3 text-indigo-600" />
+                                  <span>Ghi nhận mốc ảnh đầu tiên ngay (Thử nghiệm)</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                   </div>
