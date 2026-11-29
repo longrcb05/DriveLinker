@@ -2,8 +2,9 @@ import prisma from '@/lib/prisma';
 import { AlertRequest } from '@/alert/dto/AlertRequest';
 import { RealtimeAlertEvent } from '@/alert/dto/RealtimeAlertEvent';
 import { AlertDetailResponse } from '@/alert/dto/AlertDetailResponse';
-import { MonitoringStatus } from '@/monitoring/enums/MonitoringStatus';
+import { resolveOrCreateMonitoringSession } from '@/monitoring/service/MonitoringSessionHelper';
 import { ResolutionStatus } from '@/alert/enums/ResolutionStatus';
+import { ConflictError } from '@/common/errors/ApiErrorHandler';
 
 /**
  * Service lưu trữ, truy vấn và xử lý Cảnh báo (Alerts).
@@ -30,43 +31,17 @@ export class AlertService {
       },
     });
 
-    if (!device || !device.vehicle) {
-      throw new Error('Thiết bị không tồn tại hoặc chưa được gán vào xe');
+    if (!device || !device.vehicle || !device.organizationId) {
+      throw new Error('Thiết bị không tồn tại hoặc chưa được gán vào doanh nghiệp/xe');
     }
 
     const vehicle = device.vehicle;
 
-    let activeSession = await prisma.monitoringSession.findFirst({
-      where: {
-        vehicleId: vehicle.id,
-        status: MonitoringStatus.ACTIVE,
-      },
-    });
-
-    // Tự động kích hoạt phiên giám sát nếu chưa có
-    if (!activeSession) {
-      const contract =
-        (await prisma.rentalContract.findFirst({
-          where: { vehicleId: vehicle.id },
-          orderBy: { id: 'desc' },
-        })) ||
-        (await prisma.rentalContract.findFirst({
-          orderBy: { id: 'desc' },
-        }));
-
-      if (contract) {
-        activeSession = await prisma.monitoringSession.create({
-          data: {
-            contractId: contract.id,
-            vehicleId: vehicle.id,
-            startedAt: new Date(),
-            status: MonitoringStatus.ACTIVE,
-          },
-        });
-      } else {
-        throw new Error('Xe chưa có hợp đồng nào để khởi tạo phiên giám sát Cảnh báo.');
-      }
-    }
+    const activeSession = await resolveOrCreateMonitoringSession(
+      vehicle.id,
+      device.organizationId,
+      'Cảnh báo'
+    );
 
     const occurredAtDate = new Date(request.occurredAt);
 
@@ -125,7 +100,7 @@ export class AlertService {
       take: 100,
     });
 
-    return list.map((item) => new AlertDetailResponse(item));
+    return list.map((item: any) => new AlertDetailResponse(item));
   }
 
   /**
@@ -134,35 +109,53 @@ export class AlertService {
   public static async resolveAlert(
     alertId: string | number,
     userId: number,
+    organizationId: number,
     note?: string,
     actionName?: string
   ): Promise<AlertDetailResponse> {
-    const numericId = BigInt(alertId);
+    const idStr = String(alertId).trim();
+    if (!/^\d+$/.test(idStr)) {
+      throw new Error('ID cảnh báo không hợp lệ.');
+    }
+    const numericId = BigInt(idStr);
 
-    const existingAlert = await prisma.alert.findUnique({
-      where: { id: numericId },
+    const existingAlert = await prisma.alert.findFirst({
+      where: {
+        id: numericId,
+        organizationId,
+      },
     });
 
     if (!existingAlert) {
-      throw new Error('Không tìm thấy cảnh báo.');
+      throw new Error('Không tìm thấy cảnh báo hoặc bạn không có quyền truy cập.');
     }
 
     if (existingAlert.resolutionStatus === 'RESOLVED') {
-      throw new Error('Cảnh báo này đã được giải quyết trước đó.');
+      throw new ConflictError('Cảnh báo này đã được giải quyết trước đó.');
     }
 
     const now = new Date();
 
-    const updatedAlert = await prisma.$transaction(async (tx) => {
-      // 1. Cập nhật trạng thái Cảnh báo thành RESOLVED
-      const alert = await tx.alert.update({
-        where: { id: numericId },
+    const updatedAlert = await prisma.$transaction(async (tx: { alert: { updateMany: (arg0: { where: { id: bigint; organizationId: number; resolutionStatus: { not: string; }; }; data: { resolutionStatus: string; resolvedBy: number; resolvedAt: Date; resolutionNote: string | null; }; }) => any; findUniqueOrThrow: (arg0: { where: { id: bigint; }; include: { vehicle: boolean; resolver: boolean; }; }) => any; }; alertAction: { create: (arg0: { data: { alertId: bigint; action: string; performedBy: number; note: string; }; }) => any; }; }) => {
+      const claim = await tx.alert.updateMany({
+        where: {
+          id: numericId,
+          organizationId,
+          resolutionStatus: { not: 'RESOLVED' },
+        },
         data: {
           resolutionStatus: 'RESOLVED',
           resolvedBy: userId,
           resolvedAt: now,
-          resolutionNote: note || null,
+          resolutionNote: note?.slice(0, 500) || null,
         },
+      });
+      if (claim.count === 0) {
+        throw new ConflictError('Cảnh báo này vừa được xử lý bởi một nhân viên khác.');
+      }
+
+      const alert = await tx.alert.findUniqueOrThrow({
+        where: { id: numericId },
         include: {
           vehicle: true,
           resolver: true,

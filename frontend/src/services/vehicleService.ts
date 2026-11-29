@@ -17,6 +17,7 @@ export type VehicleStatus =
 
 export interface Vehicle {
   id: string; // Biển số xe hoặc mã định danh duy nhất (VD: '43A-112.22')
+  backendId?: number;
   plate: string;
   brand: string;
   model: string;
@@ -351,15 +352,19 @@ class VehicleService {
             if (existingIdx >= 0) {
               all[existingIdx] = {
                 ...all[existingIdx],
+                backendId: beVehicle.id ? Number(beVehicle.id) : all[existingIdx].backendId,
                 status: (beVehicle.status as VehicleStatus) || all[existingIdx].status,
                 brand: beVehicle.brand || all[existingIdx].brand,
                 model: beVehicle.model || all[existingIdx].model,
+                year: Number(beVehicle.year) || all[existingIdx].year,
+                driverPhone: beVehicle.driverPhone || all[existingIdx].driverPhone,
                 updatedAt: Date.now()
               };
               updated = true;
             } else {
               all.push({
                 id: plate,
+                backendId: beVehicle.id ? Number(beVehicle.id) : undefined,
                 plate,
                 brand: beVehicle.brand || 'Hyundai',
                 model: beVehicle.model || 'Thương mại',
@@ -503,15 +508,22 @@ class VehicleService {
       const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
       if (token) {
         const vType = data.payload?.toLowerCase().includes('chỗ') ? 'CAR' : 'TRUCK';
-        await axiosClient.post('/vehicles', {
+        const res = await axiosClient.post('/vehicles', {
           licensePlate: cleanPlate,
           vehicleType: vType,
           brand: data.brand.trim() || 'Hyundai',
           model: data.model.trim() || 'Thương mại',
+          year: data.year,
+          driverPhone: data.driverPhone?.trim() || undefined,
         });
+        const createdId = res.data?.data?.id;
+        if (createdId) {
+          newVehicle.backendId = Number(createdId);
+          this.saveStorage(all);
+        }
       }
-    } catch (apiErr) {
-      console.warn('Lưu phương tiện lên backend chưa thành công (đã lưu local storage):', apiErr);
+    } catch (apiErr: any) {
+      console.warn('Lưu phương tiện lên backend chưa thành công:', apiErr?.response?.data?.message || apiErr);
     }
 
     return newVehicle;
@@ -536,6 +548,22 @@ class VehicleService {
       ...data,
       updatedAt: Date.now(),
     };
+
+    try {
+      const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
+      if (token && updatedVehicle.backendId) {
+        await axiosClient.put(`/vehicles/${updatedVehicle.backendId}`, {
+          licensePlate: data.plate,
+          brand: data.brand,
+          model: data.model,
+          year: data.year,
+          driverPhone: data.driverPhone,
+          status: data.status,
+        });
+      }
+    } catch (apiErr: any) {
+      console.warn('Cập nhật phương tiện trên backend chưa thành công:', apiErr?.response?.data?.message || apiErr);
+    }
 
     all[index] = updatedVehicle;
     this.saveStorage(all);
@@ -567,6 +595,23 @@ class VehicleService {
       );
     }
 
+    if (
+      vehicle.backendId &&
+      (currentStatus === 'PENDING_INSPECTION' || currentStatus === 'MAINTENANCE') &&
+      (targetStatus === 'AVAILABLE' || targetStatus === 'MAINTENANCE')
+    ) {
+      try {
+        const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
+        if (token) {
+          await axiosClient.post(`/vehicles/${vehicle.backendId}/inspect`, {
+            passed: targetStatus === 'AVAILABLE',
+          });
+        }
+      } catch (apiErr: any) {
+        console.warn('Nghiệm thu xe trên backend chưa thành công:', apiErr?.response?.data?.message || apiErr);
+      }
+    }
+
     return this.updateVehicle(tenantId, vehicle.id, {
       status: targetStatus,
       notes: reason ? `${vehicle.notes || ''} [${new Date().toLocaleDateString('vi-VN')}]: ${reason}`.trim() : vehicle.notes,
@@ -588,18 +633,18 @@ class VehicleService {
       throw new Error('Không thể xóa phương tiện đang trong hợp đồng thuê. Vui lòng hoàn tất thu hồi xe trước khi xóa!');
     }
 
-    const remaining = all.filter(v => !(v.tenantId === tenantId && (v.id === id || v.plate === id)));
-    this.saveStorage(remaining);
-
-    // Đồng bộ xóa trên backend API nếu có token
+    // Đồng bộ xóa trên backend API nếu có token và backendId số
     try {
       const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
-      if (token) {
-        await axiosClient.delete(`/vehicles/${encodeURIComponent(id)}`);
+      if (token && target.backendId) {
+        await axiosClient.delete(`/vehicles/${target.backendId}`);
       }
-    } catch (apiErr) {
-      console.warn('Xóa phương tiện trên backend chưa thành công (đã xóa local storage):', apiErr);
+    } catch (apiErr: any) {
+      throw new Error(apiErr?.response?.data?.message || 'Không thể xóa phương tiện trên hệ thống.');
     }
+
+    const remaining = all.filter(v => !(v.tenantId === tenantId && (v.id === id || v.plate === id)));
+    this.saveStorage(remaining);
 
     return true;
   }

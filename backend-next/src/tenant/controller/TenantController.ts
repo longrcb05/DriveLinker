@@ -1,29 +1,17 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
-import JwtService from '@/common/security/JwtService';
+import RoleGuard, { TENANT_ROLES } from '@/common/security/RoleGuard';
+import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import TenantService from '@/tenant/service/TenantService';
 
 export class TenantController {
-  private static async extractAuth(request: NextRequest) {
-    const authHeader = request.headers.get('authorization');
-    const token = JwtService.getTokenFromHeader(authHeader);
-    if (!token) throw new Error('Chưa xác thực người dùng.');
-
-    const user = await JwtService.extractUser(token);
-    if (!user) throw new Error('Token không hợp lệ hoặc đã hết hạn.');
-
-    return user;
-  }
-
   /**
    * PUT /api/tenant/security/code
    */
   static async updateCompanyCode(request: NextRequest) {
     try {
-      const user = await this.extractAuth(request);
-      if (user.role !== 'ADMIN' && user.role !== 'TENANT_ADMIN') {
-        return ApiResponse.forbidden('Chỉ Quản lý (Admin) mới có quyền đổi mã công ty.');
-      }
+      const user = await RoleGuard.requireAuth(request);
+      RoleGuard.requireTenantAdmin(user);
 
       const body = await request.json();
       const { newCode } = body;
@@ -36,8 +24,8 @@ export class TenantController {
         message: 'Đổi mã doanh nghiệp thành công!',
         companyCode: result.companyCode,
       });
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi cập nhật mã công ty.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi cập nhật mã công ty.');
     }
   }
 
@@ -46,11 +34,14 @@ export class TenantController {
    */
   static async getAccessDevices(request: NextRequest) {
     try {
-      const user = await this.extractAuth(request);
+      const user = await RoleGuard.requireAuth(request);
+      if (user.role !== TENANT_ROLES.ADMIN && user.role !== 'TENANT_ADMIN' && user.role !== TENANT_ROLES.SUPER_ADMIN_VIEW) {
+        return ApiResponse.forbidden('Chỉ Quản lý (ADMIN) mới có quyền xem danh sách thiết bị truy cập.');
+      }
       const devices = await TenantService.getAccessDevices(user.organizationId);
       return ApiResponse.success(devices);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi lấy danh sách thiết bị.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi lấy danh sách thiết bị.');
     }
   }
 
@@ -59,9 +50,12 @@ export class TenantController {
    */
   static async updateDeviceStatus(request: NextRequest, deviceId: string) {
     try {
-      const user = await this.extractAuth(request);
-      if (user.role !== 'ADMIN' && user.role !== 'TENANT_ADMIN') {
-        return ApiResponse.forbidden('Chỉ Quản lý mới có quyền phê duyệt/khóa thiết bị.');
+      const user = await RoleGuard.requireAuth(request);
+      RoleGuard.requireTenantAdmin(user);
+
+      const numericId = Number(deviceId);
+      if (!Number.isInteger(numericId) || numericId <= 0) {
+        return ApiResponse.error('ID thiết bị không hợp lệ.', 400);
       }
 
       const body = await request.json();
@@ -71,14 +65,14 @@ export class TenantController {
       }
 
       const result = await TenantService.updateDeviceStatus(
-        Number(deviceId),
+        numericId,
         status,
         user.organizationId,
         user.userId
       );
       return ApiResponse.success(result);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi cập nhật trạng thái thiết bị.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi cập nhật trạng thái thiết bị.');
     }
   }
 
@@ -87,11 +81,67 @@ export class TenantController {
    */
   static async getAuditLogs(request: NextRequest) {
     try {
-      const user = await this.extractAuth(request);
+      const user = await RoleGuard.requireAuth(request);
+      if (user.role !== TENANT_ROLES.ADMIN && user.role !== 'TENANT_ADMIN' && user.role !== TENANT_ROLES.SUPER_ADMIN_VIEW) {
+        return ApiResponse.forbidden('Chỉ Quản lý (ADMIN) mới có quyền xem nhật ký thao tác.');
+      }
       const logs = await TenantService.getAuditLogs(user.organizationId);
       return ApiResponse.success(logs);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi tải nhật ký thao tác.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi tải nhật ký thao tác.');
+    }
+  }
+
+  /**
+   * GET /api/tenant/users
+   */
+  static async getUsers(request: NextRequest) {
+    try {
+      const user = await RoleGuard.requireAuth(request);
+      if (user.role !== TENANT_ROLES.ADMIN && user.role !== 'TENANT_ADMIN' && user.role !== TENANT_ROLES.SUPER_ADMIN_VIEW) {
+        return ApiResponse.forbidden('Chỉ Quản lý (ADMIN) mới có quyền xem danh sách nhân sự.');
+      }
+      const users = await TenantService.getUsers(user.organizationId);
+      return ApiResponse.success(users);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi tải danh sách nhân sự.');
+    }
+  }
+
+  /**
+   * POST /api/tenant/users
+   */
+  static async createUser(request: NextRequest) {
+    try {
+      const user = await RoleGuard.requireAuth(request);
+      RoleGuard.requireTenantAdmin(user);
+
+      const body = await request.json();
+      const created = await TenantService.createUser(user.organizationId, user.userId, body);
+      return ApiResponse.success(created, 'Tạo tài khoản nhân sự thành công.');
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi tạo tài khoản nhân sự.');
+    }
+  }
+
+  /**
+   * PATCH /api/tenant/users/[id]/status
+   */
+  static async updateUserStatus(request: NextRequest, targetUserId: number) {
+    try {
+      const user = await RoleGuard.requireAuth(request);
+      RoleGuard.requireTenantAdmin(user);
+
+      const body = await request.json();
+      const updated = await TenantService.updateUserStatus(
+        user.organizationId,
+        user.userId,
+        targetUserId,
+        body
+      );
+      return ApiResponse.success(updated, 'Cập nhật tài khoản nhân sự thành công.');
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi cập nhật tài khoản nhân sự.');
     }
   }
 }

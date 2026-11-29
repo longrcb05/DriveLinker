@@ -1,6 +1,8 @@
 import prisma from '@/lib/prisma';
 import { PriceChangeRequestDto } from '@/price/dto/PriceChangeRequestDto';
 import { PriceChangeResponse } from '@/price/dto/PriceChangeResponse';
+import { ConflictError } from '@/common/errors/ApiErrorHandler';
+import { priceRequestPayloadSchema } from '@/common/validation/ZodSchemas';
 
 /**
  * Service xử lý quy trình phê duyệt thay đổi giá hợp đồng (Price Approvals).
@@ -15,13 +17,10 @@ export class PriceChangeService {
     staffId: number,
     dto: PriceChangeRequestDto
   ): Promise<PriceChangeResponse> {
-    if (dto.proposedPrice === undefined || dto.proposedPrice === null || dto.proposedPrice < 0) {
-      throw new Error('Giá đề xuất không hợp lệ (phải >= 0).');
-    }
-
-    if (!dto.reason || dto.reason.trim() === '') {
-      throw new Error('Vui lòng nêu rõ lý do yêu cầu thay đổi giá.');
-    }
+    const parsed = priceRequestPayloadSchema.parse({
+      proposedPrice: Number(dto?.proposedPrice),
+      reason: dto?.reason ?? '',
+    });
 
     const staff = await prisma.user.findUnique({
       where: { id: staffId },
@@ -45,26 +44,31 @@ export class PriceChangeService {
       throw new Error('Hợp đồng đã kết thúc hoặc bị hủy, không thể yêu cầu đổi giá.');
     }
 
-    if (contract.hasPendingPriceRequest) {
-      throw new Error('Hợp đồng này đang có một yêu cầu đổi giá chờ duyệt.');
+    if (Number(contract.price ?? 0) === parsed.proposedPrice) {
+      throw new Error('Giá đề xuất phải khác giá hiện tại của hợp đồng.');
     }
 
-    // Thực hiện trong Transaction để đảm bảo tính toàn vẹn
-    const savedRequest = await prisma.$transaction(async (tx) => {
-      // 1. Đánh dấu cờ trên hợp đồng
-      await tx.rentalContract.update({
-        where: { id: contractId },
+    if (contract.hasPendingPriceRequest) {
+      throw new ConflictError('Hợp đồng này đang có một yêu cầu đổi giá chờ duyệt.');
+    }
+
+    // Thực hiện trong Transaction để đảm bảo tính toàn vẹn & chống double-submit
+    const savedRequest = await prisma.$transaction(async (tx: { rentalContract: { updateMany: (arg0: { where: { id: number; hasPendingPriceRequest: boolean; }; data: { hasPendingPriceRequest: boolean; }; }) => any; }; priceChangeRequest: { create: (arg0: { data: { contractId: any; requestedByStaffId: any; currentPrice: any; proposedPrice: number; reason: string; status: string; }; include: { contract: boolean; requestedByStaff: boolean; }; }) => any; }; }) => {
+      const lockResult = await tx.rentalContract.updateMany({
+        where: { id: contractId, hasPendingPriceRequest: false },
         data: { hasPendingPriceRequest: true },
       });
+      if (lockResult.count === 0) {
+        throw new ConflictError('Hợp đồng này vừa có yêu cầu đổi giá khác được tạo.');
+      }
 
-      // 2. Tạo bản ghi yêu cầu đổi giá
       const req = await tx.priceChangeRequest.create({
         data: {
           contractId: contract.id,
           requestedByStaffId: staff.id,
           currentPrice: contract.price ?? 0,
-          proposedPrice: dto.proposedPrice,
-          reason: dto.reason.trim(),
+          proposedPrice: parsed.proposedPrice,
+          reason: parsed.reason,
           status: 'PENDING',
         },
         include: {
@@ -103,7 +107,7 @@ export class PriceChangeService {
       orderBy: { createdAt: 'desc' },
     });
 
-    return list.map((item) => new PriceChangeResponse(item));
+    return list.map((item: any) => new PriceChangeResponse(item));
   }
 
   /**
@@ -112,46 +116,58 @@ export class PriceChangeService {
   public static async approveRequest(
     requestId: number,
     managerId: number,
-    managerNote?: string
+    organizationId: number,
+    managerNote?: string,
+    approvedPrice?: number
   ): Promise<PriceChangeResponse> {
+    if (approvedPrice !== undefined && approvedPrice !== null) {
+      if (!Number.isFinite(approvedPrice) || approvedPrice <= 0 || approvedPrice > 10_000_000_000) {
+        throw new Error('Giá phê duyệt phải lớn hơn 0 và không vượt quá 10 tỷ VNĐ.');
+      }
+    }
     const existingReq = await prisma.priceChangeRequest.findUnique({
       where: { id: requestId },
       include: { contract: true },
     });
 
-    if (!existingReq) {
-      throw new Error('Không tìm thấy yêu cầu thay đổi giá.');
+    if (!existingReq || existingReq.contract.organizationId !== organizationId) {
+      throw new Error('Không tìm thấy yêu cầu thay đổi giá hoặc bạn không có quyền truy cập.');
     }
 
     if (existingReq.status !== 'PENDING') {
-      throw new Error('Yêu cầu này đã được xử lý trước đó.');
+      throw new ConflictError('Yêu cầu này đã được xử lý trước đó.');
     }
 
     const now = new Date();
 
-    const updated = await prisma.$transaction(async (tx) => {
-      // 1. Cập nhật trạng thái yêu cầu
-      const req = await tx.priceChangeRequest.update({
-        where: { id: requestId },
+    const updated = await prisma.$transaction(async (tx: { priceChangeRequest: { updateMany: (arg0: { where: { id: number; status: string; }; data: { status: string; reviewedByManagerId: number; reviewedAt: Date; managerNote: string | null; }; }) => any; findUniqueOrThrow: (arg0: { where: { id: number; }; include: { contract: boolean; requestedByStaff: boolean; reviewedByManager: boolean; }; }) => any; }; rentalContract: { update: (arg0: { where: { id: any; }; data: { price: any; hasPendingPriceRequest: boolean; }; }) => any; }; }) => {
+      const claim = await tx.priceChangeRequest.updateMany({
+        where: { id: requestId, status: 'PENDING' },
         data: {
           status: 'APPROVED',
           reviewedByManagerId: managerId,
           reviewedAt: now,
-          managerNote: managerNote || null,
+          managerNote: managerNote?.slice(0, 500) || null,
         },
+      });
+      if (claim.count === 0) {
+        throw new ConflictError('Yêu cầu này vừa được xử lý bởi một Quản lý khác.');
+      }
+
+      await tx.rentalContract.update({
+        where: { id: existingReq.contractId },
+        data: {
+          price: approvedPrice ?? existingReq.proposedPrice ?? existingReq.currentPrice,
+          hasPendingPriceRequest: false,
+        },
+      });
+
+      const req = await tx.priceChangeRequest.findUniqueOrThrow({
+        where: { id: requestId },
         include: {
           contract: true,
           requestedByStaff: true,
           reviewedByManager: true,
-        },
-      });
-
-      // 2. Cập nhật giá mới vào Hợp đồng và tắt cờ pending
-      await tx.rentalContract.update({
-        where: { id: existingReq.contractId },
-        data: {
-          price: existingReq.proposedPrice ?? existingReq.currentPrice,
-          hasPendingPriceRequest: false,
         },
       });
 
@@ -167,6 +183,7 @@ export class PriceChangeService {
   public static async rejectRequest(
     requestId: number,
     managerId: number,
+    organizationId: number,
     managerNote?: string
   ): Promise<PriceChangeResponse> {
     const existingReq = await prisma.priceChangeRequest.findUnique({
@@ -174,38 +191,43 @@ export class PriceChangeService {
       include: { contract: true },
     });
 
-    if (!existingReq) {
-      throw new Error('Không tìm thấy yêu cầu thay đổi giá.');
+    if (!existingReq || existingReq.contract.organizationId !== organizationId) {
+      throw new Error('Không tìm thấy yêu cầu thay đổi giá hoặc bạn không có quyền truy cập.');
     }
 
     if (existingReq.status !== 'PENDING') {
-      throw new Error('Yêu cầu này đã được xử lý trước đó.');
+      throw new ConflictError('Yêu cầu này đã được xử lý trước đó.');
     }
 
     const now = new Date();
 
-    const updated = await prisma.$transaction(async (tx) => {
-      // 1. Cập nhật trạng thái yêu cầu thành REJECTED
-      const req = await tx.priceChangeRequest.update({
-        where: { id: requestId },
+    const updated = await prisma.$transaction(async (tx: { priceChangeRequest: { updateMany: (arg0: { where: { id: number; status: string; }; data: { status: string; reviewedByManagerId: number; reviewedAt: Date; managerNote: string | null; }; }) => any; findUniqueOrThrow: (arg0: { where: { id: number; }; include: { contract: boolean; requestedByStaff: boolean; reviewedByManager: boolean; }; }) => any; }; rentalContract: { update: (arg0: { where: { id: any; }; data: { hasPendingPriceRequest: boolean; }; }) => any; }; }) => {
+      const claim = await tx.priceChangeRequest.updateMany({
+        where: { id: requestId, status: 'PENDING' },
         data: {
           status: 'REJECTED',
           reviewedByManagerId: managerId,
           reviewedAt: now,
-          managerNote: managerNote || null,
-        },
-        include: {
-          contract: true,
-          requestedByStaff: true,
-          reviewedByManager: true,
+          managerNote: managerNote?.slice(0, 500) || null,
         },
       });
+      if (claim.count === 0) {
+        throw new ConflictError('Yêu cầu này vừa được xử lý bởi một Quản lý khác.');
+      }
 
-      // 2. Mở lại cờ trên Hợp đồng
       await tx.rentalContract.update({
         where: { id: existingReq.contractId },
         data: {
           hasPendingPriceRequest: false,
+        },
+      });
+
+      const req = await tx.priceChangeRequest.findUniqueOrThrow({
+        where: { id: requestId },
+        include: {
+          contract: true,
+          requestedByStaff: true,
+          reviewedByManager: true,
         },
       });
 

@@ -17,8 +17,8 @@ export const priceService = {
     return res.data;
   },
 
-  approve: async (id: number | string, managerNote?: string) => {
-    const res = await axiosClient.post(`/price-requests/${id}/approve`, { managerNote });
+  approve: async (id: number | string, managerNote?: string, approvedPrice?: number) => {
+    const res = await axiosClient.post(`/price-requests/${id}/approve`, { managerNote, approvedPrice });
     return res.data;
   },
 

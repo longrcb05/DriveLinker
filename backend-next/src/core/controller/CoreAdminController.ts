@@ -1,22 +1,12 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
-import JwtService from '@/common/security/JwtService';
+import RoleGuard, { CORE_ADMIN_ROLES } from '@/common/security/RoleGuard';
+import { handleApiError } from '@/common/errors/ApiErrorHandler';
+import { parsePositiveIntId } from '@/common/validation/InputValidator';
 import CoreAdminService from '@/core/service/CoreAdminService';
+import CorePlatformService from '@/core/service/CorePlatformService';
 
 export class CoreAdminController {
-  private static async extractAdmin(request: NextRequest) {
-    const authHeader = request.headers.get('authorization');
-    const token = JwtService.getTokenFromHeader(authHeader);
-    if (!token) throw new Error('Chưa xác thực quyền Quản trị viên nền tảng.');
-
-    const user = await JwtService.extractUser(token);
-    if (!user || user.role !== 'SUPER_ADMIN') {
-      throw new Error('Yêu cầu quyền Super Admin để thực hiện thao tác này.');
-    }
-
-    return user;
-  }
-
   /**
    * POST /api/core/auth/login
    */
@@ -27,7 +17,7 @@ export class CoreAdminController {
       const result = await CoreAdminService.login(username, password);
       return ApiResponse.success(result);
     } catch (error: any) {
-      return ApiResponse.error(error.message || 'Đăng nhập Core Admin thất bại.', 401);
+      return ApiResponse.error(error?.message || 'Đăng nhập Core Admin thất bại.', 401);
     }
   }
 
@@ -36,11 +26,15 @@ export class CoreAdminController {
    */
   static async getTenants(request: NextRequest) {
     try {
-      await this.extractAdmin(request);
+      await RoleGuard.requireCoreAdmin(request, [
+        CORE_ADMIN_ROLES.SUPER_ADMIN,
+        CORE_ADMIN_ROLES.SUPPORT_ADMIN,
+        CORE_ADMIN_ROLES.BILLING_ADMIN,
+      ]);
       const tenants = await CoreAdminService.getTenants();
       return ApiResponse.success(tenants);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi lấy danh sách doanh nghiệp.', 403);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi lấy danh sách doanh nghiệp.');
     }
   }
 
@@ -49,12 +43,12 @@ export class CoreAdminController {
    */
   static async createTenant(request: NextRequest) {
     try {
-      await this.extractAdmin(request);
+      await RoleGuard.requireCoreAdmin(request, [CORE_ADMIN_ROLES.SUPER_ADMIN]);
       const body = await request.json();
       const tenant = await CoreAdminService.createTenant(body);
       return ApiResponse.success(tenant, 'Tạo doanh nghiệp thành công', 201);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi khởi tạo doanh nghiệp mới.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi khởi tạo doanh nghiệp mới.');
     }
   }
 
@@ -63,16 +57,19 @@ export class CoreAdminController {
    */
   static async impersonate(request: NextRequest, tenantIdStr: string) {
     try {
-      const admin = await this.extractAdmin(request);
-      const tenantId = parseInt(tenantIdStr, 10);
-      if (isNaN(tenantId)) {
+      const admin = await RoleGuard.requireCoreAdmin(request, [
+        CORE_ADMIN_ROLES.SUPER_ADMIN,
+        CORE_ADMIN_ROLES.SUPPORT_ADMIN,
+      ]);
+      const tenantId = parsePositiveIntId(tenantIdStr);
+      if (!tenantId) {
         return ApiResponse.error('Mã doanh nghiệp không hợp lệ.', 400);
       }
 
       const result = await CoreAdminService.impersonate(tenantId, admin.userId);
       return ApiResponse.success(result);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi tạo phiên nhập vai doanh nghiệp.', 403);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi tạo phiên nhập vai doanh nghiệp.');
     }
   }
 
@@ -81,11 +78,11 @@ export class CoreAdminController {
    */
   static async getPatches(request: NextRequest) {
     try {
-      await this.extractAdmin(request);
+      await RoleGuard.requireCoreAdmin(request, [CORE_ADMIN_ROLES.SUPER_ADMIN]);
       const patches = await CoreAdminService.getPatches();
       return ApiResponse.success(patches);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi lấy danh sách System Patches.', 403);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi lấy danh sách System Patches.');
     }
   }
 
@@ -94,126 +91,125 @@ export class CoreAdminController {
    */
   static async syncProduction(request: NextRequest) {
     try {
-      const admin = await this.extractAdmin(request);
+      const admin = await RoleGuard.requireCoreAdmin(request, [CORE_ADMIN_ROLES.SUPER_ADMIN]);
       const body = await request.json();
       const result = await CoreAdminService.syncProduction(admin.userId, body);
       return ApiResponse.success(result);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi đồng bộ cấu hình Production.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi đồng bộ cấu hình Production.');
     }
   }
 
-  // ================= CONTROLLER TÀI KHOẢN ADMIN =================
-  /**
-   * GET /api/core/accounts
-   */
+  // ================= ACCOUNTS (Ủy quyền về CorePlatformService - PostgreSQL thật) =================
   static async getAccounts(request: NextRequest) {
     try {
-      await this.extractAdmin(request);
-      const list = await CoreAdminService.getAccounts();
+      await RoleGuard.requireCoreAdmin(request, [CORE_ADMIN_ROLES.SUPER_ADMIN]);
+      const list = await CorePlatformService.getCoreAccounts();
       return ApiResponse.success(list);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi lấy danh sách tài khoản Core Admin.', 403);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi lấy danh sách tài khoản Core Admin.');
     }
   }
 
-  /**
-   * POST /api/core/accounts
-   */
   static async createAccount(request: NextRequest) {
     try {
-      await this.extractAdmin(request);
+      await RoleGuard.requireCoreAdmin(request, [CORE_ADMIN_ROLES.SUPER_ADMIN]);
       const body = await request.json();
-      const account = await CoreAdminService.createAccount(body);
+      const account = await CorePlatformService.createCoreAccount(body);
       return ApiResponse.success(account, 'Tạo tài khoản quản trị thành công', 201);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi tạo tài khoản quản trị.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi tạo tài khoản quản trị.');
     }
   }
 
-  /**
-   * PUT /api/core/accounts/[id]/lock
-   */
-  static async toggleAccountLock(request: NextRequest, accountIdStr: string) {
+  static async toggleAccountLock(request: NextRequest, idStr: string) {
     try {
-      await this.extractAdmin(request);
-      const id = parseInt(accountIdStr, 10);
-      if (isNaN(id)) return ApiResponse.error('Mã tài khoản không hợp lệ.', 400);
-
-      const result = await CoreAdminService.toggleAccountLock(id);
-      return ApiResponse.success(result, 'Cập nhật trạng thái tài khoản thành công');
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi cập nhật trạng thái tài khoản.', 400);
+      const admin = await RoleGuard.requireCoreAdmin(request, [CORE_ADMIN_ROLES.SUPER_ADMIN]);
+      const targetId = parsePositiveIntId(idStr);
+      if (!targetId) {
+        return ApiResponse.error('ID tài khoản không hợp lệ.', 400);
+      }
+      const body = await request.json();
+      const updated = await CorePlatformService.updateCoreAccountStatus(targetId, admin.userId, {
+        status: body?.status,
+      });
+      return ApiResponse.success(updated, 'Cập nhật trạng thái tài khoản thành công');
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi cập nhật trạng thái tài khoản.');
     }
   }
 
-  // ================= CONTROLLER KHO THIẾT BỊ =================
-  /**
-   * GET /api/core/devices
-   */
+  // ================= DEVICES (Ủy quyền về CorePlatformService - PostgreSQL thật) =================
   static async getDevices(request: NextRequest) {
     try {
-      await this.extractAdmin(request);
-      const list = await CoreAdminService.getDevices();
+      await RoleGuard.requireCoreAdmin(request, [
+        CORE_ADMIN_ROLES.SUPER_ADMIN,
+        CORE_ADMIN_ROLES.SUPPORT_ADMIN,
+      ]);
+      const list = await CorePlatformService.getDevices();
       return ApiResponse.success(list);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi lấy danh sách kho thiết bị.', 403);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi lấy danh sách thiết bị phần cứng.');
     }
   }
 
-  /**
-   * POST /api/core/devices
-   */
   static async createDevice(request: NextRequest) {
     try {
-      const admin = await this.extractAdmin(request);
+      await RoleGuard.requireCoreAdmin(request, [
+        CORE_ADMIN_ROLES.SUPER_ADMIN,
+        CORE_ADMIN_ROLES.SUPPORT_ADMIN,
+      ]);
       const body = await request.json();
-      const device = await CoreAdminService.createDevice(admin.userId, body);
-      return ApiResponse.success(device, 'Nhập thiết bị vào kho thành công', 201);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi nhập thiết bị vào kho.', 400);
+      const device = await CorePlatformService.createDevice(body);
+      return ApiResponse.success(device, 'Thêm thiết bị thành công', 201);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi thêm thiết bị mới.');
     }
   }
 
-  /**
-   * PUT /api/core/devices/[id]
-   */
-  static async updateDevice(request: NextRequest, deviceIdStr: string) {
+  static async updateDevice(request: NextRequest, idStr: string) {
     try {
-      const admin = await this.extractAdmin(request);
+      await RoleGuard.requireCoreAdmin(request, [
+        CORE_ADMIN_ROLES.SUPER_ADMIN,
+        CORE_ADMIN_ROLES.SUPPORT_ADMIN,
+      ]);
+      const deviceId = parsePositiveIntId(idStr);
+      if (!deviceId) {
+        return ApiResponse.error('ID thiết bị không hợp lệ.', 400);
+      }
       const body = await request.json();
-      const updated = await CoreAdminService.updateDevice(admin.userId, deviceIdStr, body);
+      const updated = await CorePlatformService.updateDevice(deviceId, body);
       return ApiResponse.success(updated, 'Cập nhật thiết bị thành công');
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi cập nhật thiết bị.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi cập nhật thiết bị.');
     }
   }
 
-  // ================= CONTROLLER BILLING & HÓA ĐƠN =================
-  /**
-   * GET /api/core/billing/invoices
-   */
+  // ================= BILLING (Ủy quyền về CorePlatformService - PostgreSQL thật) =================
   static async getBillingInvoices(request: NextRequest) {
     try {
-      await this.extractAdmin(request);
-      const invoices = await CoreAdminService.getBillingInvoices();
-      return ApiResponse.success(invoices);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi lấy danh sách hóa đơn gói cước.', 403);
+      await RoleGuard.requireCoreAdmin(request, [
+        CORE_ADMIN_ROLES.SUPER_ADMIN,
+        CORE_ADMIN_ROLES.BILLING_ADMIN,
+      ]);
+      const list = await CorePlatformService.getBillingInvoices();
+      return ApiResponse.success(list);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi lấy danh sách hóa đơn.');
     }
   }
 
-  /**
-   * POST /api/core/billing/settle
-   */
   static async settleInvoice(request: NextRequest) {
     try {
-      const admin = await this.extractAdmin(request);
+      await RoleGuard.requireCoreAdmin(request, [
+        CORE_ADMIN_ROLES.SUPER_ADMIN,
+        CORE_ADMIN_ROLES.BILLING_ADMIN,
+      ]);
       const body = await request.json();
-      const settled = await CoreAdminService.settleInvoice(admin.userId, body);
-      return ApiResponse.success(settled, 'Quyết toán công nợ thành công');
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi quyết toán công nợ.', 400);
+      const settled = await CorePlatformService.settleBillingInvoice(body);
+      return ApiResponse.success(settled, 'Ghi nhận thanh toán thành công');
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi thanh toán hóa đơn.');
     }
   }
 }

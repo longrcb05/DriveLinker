@@ -24,6 +24,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
+import { isManagerRole } from '../utils/roleUtils';
 import { vehicleService } from '../services/vehicleService';
 import { dashboardService, alertService } from '../api/dashboardService';
 import {
@@ -175,7 +176,7 @@ export default function Overview() {
   const [tenantId] = useState(localStorage.getItem('tenantId') || 'COMPANY_A');
 
   // Kiểm tra quyền để hiển thị dữ liệu Doanh thu
-  const isManager = userRole === 'TENANT_ADMIN' || userRole === 'SYS_ADMIN' || userRole === 'SUPER_ADMIN_VIEW';
+  const isManager = isManagerRole(userRole);
 
   const [activePanel, setActivePanel] = useState<'ALL' | 'RENTING' | 'AVAILABLE' | 'MAINTENANCE' | 'ALERTS' | null>(null);
   const [searchTerm, setSearchTerm] = useState('');

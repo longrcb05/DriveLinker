@@ -1174,7 +1174,7 @@ export default function CreateContract() {
             if (token) {
                 try {
                     // 1. Phân giải hoặc tự động tạo thông tin khách hàng trên Backend
-                    let resolvedCustomerId = 1;
+                    let resolvedCustomerId: number | null = null;
                     try {
                         const custRes = await customerService.getAll();
                         const custList = custRes?.data || custRes || [];
@@ -1186,19 +1186,19 @@ export default function CreateContract() {
                         } else if (formData.renterName.trim()) {
                             const newCust = await customerService.create({
                                 fullName: formData.renterName.trim(),
-                                phone: formData.renterPhone.trim() || '0900000000',
-                                idCardNumber: formData.cccdNumber?.trim() || '001099000000',
-                                drivingLicense: formData.licenseNumber?.trim() || 'B2-999999',
-                                address: formData.renterAddress?.trim() || 'Việt Nam',
+                                phone: formData.renterPhone.trim(),
+                                idCardNumber: formData.cccdNumber.trim(),
+                                drivingLicense: formData.licenseNumber?.trim() || undefined,
+                                address: formData.renterAddress?.trim() || undefined,
                             });
-                            resolvedCustomerId = newCust?.data?.id || newCust?.id || 1;
+                            resolvedCustomerId = newCust?.data?.id || newCust?.id || null;
                         }
                     } catch (custErr) {
                         console.warn('Lỗi tra cứu khách hàng backend:', custErr);
                     }
 
                     // 2. Phân giải ID phương tiện trên Backend theo biển số
-                    let resolvedVehicleId = 1;
+                    let resolvedVehicleId: number | null = null;
                     try {
                         const vListRes = await axiosClient.get('/vehicles');
                         const vList = vListRes?.data?.data || vListRes?.data || [];
@@ -1212,7 +1212,10 @@ export default function CreateContract() {
                         console.warn('Lỗi tra cứu phương tiện backend:', vErr);
                     }
 
-                    // 3. Tạo hợp đồng trên Backend
+                    // 3. Tạo hợp đồng trên Backend (chỉ gọi khi có đủ customerId & vehicleId hợp lệ)
+                    if (!resolvedCustomerId || !resolvedVehicleId) {
+                        throw new Error('Không phân giải được ID khách hàng hoặc phương tiện trên Backend.');
+                    }
                     const beContract = await contractService.create({
                         customerId: resolvedCustomerId,
                         vehicleId: resolvedVehicleId,

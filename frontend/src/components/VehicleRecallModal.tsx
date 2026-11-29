@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { vehicleService } from '../services/vehicleService';
 import { useLanguage } from '../context/LanguageContext';
-import contractService from '../api/contractService';
+import axiosClient from '../api/axiosClient';
 
 export interface VehicleRecallRecord {
   id: string;
@@ -135,12 +135,21 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
   };
 
   // XỬ LÝ GIAI ĐOẠN 1: Tạo yêu cầu thu hồi
-  const handleStage1Submit = () => {
+  const handleStage1Submit = async () => {
     if (!reason.trim()) {
       setErrorMsg('Vui lòng nhập lý do cụ thể để tạo yêu cầu thu hồi xe.');
       return;
     }
     setErrorMsg('');
+
+    const token = localStorage.getItem('token');
+    if (token && contract.backendId) {
+      try {
+        await axiosClient.post(`/contracts/${contract.backendId}/recall`, { note: reason.trim() });
+      } catch (beErr: any) {
+        console.warn('Đồng bộ Stage 1 thu hồi lên Backend:', beErr?.response?.data?.message || beErr);
+      }
+    }
 
     const newRecord: VehicleRecallRecord = {
       id: existingRecord?.id || `REC-${Date.now().toString().slice(-6)}`,
@@ -169,16 +178,29 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
     }
     setErrorMsg('');
 
+    const baseRecord: VehicleRecallRecord = existingRecord || {
+      id: `REC-${Date.now().toString().slice(-6)}`,
+      contractId: contract.id,
+      vehiclePlate: carPlate,
+      tenantId,
+      recallType,
+      reason,
+      requestedBy,
+      requestDate,
+      isSettled: false,
+      status: 'PENDING_RECALL',
+    };
+
     const updatedRecord: VehicleRecallRecord = {
-      ...existingRecord!,
+      ...baseRecord,
       receivedBy,
       handoverDate,
       mileage,
       fuelLevel,
       exteriorNotes,
-      damageFee: Number(damageFee) || 0,
-      depositRefund: Number(depositRefund) || 0,
-      outstandingDebt: Number(outstandingDebt) || 0,
+      damageFee: Math.max(0, Number(damageFee) || 0),
+      depositRefund: Math.max(0, Number(depositRefund) || 0),
+      outstandingDebt: Math.max(0, Number(outstandingDebt) || 0),
       isSettled,
       status: 'RECEIVED',
     };
@@ -187,6 +209,14 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
     setExistingRecord(updatedRecord);
 
     // Cập nhật hợp đồng sang RECEIVED, và cập nhật xe sang PENDING_INSPECTION (Chờ kiểm tra)
+    const token = localStorage.getItem('token');
+    if (token && contract.backendId) {
+      try {
+        await axiosClient.post(`/contracts/${contract.backendId}/recall-receive`);
+      } catch (beErr: any) {
+        console.warn('Đồng bộ Stage 2 nhận xe thu hồi lên Backend:', beErr?.response?.data?.message || beErr);
+      }
+    }
     updateContractStatus('RECEIVED', 'RECEIVED');
     try {
       await vehicleService.updateVehicleStatus(
@@ -213,8 +243,21 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
     }
     setErrorMsg('');
 
+    const baseRecord: VehicleRecallRecord = existingRecord || {
+      id: `REC-${Date.now().toString().slice(-6)}`,
+      contractId: contract.id,
+      vehiclePlate: carPlate,
+      tenantId,
+      recallType,
+      reason,
+      requestedBy,
+      requestDate,
+      isSettled: true,
+      status: 'RECEIVED',
+    };
+
     const completedRecord: VehicleRecallRecord = {
-      ...existingRecord!,
+      ...baseRecord,
       inspectionResult,
       isSettled: true,
       status: 'COMPLETED',
@@ -230,10 +273,10 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
     try {
       const token = localStorage.getItem('token');
       if (token && contract.backendId) {
-        await contractService.returnVehicle(contract.backendId);
+        await axiosClient.post(`/contracts/${contract.backendId}/recall-complete`);
       }
-    } catch (beErr) {
-      console.warn('Đồng bộ hoàn tất hợp đồng lên Backend fallback:', beErr);
+    } catch (beErr: any) {
+      console.warn('Đồng bộ hoàn tất thu hồi lên Backend fallback:', beErr?.response?.data?.message || beErr);
     }
 
     // Chuyển trạng thái xe: nếu ĐẠT -> AVAILABLE, nếu HỎNG -> MAINTENANCE

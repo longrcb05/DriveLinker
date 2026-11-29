@@ -23,7 +23,9 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useLanguage } from '../context/LanguageContext';
+import { isManagerRole } from '../utils/roleUtils';
 import tenantService from '../api/tenantService';
+import axiosClient from '../api/axiosClient';
 import { recordAdminAction } from './admin/adminAudit';
 import {
   Key,
@@ -350,14 +352,76 @@ export default function Settings() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const loadData = useCallback(() => {
+  const loadData = useCallback(async () => {
     const tenants = safeParse<TenantItem[]>('sys_tenants', []);
     const currentTenant = tenants.find((item) => item.id === tenantId);
-    if (currentTenant) setCurrentCode(currentTenant.code);
+    const storedCode = localStorage.getItem('tenantCode');
+    if (storedCode) setCurrentCode(storedCode);
+    else if (currentTenant) setCurrentCode(currentTenant.code);
 
     setCoreServices(
       safeParse<CoreServicesConfig>(`sys_core_services_${tenantId}`, DEFAULT_CORE_SERVICES)
     );
+
+    const token = localStorage.getItem('token');
+    if (token) {
+      try {
+        const [usersRes, devicesRes, logsRes] = await Promise.all([
+          axiosClient.get('/tenant/users'),
+          tenantService.getAccessDevices(),
+          tenantService.getAuditLogs(),
+        ]);
+
+        const rawUsers = Array.isArray(usersRes.data?.data) ? usersRes.data.data : [];
+        if (rawUsers.length > 0) {
+          setAccountList(
+            rawUsers.map((u: any) => ({
+              id: String(u.id),
+              tenantId,
+              username: u.username,
+              fullName: u.fullName,
+              email: u.email || '',
+              role: u.role,
+              status: u.status,
+              createdAt: u.createdAt ? String(u.createdAt).slice(0, 10) : '',
+            }))
+          );
+        }
+
+        const rawDevices = Array.isArray(devicesRes?.data) ? devicesRes.data : [];
+        setDeviceList(
+          rawDevices.map((d: any) => ({
+            id: String(d.id),
+            tenantId,
+            deviceName: d.deviceName || 'Web Browser',
+            deviceType: d.deviceType || 'DESKTOP',
+            os: d.os || 'Windows',
+            browser: d.browser || 'Chrome',
+            ip: d.ipAddress || '',
+            location: d.ipAddress || 'Việt Nam',
+            lastAccess: d.lastLoginAt ? new Date(d.lastLoginAt).toLocaleString('vi-VN') : '',
+            userName: d.userName || 'Nhân viên',
+            userRole: d.userRole || 'STAFF',
+            status: d.status || 'PENDING',
+          }))
+        );
+
+        const rawLogs = Array.isArray(logsRes?.data) ? logsRes.data : [];
+        setActivityLogs(
+          rawLogs.map((l: any) => ({
+            id: String(l.id),
+            tenantId,
+            actor: l.userId ? `User #${l.userId}` : 'Hệ thống',
+            action: l.action || '',
+            target: l.entityId ? `${l.entityType || ''} #${l.entityId}`.trim() : l.metadata || '',
+            timestamp: l.createdAt ? new Date(l.createdAt).getTime() : Date.now(),
+          }))
+        );
+        return;
+      } catch (err) {
+        console.warn('Settings BE sync fallback:', err);
+      }
+    }
 
     const allLogs = safeParse<AuditLogItem[]>('sys_logs', []);
     setActivityLogs(
@@ -375,7 +439,7 @@ export default function Settings() {
 
   useEffect(() => {
     ensureSeedData();
-    loadData();
+    void loadData();
   }, [loadData]);
 
   // Đóng nhanh modal bằng phím ESC
@@ -475,9 +539,9 @@ export default function Settings() {
   );
 
   // ================= LOGIC MÃ DOANH NGHIỆP =================
-  const handleSaveCode = () => {
+  const handleSaveCode = async () => {
     setCodeMessage({ type: '', text: '' });
-    const codeRegex = /^[A-Za-z0-9]{6}$/;
+    const codeRegex = /^[A-Za-z0-9_-]{4,20}$/;
 
     if (!codeRegex.test(newCode)) {
       return setCodeMessage({ type: 'error', text: t('settings.codeErrorLength') });
@@ -495,21 +559,25 @@ export default function Settings() {
     }
 
     const normalizedCode = newCode.toUpperCase();
+
+    // Đồng bộ mã bảo mật lên backend nếu có token (bắt buộc thành công trên BE trước khi cập nhật UI)
+    const token = localStorage.getItem('token');
+    if (token) {
+      try {
+        await tenantService.updateCompanyCode(normalizedCode);
+      } catch (err: any) {
+        return setCodeMessage({
+          type: 'error',
+          text: err?.response?.data?.message || 'Lỗi cập nhật mã doanh nghiệp trên hệ thống.',
+        });
+      }
+    }
+
     const updatedTenants = tenants.map((item) =>
       item.id === tenantId ? { ...item, code: normalizedCode } : item
     );
     localStorage.setItem('sys_tenants', JSON.stringify(updatedTenants));
     localStorage.setItem('tenantCode', normalizedCode);
-
-    // Đồng bộ mã bảo mật lên backend nếu có token
-    try {
-      const token = localStorage.getItem('token');
-      if (token) {
-        tenantService.updateCompanyCode(normalizedCode).catch(() => {});
-      }
-    } catch {
-      // Offline fallback
-    }
 
     logActivity('Đổi mã doanh nghiệp', `Mã mới: ${normalizedCode}`);
 
@@ -538,11 +606,22 @@ export default function Settings() {
   };
 
   // ================= LOGIC THIẾT BỊ TRUY CẬP =================
-  const handleDeviceAction = (
+  const handleDeviceAction = async (
     id: string,
     action: 'APPROVED' | 'REJECTED' | 'LOCKED',
     customNote?: string
   ) => {
+    const token = localStorage.getItem('token');
+    if (token && /^\d+$/.test(id)) {
+      try {
+        const beStatus: 'APPROVED' | 'LOCKED' | 'PENDING' = action === 'REJECTED' ? 'LOCKED' : action;
+        await tenantService.updateDeviceStatus(Number(id), beStatus);
+      } catch (err: any) {
+        showToast('error', err?.response?.data?.message || 'Lỗi cập nhật thiết bị trên hệ thống.');
+        return;
+      }
+    }
+
     const finalNote = customNote !== undefined ? customNote : approvalNotes[id] || '';
     const allDevices = safeParse<AccessDevice[]>('sys_access_devices', []);
     const updatedAll = allDevices.map((d) =>
@@ -588,7 +667,7 @@ export default function Settings() {
   };
 
   // ================= LOGIC TÀI KHOẢN DOANH NGHIỆP =================
-  const handleCreateAccount = (e: React.FormEvent) => {
+  const handleCreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setAccountFormError('');
 
@@ -609,6 +688,33 @@ export default function Settings() {
 
     const cleanUsername = accountForm.username.trim().toLowerCase();
     const cleanEmail = accountForm.email.trim().toLowerCase();
+    const token = localStorage.getItem('token');
+    if (token) {
+      try {
+        await axiosClient.post('/tenant/users', {
+          username: cleanUsername,
+          password: accountForm.password,
+          fullName: accountForm.fullName.trim(),
+          email: cleanEmail,
+          role: accountForm.role === 'TENANT_ADMIN' || accountForm.role === 'ADMIN' ? 'ADMIN' : 'STAFF',
+        });
+        setIsAddAccountModalOpen(false);
+        setAccountForm({
+          fullName: '',
+          username: '',
+          email: '',
+          password: '',
+          role: 'TENANT_STAFF'
+        });
+        await loadData();
+        showToast('success', `Đã tạo tài khoản "${cleanUsername}" thành công.`);
+        return;
+      } catch (err: any) {
+        setAccountFormError(err?.response?.data?.message || 'Lỗi tạo tài khoản trên hệ thống.');
+        return;
+      }
+    }
+
     const allAccounts = safeParse<AccountItem[]>('sys_accounts', []);
 
     const isDuplicate = allAccounts.some(
@@ -656,8 +762,27 @@ export default function Settings() {
     showToast('success', `Đã tạo tài khoản "${cleanUsername}" thành công.`);
   };
 
-  const handleToggleAccountStatus = (account: AccountItem) => {
+  const handleToggleAccountStatus = async (account: AccountItem) => {
     const nextStatus = account.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE';
+    const token = localStorage.getItem('token');
+    if (token && /^\d+$/.test(String(account.id))) {
+      try {
+        await axiosClient.patch(`/tenant/users/${account.id}/status`, { status: nextStatus });
+        setConfirmAccountId(null);
+        await loadData();
+        showToast(
+          'success',
+          nextStatus === 'LOCKED'
+            ? `Đã khóa tài khoản ${account.username}.`
+            : `Đã mở khóa tài khoản ${account.username}.`
+        );
+        return;
+      } catch (err: any) {
+        showToast('error', err?.response?.data?.message || 'Lỗi cập nhật trạng thái tài khoản.');
+        return;
+      }
+    }
+
     const allAccounts = safeParse<AccountItem[]>('sys_accounts', []);
     const updatedAll = allAccounts.map((a) =>
       a.id === account.id ? { ...a, status: nextStatus } : a
@@ -678,12 +803,7 @@ export default function Settings() {
   };
 
   // --- Kiểm tra quyền truy cập trang ---
-  if (
-    !isAdminImpersonating &&
-    userRole !== 'TENANT_ADMIN' &&
-    userRole !== 'SYS_ADMIN' &&
-    userRole !== 'SUPER_ADMIN_VIEW'
-  ) {
+  if (!isAdminImpersonating && !isManagerRole(userRole)) {
     return (
       <div className="flex-1 bg-[#F8FAFC] flex flex-col items-center justify-center p-6 text-center">
         <ShieldAlert className="w-16 h-16 mx-auto mb-4 text-slate-300" />
