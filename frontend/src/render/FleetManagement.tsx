@@ -33,16 +33,35 @@ const DEFAULT_ADMIN_DEVICES: AdminDevice[] = [
   { id: 'demo-4', imei: '123456789076899', serial: '1234567893788248', type: 'Camera', status: 'Tồn kho' }
 ];
 
+const normalizeAdminDevice = (d: any): AdminDevice => {
+  const rawType = String(d?.type ?? d?.deviceType ?? 'Camera');
+  const normalizedType =
+    rawType === 'AI Camera'
+      ? 'Camera'
+      : rawType === 'GPS Tracker' || rawType.toUpperCase().includes('GPS')
+        ? 'DL GPS'
+        : rawType === 'CAMERA'
+          ? 'Camera'
+          : rawType;
+
+  return {
+    id: String(d?.id ?? `dev-${Date.now()}`),
+    imei: String(d?.imei ?? ''),
+    serial: String(d?.serial ?? d?.serialNumber ?? d?.deviceCode ?? ''),
+    type: normalizedType,
+    status: d?.status ?? d?.inventoryStatus,
+    tenantId: d?.tenantId,
+    vehicle: d?.vehicle ?? d?.licensePlate ?? '',
+  };
+};
+
 const readAdminDevices = (): AdminDevice[] => {
   try {
     const raw = localStorage.getItem('sys_admin_inventory_demo_v1');
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.map((d: any) => ({
-          ...d,
-          type: d.type === 'AI Camera' ? 'Camera' : d.type === 'GPS Tracker' ? 'DL GPS' : d.type
-        }));
+        return parsed.map(normalizeAdminDevice);
       }
     }
   } catch {
@@ -109,8 +128,9 @@ export default function FleetManagement() {
         const res = await coreAdminService.getDevices();
         const fetched = res?.data || res;
         if (Array.isArray(fetched) && fetched.length > 0) {
-          setAdminDevices(fetched);
-          localStorage.setItem('sys_admin_inventory_demo_v1', JSON.stringify(fetched));
+          const normalized = fetched.map(normalizeAdminDevice);
+          setAdminDevices(normalized);
+          localStorage.setItem('sys_admin_inventory_demo_v1', JSON.stringify(normalized));
         }
       } catch {
         // ignore
@@ -128,23 +148,26 @@ export default function FleetManagement() {
 
   // Danh sách thiết bị GPS từ Admin
   const gpsDeviceOptions = useMemo(() => {
-    return adminDevices.filter(d =>
-      d.type === 'DL GPS' ||
-      d.type === 'GPS Tracker' ||
-      d.type.toUpperCase().includes('GPS') ||
-      (d.serial && d.serial.toUpperCase().startsWith('GPS'))
-    );
+    return adminDevices.filter(d => {
+      const tUpper = (d.type ?? '').toUpperCase();
+      const sUpper = (d.serial ?? '').toUpperCase();
+      return d.type === 'DL GPS' || d.type === 'GPS Tracker' || tUpper.includes('GPS') || sUpper.startsWith('GPS');
+    });
   }, [adminDevices]);
 
   // Danh sách thiết bị Camera AI từ Admin
   const cameraDeviceOptions = useMemo(() => {
-    return adminDevices.filter(d =>
-      d.type === 'Camera' ||
-      d.type === 'AI Camera' ||
-      d.type.toUpperCase().includes('CAM') ||
-      (d.serial && d.serial.toUpperCase().startsWith('CAM')) ||
-      (d.type !== 'DL GPS' && !d.type.toUpperCase().includes('GPS'))
-    );
+    return adminDevices.filter(d => {
+      const tUpper = (d.type ?? '').toUpperCase();
+      const sUpper = (d.serial ?? '').toUpperCase();
+      return (
+        d.type === 'Camera' ||
+        d.type === 'AI Camera' ||
+        tUpper.includes('CAM') ||
+        sUpper.startsWith('CAM') ||
+        (d.type !== 'DL GPS' && !tUpper.includes('GPS'))
+      );
+    });
   }, [adminDevices]);
 
   // Tập hợp các Serial GPS đã được lắp đặt trên xe khác (để ẩn đi tránh trùng lặp)
@@ -152,7 +175,7 @@ export default function FleetManagement() {
     const used = new Set<string>();
     vehicles.forEach(v => {
       // Bỏ qua xe hiện tại đang được chỉnh sửa để xe này vẫn thấy và giữ lại serial của mình
-      if (editingVehicle && (v.id === editingVehicle.id || v.plate.toUpperCase() === editingVehicle.plate.toUpperCase())) {
+      if (editingVehicle && (v.id === editingVehicle.id || (v.plate ?? '').toUpperCase() === (editingVehicle.plate ?? '').toUpperCase())) {
         return;
       }
       if (v.gpsSerial && v.gpsSerial.trim()) {
@@ -163,7 +186,7 @@ export default function FleetManagement() {
     // Kiểm tra thêm nếu thiết bị trong kho Admin đã được liên kết với xe khác
     adminDevices.forEach(d => {
       if (d.vehicle && d.vehicle.trim()) {
-        if (editingVehicle && d.vehicle.trim().toUpperCase() === editingVehicle.plate.toUpperCase()) {
+        if (editingVehicle && d.vehicle.trim().toUpperCase() === (editingVehicle.plate ?? '').toUpperCase()) {
           return;
         }
         if (d.serial && d.serial.trim()) {
@@ -179,7 +202,7 @@ export default function FleetManagement() {
   const usedCameraSerials = useMemo(() => {
     const used = new Set<string>();
     vehicles.forEach(v => {
-      if (editingVehicle && (v.id === editingVehicle.id || v.plate.toUpperCase() === editingVehicle.plate.toUpperCase())) {
+      if (editingVehicle && (v.id === editingVehicle.id || (v.plate ?? '').toUpperCase() === (editingVehicle.plate ?? '').toUpperCase())) {
         return;
       }
       if (v.cameraSerial && v.cameraSerial.trim()) {
@@ -189,7 +212,7 @@ export default function FleetManagement() {
 
     adminDevices.forEach(d => {
       if (d.vehicle && d.vehicle.trim()) {
-        if (editingVehicle && d.vehicle.trim().toUpperCase() === editingVehicle.plate.toUpperCase()) {
+        if (editingVehicle && d.vehicle.trim().toUpperCase() === (editingVehicle.plate ?? '').toUpperCase()) {
           return;
         }
         if (d.serial && d.serial.trim()) {
@@ -204,10 +227,13 @@ export default function FleetManagement() {
   // Danh sách các thiết bị GPS khả dụng: Lọc bỏ thiết bị đã lắp trên xe khác
   const activeGpsOptions = useMemo(() => {
     // Chỉ lấy các thiết bị chưa bị xe khác dùng
-    const list = gpsDeviceOptions.filter(d => !usedGpsSerials.has(d.serial.trim().toUpperCase()));
+    const list = gpsDeviceOptions.filter(d => {
+      const serial = (d.serial ?? '').trim().toUpperCase();
+      return Boolean(serial) && !usedGpsSerials.has(serial);
+    });
 
     // Đảm bảo serial hiện tại của xe đang sửa luôn có trong danh sách
-    if (formData.gpsSerial && !list.some(d => d.serial.toUpperCase() === formData.gpsSerial.toUpperCase())) {
+    if (formData.gpsSerial && !list.some(d => (d.serial ?? '').toUpperCase() === formData.gpsSerial.toUpperCase())) {
       list.unshift({
         id: `curr-gps-${formData.gpsSerial}`,
         serial: formData.gpsSerial,
@@ -220,9 +246,12 @@ export default function FleetManagement() {
 
   // Danh sách các thiết bị Camera AI khả dụng: Lọc bỏ thiết bị đã lắp trên xe khác
   const activeCameraOptions = useMemo(() => {
-    const list = cameraDeviceOptions.filter(d => !usedCameraSerials.has(d.serial.trim().toUpperCase()));
+    const list = cameraDeviceOptions.filter(d => {
+      const serial = (d.serial ?? '').trim().toUpperCase();
+      return Boolean(serial) && !usedCameraSerials.has(serial);
+    });
 
-    if (formData.cameraSerial && !list.some(d => d.serial.toUpperCase() === formData.cameraSerial.toUpperCase())) {
+    if (formData.cameraSerial && !list.some(d => (d.serial ?? '').toUpperCase() === formData.cameraSerial.toUpperCase())) {
       list.unshift({
         id: `curr-cam-${formData.cameraSerial}`,
         serial: formData.cameraSerial,

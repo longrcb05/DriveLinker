@@ -235,7 +235,7 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
             setError('Vui lòng nhập Serial Number.');
             return;
         }
-        if (devices.some(d => d.imei === imei || d.serial.toLowerCase() === serial.toLowerCase())) {
+        if (devices.some(d => d.imei === imei || (d.serial ?? '').toLowerCase() === serial.toLowerCase())) {
             setError('IMEI hoặc Serial Number đã tồn tại.');
             return;
         }

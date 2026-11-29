@@ -408,14 +408,19 @@ export default function Settings() {
 
         const rawLogs = Array.isArray(logsRes?.data) ? logsRes.data : [];
         setActivityLogs(
-          rawLogs.map((l: any) => ({
-            id: String(l.id),
-            tenantId,
-            actor: l.userId ? `User #${l.userId}` : 'Hệ thống',
-            action: l.action || '',
-            target: l.entityId ? `${l.entityType || ''} #${l.entityId}`.trim() : l.metadata || '',
-            timestamp: l.createdAt ? new Date(l.createdAt).getTime() : Date.now(),
-          }))
+          rawLogs.map((l: any) => {
+            const ts = l.createdAt ? new Date(l.createdAt).getTime() : Date.now();
+            return {
+              id: String(l.id),
+              tenantId,
+              user: l.userId ? `User #${l.userId}` : 'Hệ thống',
+              action: l.action || '',
+              target: l.entityId ? `${l.entityType || ''} #${l.entityId}`.trim() : l.metadata || '',
+              result: 'Thành công',
+              timestamp: ts,
+              timeStr: new Date(ts).toLocaleString('vi-VN'),
+            };
+          })
         );
         return;
       } catch (err) {
@@ -487,9 +492,9 @@ export default function Settings() {
     if (!q) return accountList;
     return accountList.filter(
       (acc) =>
-        acc.fullName.toLowerCase().includes(q) ||
-        acc.username.toLowerCase().includes(q) ||
-        acc.email.toLowerCase().includes(q)
+        (acc.fullName ?? '').toLowerCase().includes(q) ||
+        (acc.username ?? '').toLowerCase().includes(q) ||
+        (acc.email ?? '').toLowerCase().includes(q)
     );
   }, [accountList, accountSearch]);
 
@@ -498,9 +503,9 @@ export default function Settings() {
     if (!q) return activityLogs;
     return activityLogs.filter(
       (log) =>
-        log.user.toLowerCase().includes(q) ||
-        log.action.toLowerCase().includes(q) ||
-        log.target.toLowerCase().includes(q)
+        (log.user ?? '').toLowerCase().includes(q) ||
+        (log.action ?? '').toLowerCase().includes(q) ||
+        (log.target ?? '').toLowerCase().includes(q)
     );
   }, [activityLogs, logSearch]);
 
