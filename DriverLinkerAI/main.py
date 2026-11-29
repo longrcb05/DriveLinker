@@ -348,10 +348,14 @@ if __name__ == "__main__":
             now_mono = time.monotonic()
 
             if not ret:
-                # Bug I-11: Đo timeout camera bằng thời gian thực tế time.monotonic()
-                if now_mono - last_valid_frame_monotonic >= Config.CAMERA_TIMEOUT:
-                    print(f"❌ Camera mất tín hiệu quá {Config.CAMERA_TIMEOUT}s, dừng chương trình.")
+                # Đo timeout camera bằng thời gian thực tế time.monotonic()
+                dropped_duration = now_mono - last_valid_frame_monotonic
+                timeout_limit = getattr(Config, 'CAMERA_TIMEOUT', 10.0)
+                if dropped_duration >= timeout_limit:
+                    print(f"❌ Camera mất tín hiệu quá {timeout_limit:.1f}s, dừng chương trình.")
                     break
+                # Chờ nhẹ 50ms nhả CPU để driver camera kịp hồi phục tín hiệu
+                time.sleep(0.05)
                 continue
             last_valid_frame_monotonic = now_mono
 
@@ -749,9 +753,14 @@ if __name__ == "__main__":
             
             cv2.imshow("DriveLinker Edge AI", display_frame)
 
-            # tắt hệ thống dứt điểm qua Q/ESC hoặc bấm nút X trên cửa sổ
+            # Tắt hệ thống dứt điểm qua phím Q, ESC hoặc bấm nút X trên cửa sổ (không tắt nhầm khi minimize)
             key = cv2.waitKey(1) & 0xFF
-            if key == ord('q') or key == ord('Q') or key == 27 or cv2.getWindowProperty("DriveLinker Edge AI", cv2.WND_PROP_VISIBLE) == 0:
+            if key == ord('q') or key == ord('Q') or key == 27:
+                break
+            try:
+                # Khi người dùng bấm nút X đóng cửa sổ, hàm này ném cv2.error (tránh ngắt nhầm khi chỉ thu nhỏ cửa sổ)
+                cv2.getWindowProperty("DriveLinker Edge AI", cv2.WND_PROP_AUTOSIZE)
+            except cv2.error:
                 break
 
     finally:
