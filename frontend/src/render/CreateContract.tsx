@@ -1804,8 +1804,8 @@ export default function CreateContract() {
                                             className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm outline-none focus:border-emerald-500 font-mono uppercase bg-slate-50 focus:bg-white font-bold text-slate-800"
                                         />
                                         <datalist id="car-plate-options">
-                                            {availableVehicles.map((v) => (
-                                                <option key={v.id || v.plate} value={v.plate}>
+                                            {availableVehicles.map((v, idx) => (
+                                                <option key={`opt-${v.id || v.plate}-${idx}`} value={v.plate}>
                                                     {v.model
                                                         ? `${v.model}${v.dailyRate > 0
                                                             ? ` - ${v.dailyRate.toLocaleString('vi-VN')}đ/ngày`
@@ -1861,13 +1861,13 @@ export default function CreateContract() {
                                                 : 'No vehicles currently available for rent (all vehicles are rented, in maintenance, or pending inspection).'}
                                         </span>
                                     ) : (
-                                        availableVehicles.slice(0, 6).map((v) => {
+                                        availableVehicles.slice(0, 6).map((v, idx) => {
                                             const isSelected =
                                                 formData.carPlate.trim().toUpperCase() ===
                                                 v.plate.toUpperCase();
                                             return (
                                                 <button
-                                                    key={v.id || v.plate}
+                                                    key={`veh-btn-${v.id || v.plate}-${idx}`}
                                                     type="button"
                                                     onClick={() => handleSelectPresetVehicle(v)}
                                                     className={`px-2.5 py-1 rounded-md text-xs font-mono transition-colors border cursor-pointer ${isSelected

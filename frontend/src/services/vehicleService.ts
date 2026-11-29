@@ -289,17 +289,30 @@ class VehicleService {
     }
   }
 
-  private saveStorage(vehicles: Vehicle[]) {
+  private lastSyncMap: Record<string, number> = {};
+
+  private saveStorage(vehicles: Vehicle[], silent: boolean = false) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(vehicles));
-    // Phát sự kiện đồng bộ đa Tab và thông báo cho các component trong cùng tab
-    window.dispatchEvent(new Event('storage'));
-    window.dispatchEvent(new CustomEvent('dl_vehicles_updated', { detail: vehicles }));
+    if (!silent) {
+      // Phát sự kiện đồng bộ đa Tab và thông báo cho các component trong cùng tab
+      window.dispatchEvent(new Event('storage'));
+      window.dispatchEvent(new CustomEvent('dl_vehicles_updated', { detail: vehicles }));
+    }
   }
 
   /**
    * Đồng bộ dữ liệu phương tiện từ Backend API (nếu có token) và điều hòa trạng thái với các hợp đồng đang hiệu lực.
    */
-  async syncWithBackend(tenantId: string): Promise<Vehicle[]> {
+  async syncWithBackend(tenantId: string, force: boolean = false): Promise<Vehicle[]> {
+    const now = Date.now();
+    const lastSync = this.lastSyncMap[tenantId] || 0;
+    if (!force && now - lastSync < 10_000) {
+      // Bỏ qua nếu vừa mới đồng bộ trong 10 giây để chống loop và spam API
+      const all = this.initStorage();
+      return all.filter(v => v.tenantId === tenantId);
+    }
+    this.lastSyncMap[tenantId] = now;
+
     let all = this.initStorage();
 
     // 1. Đồng bộ trạng thái phương tiện dựa trên hợp đồng thuê thực tế
@@ -327,7 +340,7 @@ class VehicleService {
           });
 
           if (hasChanges) {
-            this.saveStorage(all);
+            this.saveStorage(all, true);
           }
         }
       }
@@ -350,17 +363,34 @@ class VehicleService {
               v => v.tenantId === tenantId && v.plate.trim().toUpperCase() === plate
             );
             if (existingIdx >= 0) {
-              all[existingIdx] = {
-                ...all[existingIdx],
-                backendId: beVehicle.id ? Number(beVehicle.id) : all[existingIdx].backendId,
-                status: (beVehicle.status as VehicleStatus) || all[existingIdx].status,
-                brand: beVehicle.brand || all[existingIdx].brand,
-                model: beVehicle.model || all[existingIdx].model,
-                year: Number(beVehicle.year) || all[existingIdx].year,
-                driverPhone: beVehicle.driverPhone || all[existingIdx].driverPhone,
-                updatedAt: Date.now()
-              };
-              updated = true;
+              const existing = all[existingIdx];
+              const newBackendId = beVehicle.id ? Number(beVehicle.id) : existing.backendId;
+              const newStatus = (beVehicle.status as VehicleStatus) || existing.status;
+              const newBrand = beVehicle.brand || existing.brand;
+              const newModel = beVehicle.model || existing.model;
+              const newYear = Number(beVehicle.year) || existing.year;
+              const newPhone = beVehicle.driverPhone || existing.driverPhone;
+
+              if (
+                existing.backendId !== newBackendId ||
+                existing.status !== newStatus ||
+                existing.brand !== newBrand ||
+                existing.model !== newModel ||
+                existing.year !== newYear ||
+                existing.driverPhone !== newPhone
+              ) {
+                all[existingIdx] = {
+                  ...existing,
+                  backendId: newBackendId,
+                  status: newStatus,
+                  brand: newBrand,
+                  model: newModel,
+                  year: newYear,
+                  driverPhone: newPhone,
+                  updatedAt: Date.now()
+                };
+                updated = true;
+              }
             } else {
               all.push({
                 id: plate,
@@ -380,7 +410,7 @@ class VehicleService {
             }
           });
           if (updated) {
-            this.saveStorage(all);
+            this.saveStorage(all, true);
           }
         }
       }

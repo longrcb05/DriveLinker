@@ -771,7 +771,7 @@ export default function ContractManagement() {
                       </td>
                     </tr>
                   ) : (
-                    filteredData.map((item) => {
+                    filteredData.map((item, idx) => {
                       const expiry = calculateContractExpiry(item);
                       const plate =
                         item.carPlate ||
@@ -787,7 +787,7 @@ export default function ContractManagement() {
                         item.rentEndDate || item.contractData?.rentEndDate || '---';
 
                       return (
-                        <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
+                        <tr key={`contract-${item.id}-${idx}`} className="hover:bg-slate-50/80 transition-colors">
                           <td className="p-4 pl-6">
                             <span className="font-mono text-slate-800 font-bold text-xs">
                               {item.id}

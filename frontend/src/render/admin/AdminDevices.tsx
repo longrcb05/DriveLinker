@@ -330,8 +330,8 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
                             <tr>{['Thiết bị', 'IMEI / Serial Number', 'Ngày nhập', 'Trạng thái', 'Doanh nghiệp / Phương tiện', 'Thao tác'].map(h => <th key={h} className="px-5 py-4">{h}</th>)}</tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                            {filtered.map(d => (
-                                <tr key={d.id}>
+                            {filtered.map((d, idx) => (
+                                <tr key={`dev-adm-${d.id}-${idx}`}>
                                     <td className="px-5 py-4 font-bold">{d.type}</td>
                                     <td className="px-5 py-4">
                                         <div>{d.imei}</div>

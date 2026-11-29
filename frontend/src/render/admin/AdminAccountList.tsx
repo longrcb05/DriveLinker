@@ -333,10 +333,10 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
           <table className="w-full min-w-[900px] text-left text-sm">
             <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-600"><tr><th scope="col" className="px-5 py-4">Tài khoản</th><th scope="col" className="px-5 py-4">Liên hệ</th><th scope="col" className="px-5 py-4">Vai trò</th><th scope="col" className="px-5 py-4">Trạng thái</th><th scope="col" className="px-5 py-4">Đăng nhập cuối</th><th scope="col" className="px-5 py-4">Thao tác</th></tr></thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredAccounts.map((account) => {
+              {filteredAccounts.map((account, idx) => {
                 const locked = isAccountLocked(account);
                 return (
-                  <tr key={account.username} className="align-top">
+                  <tr key={`admin-acc-${account.username}-${idx}`} className="align-top">
                     <td className="px-5 py-4"><div className="font-semibold text-slate-900">{account.fullName}</div><div className="mt-1 text-slate-600">{account.username}</div></td>
                     <td className="px-5 py-4"><div>{account.email}</div><div className="mt-1 text-slate-600">{account.phone || '--'}</div></td>
                     <td className="px-5 py-4"><div className="font-medium">{roleNames[account.role]}</div><div className="mt-1 text-xs text-slate-600">{account.role}</div></td>

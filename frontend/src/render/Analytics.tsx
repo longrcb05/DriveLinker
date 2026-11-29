@@ -805,8 +805,8 @@ export default function Analytics() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-50">
-                {filteredEvents.map(e => (
-                  <tr key={e.id} className="hover:bg-slate-50 transition-colors">
+                {filteredEvents.map((e, idx) => (
+                  <tr key={`analytics-evt-${e.id}-${idx}`} className="hover:bg-slate-50 transition-colors">
                     <td className="p-4 text-slate-600 font-medium">
                       {e.date} <span className="text-slate-400 ml-1">{e.time}</span>
                     </td>
@@ -1004,7 +1004,7 @@ export default function Analytics() {
                           </tr>
                         ) : (
                           filteredEvents.map((evt, idx) => (
-                            <tr key={evt.id} className="hover:bg-slate-50">
+                            <tr key={`dossier-evt-${evt.id}-${idx}`} className="hover:bg-slate-50">
                               <td className="py-2 px-3 border-r border-slate-200 text-center font-mono text-[11px] text-slate-500">
                                 {idx + 1}
                               </td>

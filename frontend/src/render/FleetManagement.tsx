@@ -437,13 +437,21 @@ export default function FleetManagement() {
           }`}
         >
           <div className="flex justify-between items-center mb-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 group-hover:text-emerald-700">
+            <span className={`text-[10px] font-bold uppercase tracking-wider ${
+              selectedStatus === 'AVAILABLE' ? 'text-emerald-100' : 'text-emerald-600 group-hover:text-emerald-700'
+            }`}>
               {t('fleet.kpiAvailable')}
             </span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+            <CheckCircle2 className={`w-4 h-4 ${
+              selectedStatus === 'AVAILABLE' ? 'text-white' : 'text-emerald-500'
+            }`} />
           </div>
-          <h3 className="text-2xl font-black text-emerald-600">{stats.available}</h3>
-          <p className="text-[10px] text-slate-400 mt-1">{t('fleet.subAvailable')}</p>
+          <h3 className={`text-2xl font-black ${
+            selectedStatus === 'AVAILABLE' ? 'text-white' : 'text-emerald-600'
+          }`}>{stats.available}</h3>
+          <p className={`text-[10px] mt-1 ${
+            selectedStatus === 'AVAILABLE' ? 'text-emerald-100' : 'text-slate-400'
+          }`}>{t('fleet.subAvailable')}</p>
         </div>
 
         <div
@@ -455,11 +463,19 @@ export default function FleetManagement() {
           }`}
         >
           <div className="flex justify-between items-center mb-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-sky-600">{t('fleet.kpiRented')}</span>
-            <Truck className="w-4 h-4 text-sky-500" />
+            <span className={`text-[10px] font-bold uppercase tracking-wider ${
+              selectedStatus === 'RENTED' ? 'text-sky-100' : 'text-sky-600'
+            }`}>{t('fleet.kpiRented')}</span>
+            <Truck className={`w-4 h-4 ${
+              selectedStatus === 'RENTED' ? 'text-white' : 'text-sky-500'
+            }`} />
           </div>
-          <h3 className="text-2xl font-black text-sky-600">{stats.rented}</h3>
-          <p className="text-[10px] text-slate-400 mt-1">{t('fleet.subRented')}</p>
+          <h3 className={`text-2xl font-black ${
+            selectedStatus === 'RENTED' ? 'text-white' : 'text-sky-600'
+          }`}>{stats.rented}</h3>
+          <p className={`text-[10px] mt-1 ${
+            selectedStatus === 'RENTED' ? 'text-sky-100' : 'text-slate-400'
+          }`}>{t('fleet.subRented')}</p>
         </div>
 
         <div
@@ -471,11 +487,19 @@ export default function FleetManagement() {
           }`}
         >
           <div className="flex justify-between items-center mb-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600">{t('fleet.kpiReserved')}</span>
-            <Clock className="w-4 h-4 text-indigo-500" />
+            <span className={`text-[10px] font-bold uppercase tracking-wider ${
+              selectedStatus === 'RESERVED' ? 'text-indigo-100' : 'text-indigo-600'
+            }`}>{t('fleet.kpiReserved')}</span>
+            <Clock className={`w-4 h-4 ${
+              selectedStatus === 'RESERVED' ? 'text-white' : 'text-indigo-500'
+            }`} />
           </div>
-          <h3 className="text-2xl font-black text-indigo-600">{stats.reserved}</h3>
-          <p className="text-[10px] text-slate-400 mt-1">{t('fleet.subReserved')}</p>
+          <h3 className={`text-2xl font-black ${
+            selectedStatus === 'RESERVED' ? 'text-white' : 'text-indigo-600'
+          }`}>{stats.reserved}</h3>
+          <p className={`text-[10px] mt-1 ${
+            selectedStatus === 'RESERVED' ? 'text-indigo-100' : 'text-slate-400'
+          }`}>{t('fleet.subReserved')}</p>
         </div>
 
         <div
@@ -487,11 +511,19 @@ export default function FleetManagement() {
           }`}
         >
           <div className="flex justify-between items-center mb-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-600">{t('fleet.kpiMaintenance')}</span>
-            <Wrench className="w-4 h-4 text-amber-500" />
+            <span className={`text-[10px] font-bold uppercase tracking-wider ${
+              selectedStatus === 'MAINTENANCE' ? 'text-amber-100' : 'text-amber-600'
+            }`}>{t('fleet.kpiMaintenance')}</span>
+            <Wrench className={`w-4 h-4 ${
+              selectedStatus === 'MAINTENANCE' ? 'text-white' : 'text-amber-500'
+            }`} />
           </div>
-          <h3 className="text-2xl font-black text-amber-600">{stats.maintenance}</h3>
-          <p className="text-[10px] text-slate-400 mt-1">{t('fleet.subMaintenance')}</p>
+          <h3 className={`text-2xl font-black ${
+            selectedStatus === 'MAINTENANCE' ? 'text-white' : 'text-amber-600'
+          }`}>{stats.maintenance}</h3>
+          <p className={`text-[10px] mt-1 ${
+            selectedStatus === 'MAINTENANCE' ? 'text-amber-100' : 'text-slate-400'
+          }`}>{t('fleet.subMaintenance')}</p>
         </div>
 
         <div
@@ -503,13 +535,21 @@ export default function FleetManagement() {
           }`}
         >
           <div className="flex justify-between items-center mb-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600">
+            <span className={`text-[10px] font-bold uppercase tracking-wider ${
+              selectedStatus === 'PENDING_INSPECTION' ? 'text-rose-100' : 'text-rose-600'
+            }`}>
               {t('fleet.kpiPendingInspection')}
             </span>
-            <AlertTriangle className="w-4 h-4 text-rose-500 animate-pulse" />
+            <AlertTriangle className={`w-4 h-4 ${
+              selectedStatus === 'PENDING_INSPECTION' ? 'text-white' : 'text-rose-500 animate-pulse'
+            }`} />
           </div>
-          <h3 className="text-2xl font-black text-rose-600">{stats.pendingInspection}</h3>
-          <p className="text-[10px] text-slate-400 mt-1">{t('fleet.subPendingInspection')}</p>
+          <h3 className={`text-2xl font-black ${
+            selectedStatus === 'PENDING_INSPECTION' ? 'text-white' : 'text-rose-600'
+          }`}>{stats.pendingInspection}</h3>
+          <p className={`text-[10px] mt-1 ${
+            selectedStatus === 'PENDING_INSPECTION' ? 'text-rose-100' : 'text-slate-400'
+          }`}>{t('fleet.subPendingInspection')}</p>
         </div>
       </div>
 
@@ -568,8 +608,8 @@ export default function FleetManagement() {
                 </tr>
               ) : (
                 // Ds hiển thị những xe đã qua bộ lọc
-                filteredVehicles.map(v => (
-                  <tr key={v.id} className="hover:bg-slate-50/80 transition-colors">
+                filteredVehicles.map((v, idx) => (
+                  <tr key={`fleet-${v.id}-${idx}`} className="hover:bg-slate-50/80 transition-colors">
                     {/* Cột 1: Biển số & Hãng */}
                     <td className="p-4 pl-6">
                       <div className="flex items-center gap-3">

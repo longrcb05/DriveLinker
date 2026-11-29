@@ -949,7 +949,7 @@ export default function LiveTracking() {
 
           {/* Danh sách thẻ phương tiện */}
           <div className="flex-1 overflow-y-auto p-3 space-y-2.5 bg-slate-50/40">
-            {filteredVehicles.map(v => {
+            {filteredVehicles.map((v, idx) => {
               const isSelected = v.id === selectedVehicleId;
               const isRed = v.status === 'ALERT_RED' || v.status === 'ALERT_DROWSY';
               const isOrange = v.status === 'ALERT_ORANGE';
@@ -957,7 +957,7 @@ export default function LiveTracking() {
 
               return (
                 <div
-                  key={v.id}
+                  key={`live-v-${v.id}-${idx}`}
                   onClick={() => setSelectedVehicleId(v.id)}
                   className={`p-3 rounded-xl border transition-all cursor-pointer relative select-none ${isSelected
                     ? 'bg-sky-50/20 border-sky-500 shadow-sm ring-1 ring-sky-300'
@@ -1526,14 +1526,14 @@ export default function LiveTracking() {
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                  {folderFilteredHistory.map((item) => {
+                  {folderFilteredHistory.map((item, idx) => {
                     const isRed = item.alertLevel === 'RED' || item.severity === 'HIGH';
                     const isOrange = item.alertLevel === 'ORANGE' || (item.mar && item.mar >= 0.85);
                     const isYellow = item.alertLevel === 'YELLOW' || (!isRed && !isOrange);
 
                     return (
                       <div
-                        key={item.id}
+                        key={`evidence-${item.id}-${idx}`}
                         onClick={() => {
                           setPreviewEvidence(item);
                           setLightboxImage(item.image);
