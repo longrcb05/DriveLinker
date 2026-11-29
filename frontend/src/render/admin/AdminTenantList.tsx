@@ -29,6 +29,7 @@ import {
   Info,
   TrendingUp
 } from 'lucide-react';
+import coreAdminService from '../../api/coreAdminService';
 import {
   readAdminAuditLogs,
   recordAdminAction,
@@ -455,13 +456,27 @@ export default function AdminTenantList() {
     broadcastPlatformSync();
   };
 
-  const handleImpersonate = (tenantId: string, tenantName: string) => {
+  const handleImpersonate = async (tenantId: string, tenantName: string) => {
     logAction(
       adminLang === 'en' ? 'ACCESS' : 'TRUY CẬP',
       adminLang === 'en'
         ? `Impersonated enterprise portal: ${tenantName}`
         : `Nhập vai quản trị vào hệ thống: ${tenantName}`
     );
+
+    // Thử tạo phiên impersonate thật từ Backend Core API nếu có ID số
+    const numericTenantId = parseInt(tenantId.replace(/\D/g, '') || '1', 10);
+    try {
+      const beRes = await coreAdminService.impersonate(numericTenantId);
+      const data = beRes?.data || beRes;
+      if (data?.token) {
+        localStorage.setItem('token', data.token);
+      } else {
+        localStorage.setItem('token', `dl_impersonate_${tenantId}_${Date.now()}`);
+      }
+    } catch {
+      localStorage.setItem('token', `dl_impersonate_${tenantId}_${Date.now()}`);
+    }
 
     localStorage.setItem('isAdminImpersonating', 'true');
     localStorage.setItem('tenantId', tenantId);

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { recordAdminAction } from '../render/admin/adminAudit';
+import { hasAllowedRole, isManagerRole } from '../utils/roleUtils';
 
 export default function DashboardLayout() {
   const { language, toggleLanguage, t } = useLanguage();
@@ -29,16 +30,16 @@ export default function DashboardLayout() {
   }, [location.pathname]);
 
   const menuItems = [
-    { id: 'overview', label: t('nav.overview'), icon: LayoutDashboard, path: '/overview', roles: ['TENANT_ADMIN', 'TENANT_STAFF', 'SUPER_ADMIN_VIEW'] },
-    { id: 'fleet', label: t('nav.fleet'), icon: Truck, path: '/fleet', roles: ['TENANT_ADMIN', 'TENANT_STAFF', 'SUPER_ADMIN_VIEW'] },
-    { id: 'tracking', label: t('nav.tracking'), icon: MapIcon, path: '/tracking', roles: ['TENANT_ADMIN', 'TENANT_STAFF', 'SUPER_ADMIN_VIEW'] },
-    { id: 'analytics', label: t('nav.analytics'), icon: BarChart3, path: '/analytics', roles: ['TENANT_ADMIN', 'TENANT_STAFF', 'SUPER_ADMIN_VIEW'] },
-    { id: 'partners', label: t('nav.contract'), icon: Handshake, path: '/partners', roles: ['TENANT_ADMIN', 'TENANT_STAFF', 'SUPER_ADMIN_VIEW'] },
-    { id: 'approvals', label: t('nav.approvals'), icon: ClipboardCheck, path: '/approvals', roles: ['TENANT_ADMIN', 'SUPER_ADMIN_VIEW'] },
-    { id: 'settings', label: t('nav.settings'), icon: Settings, path: '/settings', roles: ['TENANT_ADMIN', 'SUPER_ADMIN_VIEW'] },
+    { id: 'overview', label: t('nav.overview'), icon: LayoutDashboard, path: '/overview', roles: ['ADMIN', 'STAFF', 'TENANT_ADMIN', 'TENANT_STAFF', 'SUPER_ADMIN_VIEW'] },
+    { id: 'fleet', label: t('nav.fleet'), icon: Truck, path: '/fleet', roles: ['ADMIN', 'STAFF', 'TENANT_ADMIN', 'TENANT_STAFF', 'SUPER_ADMIN_VIEW'] },
+    { id: 'tracking', label: t('nav.tracking'), icon: MapIcon, path: '/tracking', roles: ['ADMIN', 'STAFF', 'TENANT_ADMIN', 'TENANT_STAFF', 'SUPER_ADMIN_VIEW'] },
+    { id: 'analytics', label: t('nav.analytics'), icon: BarChart3, path: '/analytics', roles: ['ADMIN', 'STAFF', 'TENANT_ADMIN', 'TENANT_STAFF', 'SUPER_ADMIN_VIEW'] },
+    { id: 'partners', label: t('nav.contract'), icon: Handshake, path: '/partners', roles: ['ADMIN', 'STAFF', 'TENANT_ADMIN', 'TENANT_STAFF', 'SUPER_ADMIN_VIEW'] },
+    { id: 'approvals', label: t('nav.approvals'), icon: ClipboardCheck, path: '/approvals', roles: ['ADMIN', 'TENANT_ADMIN', 'SUPER_ADMIN_VIEW'] },
+    { id: 'settings', label: t('nav.settings'), icon: Settings, path: '/settings', roles: ['ADMIN', 'TENANT_ADMIN', 'SUPER_ADMIN_VIEW'] },
   ];
 
-  const filteredMenu = menuItems.filter(item => !item.roles || item.roles.includes(userRole));
+  const filteredMenu = menuItems.filter(item => !item.roles || hasAllowedRole(userRole, item.roles));
 
   // Thoát nhập vai trở về admin; đăng xuất doanh nghiệp chỉ xóa thông tin phiên.
   const handleLogout = () => {

@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import DashboardLayout from './UI/DashboardLayout';
+import ProtectedRoute from './UI/ProtectedRoute';
 
 import Login from './render/Login';
 import Overview from './render/Overview';
@@ -55,8 +56,15 @@ export default function App() {
 
           {/* =========================================================
               KHU VỰC 2: GIAO DIỆN KHÁCH HÀNG (Manager, Staff, Admin nhập vai)
+              Bảo vệ toàn diện bằng ProtectedRoute & Token
               ========================================================= */}
-          <Route element={<DashboardLayout />}>
+          <Route
+            element={
+              <ProtectedRoute allowedRoles={['ADMIN', 'STAFF', 'TENANT_ADMIN', 'TENANT_STAFF', 'SUPER_ADMIN_VIEW']}>
+                <DashboardLayout />
+              </ProtectedRoute>
+            }
+          >
             <Route path="/overview" element={<Overview />} />
             <Route path="/fleet" element={<FleetManagement />} />
             <Route path="/tracking" element={<LiveTracking />} />
@@ -66,10 +74,27 @@ export default function App() {
             <Route path="/partners" element={<ContractManagement />} />
             <Route path="/create-contract" element={<CreateContract />} />
 
-            {/* Route dành cho trang Duyệt đơn giá */}
-            <Route path="/approvals" element={<PriceApprovals />} />
-            <Route path="/settings" element={<Settings />} />
+            {/* Route dành riêng cho Manager / Admin */}
+            <Route
+              path="/approvals"
+              element={
+                <ProtectedRoute allowedRoles={['ADMIN', 'TENANT_ADMIN', 'SUPER_ADMIN_VIEW']}>
+                  <PriceApprovals />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/settings"
+              element={
+                <ProtectedRoute allowedRoles={['ADMIN', 'TENANT_ADMIN', 'SUPER_ADMIN_VIEW']}>
+                  <Settings />
+                </ProtectedRoute>
+              }
+            />
           </Route>
+
+          {/* Catch-all route xử lý đường dẫn sai, tránh trắng trang */}
+          <Route path="*" element={<Navigate to="/overview" replace />} />
         </Routes>
       </BrowserRouter>
     </LanguageProvider>

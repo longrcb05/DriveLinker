@@ -26,6 +26,7 @@ import { useLanguage } from '../context/LanguageContext';
 import fleetImage from '../assets/login-fleet.png';
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import authService from '../api/authService';
 import {
   Truck, User, Building2, AlertCircle,
   Eye, EyeOff, CheckCircle2,
@@ -131,16 +132,52 @@ export default function Login() {
    * 4. Phân giải quyền hạn (Role Resolution), lưu phiên đăng nhập và điều hướng sang `/overview`.
    * @param {React.FormEvent} e - Sự kiện Submit Form
    */
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
     setError(null);
 
-    // Bắt đầu luồng kiểm tra logic Multi-tenant
-    setTimeout(() => {
-      const codeInput = tenantCode.trim().toUpperCase();
-      const userInput = username.trim().toLowerCase();
+    const codeInput = tenantCode.trim().toUpperCase();
+    const userInput = username.trim().toLowerCase();
 
+    // 1. Thử xác thực trực tiếp qua Backend API (Next.js backend-next)
+    try {
+      const res = await authService.login({
+        companyCode: codeInput,
+        username: userInput,
+        password: password,
+      });
+
+      const data = res?.data || res;
+      if (data && data.token) {
+        localStorage.setItem('token', data.token);
+        localStorage.setItem('username', data.username || userInput);
+        localStorage.setItem('userRole', data.role || 'ADMIN');
+        if (data.organizationId) {
+          localStorage.setItem('organizationId', String(data.organizationId));
+        }
+        const matchedT = getMatchedTenant();
+        localStorage.setItem('tenantId', matchedT?.id || String(data.organizationId || 'COMPANY_A'));
+        localStorage.setItem('tenantCode', codeInput);
+        localStorage.setItem('tenantName', matchedT?.name || data.organizationName || 'DriveLinker');
+
+        setIsLoading(false);
+        navigate('/overview');
+        return;
+      }
+    } catch (apiErr: any) {
+      // Nếu backend trả về thông báo lỗi nghiệp vụ rõ ràng (sai pass, tài khoản bị khóa...)
+      if (apiErr.response && apiErr.response.data && apiErr.response.data.message) {
+        setError(apiErr.response.data.message);
+        setIsLoading(false);
+        return;
+      }
+      // Nếu backend chưa mở hoặc lỗi kết nối, fallback mượt mà về xác thực giả lập DEMO_DB
+      console.warn('[Login Gateway] Backend API chưa phản hồi, tự động dùng xác thực cục bộ.');
+    }
+
+    // 2. Fallback xử lý giả lập DEMO_DB (đảm bảo không bao giờ bị gián đoạn khi offline/test)
+    setTimeout(() => {
       // 1. Tìm Doanh nghiệp theo Mã đăng nhập (ưu tiên DEMO_DB chuẩn và hỗ trợ sys_tenants tùy biến)
       const storedTenants = JSON.parse(localStorage.getItem('sys_tenants') || '[]');
 
@@ -226,15 +263,17 @@ export default function Login() {
         return;
       }
 
-      // Lưu phiên làm việc và Điều hướng
+      // Lưu token và phiên làm việc đầy đủ
+      localStorage.setItem('token', 'dl_token_' + Date.now());
       localStorage.setItem('tenantId', tenant.id);
       localStorage.setItem('tenantCode', tenant.code);
       localStorage.setItem('tenantName', tenant.name);
       localStorage.setItem('username', userInput);
       localStorage.setItem('userRole', userRoleForTenant);
 
+      setIsLoading(false);
       navigate('/overview');
-    }, 600);
+    }, 400);
   };
 
   return (

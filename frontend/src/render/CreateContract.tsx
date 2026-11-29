@@ -9,6 +9,9 @@ import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
 import contractService from '../api/contractService';
+import customerService from '../api/customerService';
+import priceService from '../api/priceService';
+import axiosClient from '../api/axiosClient';
 import { vehicleService } from '../services/vehicleService';
 import {
     ChevronLeft,
@@ -18,6 +21,7 @@ import {
     FileText,
     Save,
     AlertCircle,
+    AlertTriangle,
     Printer,
     PenTool,
     Receipt,
@@ -104,53 +108,101 @@ const readActiveTenantId = (): string =>
     sessionStorage.getItem('tenantId') ||
     'COMPANY_A';
 
-const readTenantVehicles = (currentTenantId: string): VehicleOption[] => {
+const readAllVehiclesForTenant = (currentTenantId: string): VehicleOption[] => {
     try {
+        let sourceList: any[] = [];
+        const globalRaw = localStorage.getItem('sys_vehicles');
+        if (globalRaw) {
+            const parsedGlobal = JSON.parse(globalRaw);
+            if (Array.isArray(parsedGlobal)) {
+                sourceList = parsedGlobal.filter(
+                    (v: any) => String(v?.tenantId || '') === currentTenantId
+                );
+            }
+        }
         const storageKey = `sys_vehicles_${currentTenantId}`;
         const storedRaw = localStorage.getItem(storageKey);
-
-        let sourceList: any[] = [];
         if (storedRaw) {
             const parsed = JSON.parse(storedRaw);
             if (Array.isArray(parsed)) {
-                sourceList = parsed.filter(
+                const tenantSpecific = parsed.filter(
                     (v: any) => !v?.tenantId || String(v.tenantId) === currentTenantId
                 );
-            }
-        } else {
-            const globalRaw = localStorage.getItem('sys_vehicles');
-            if (globalRaw) {
-                const parsedGlobal = JSON.parse(globalRaw);
-                if (Array.isArray(parsedGlobal)) {
-                    sourceList = parsedGlobal.filter(
-                        (v: any) => String(v?.tenantId || '') === currentTenantId
-                    );
-                }
+                tenantSpecific.forEach((tv: any) => {
+                    const idx = sourceList.findIndex((sv: any) => sv.plate === tv.plate);
+                    if (idx >= 0) {
+                        sourceList[idx] = tv;
+                    } else {
+                        sourceList.push(tv);
+                    }
+                });
             }
         }
 
-        if (sourceList.length === 0) return [];
-
-        const mapped: VehicleOption[] = sourceList.map((v: any, idx: number) => ({
+        return sourceList.map((v: any, idx: number) => ({
             id: v.id || `${currentTenantId}-VEH-${idx}`,
-            plate: String(
-                v.plate || v.carPlate || v.licensePlate || `XE-${idx + 1}`
-            ).toUpperCase(),
+            plate: String(v.plate || v.carPlate || v.licensePlate || `XE-${idx + 1}`).trim().toUpperCase(),
             model: v.model || v.name || v.vehicleName || '',
             dailyRate: Number(v.price || v.dailyRate || 0),
             status: v.status || 'AVAILABLE'
         }));
+    } catch {
+        return [];
+    }
+};
 
-        const freeList = mapped.filter(
-            (v) =>
-                !v.status ||
-                v.status === 'AVAILABLE' ||
+const readTenantVehicles = (currentTenantId: string): VehicleOption[] => {
+    try {
+        const mapped = readAllVehiclesForTenant(currentTenantId);
+
+        // Lấy danh sách các biển số xe đang có hợp đồng ACTIVE
+        const activeContractPlates = new Set<string>();
+        try {
+            const contractsRaw = localStorage.getItem('sys_e_contracts');
+            if (contractsRaw) {
+                const contracts = JSON.parse(contractsRaw);
+                if (Array.isArray(contracts)) {
+                    contracts.forEach((c: any) => {
+                        if (c.status === 'ACTIVE' && (!c.tenantId || c.tenantId === currentTenantId)) {
+                            const plate = String(c.carPlate || c.contractData?.carPlate || '').trim().toUpperCase();
+                            if (plate) activeContractPlates.add(plate);
+                        }
+                    });
+                }
+            }
+        } catch {
+            // ignore
+        }
+
+        // LỌC CHẶT CHẼ: Chỉ giữ lại xe thực sự "Sẵn sàng cho thuê" (AVAILABLE)
+        // Loại bỏ hoàn toàn: Đang cho thuê (RENTED), Bảo trì (MAINTENANCE), Nghiệm thu (PENDING_INSPECTION), Đặt trước (RESERVED), Tạm dừng (INACTIVE)
+        const availableOnlyList = mapped.filter((v) => {
+            const statusUpper = String(v.status).trim().toUpperCase();
+            const isExplicitlyAvailable =
+                statusUpper === 'AVAILABLE' ||
                 v.status === 'Rảnh' ||
                 v.status === 'Sẵn sàng' ||
-                v.status === 'Sẵn sàng cho thuê'
-        );
+                v.status === 'Sẵn sàng cho thuê';
 
-        return freeList.length > 0 ? freeList : mapped;
+            const isDisqualified =
+                statusUpper === 'RENTED' ||
+                statusUpper === 'RENTING' ||
+                statusUpper === 'MAINTENANCE' ||
+                statusUpper === 'PENDING_INSPECTION' ||
+                statusUpper === 'RESERVED' ||
+                statusUpper === 'INACTIVE' ||
+                v.status === 'Đang cho thuê' ||
+                v.status === 'Đang bảo trì' ||
+                v.status === 'Đang bảo dưỡng' ||
+                v.status === 'Chờ nghiệm thu';
+
+            const hasActiveContract = activeContractPlates.has(v.plate.toUpperCase());
+
+            return isExplicitlyAvailable && !isDisqualified && !hasActiveContract;
+        });
+
+        // Tuyệt đối không fallback về toàn bộ xe khi danh sách rỗng
+        return availableOnlyList;
     } catch (e) {
         console.error('Lỗi tải danh sách xe theo doanh nghiệp:', e);
         return [];
@@ -931,12 +983,12 @@ export default function CreateContract() {
             );
         }
 
-        const cleanPlate = formData.carPlate.trim();
+        const cleanPlate = formData.carPlate.trim().toUpperCase();
         if (!cleanPlate) {
             return failValidation(
                 language === 'vi'
-                    ? 'Vui lòng chọn hoặc nhập biển số xe thuê.'
-                    : 'Please select or enter a vehicle license plate.'
+                    ? 'Vui lòng chọn hoặc nhập biển số xe thuê sẵn sàng cho thuê.'
+                    : 'Please select or enter an available vehicle license plate.'
             );
         }
         if (!PLATE_REGEX.test(cleanPlate)) {
@@ -945,6 +997,73 @@ export default function CreateContract() {
                     ? 'Biển số xe chưa đúng định dạng (VD: 43A-682.19 hoặc 51H-12345).'
                     : 'Invalid license plate format (e.g. 43A-682.19).'
             );
+        }
+
+        // KIỂM TRA ĐIỀU KIỆN XE THEO TRẠNG THÁI THỰC TẾ & HỢP ĐỒNG HIỆU LỰC
+        const allTenantVehicles = readAllVehiclesForTenant(tenantId);
+        const targetVehicle = allTenantVehicles.find(
+            (v) => v.plate.toUpperCase() === cleanPlate
+        );
+
+        if (!targetVehicle) {
+            return failValidation(
+                language === 'vi'
+                    ? `Biển số xe ${cleanPlate} không tồn tại trong danh mục phương tiện của doanh nghiệp.`
+                    : `Vehicle ${cleanPlate} does not exist in enterprise fleet.`
+            );
+        }
+
+        const targetStatus = String(targetVehicle.status).trim().toUpperCase();
+        if (targetStatus === 'RENTED' || targetStatus === 'RENTING' || targetVehicle.status === 'Đang cho thuê') {
+            return failValidation(
+                language === 'vi'
+                    ? `Phương tiện ${cleanPlate} hiện đang cho thuê, không đủ điều kiện để tạo hợp đồng mới!`
+                    : `Vehicle ${cleanPlate} is currently rented, not eligible for new contract!`
+            );
+        }
+        if (targetStatus === 'MAINTENANCE' || targetVehicle.status === 'Đang bảo trì' || targetVehicle.status === 'Đang bảo dưỡng') {
+            return failValidation(
+                language === 'vi'
+                    ? `Phương tiện ${cleanPlate} hiện đang bảo trì/bảo dưỡng trong xưởng, không đủ điều kiện cho thuê!`
+                    : `Vehicle ${cleanPlate} is currently in maintenance, not eligible for rental!`
+            );
+        }
+        if (targetStatus === 'PENDING_INSPECTION' || targetVehicle.status === 'Chờ nghiệm thu') {
+            return failValidation(
+                language === 'vi'
+                    ? `Phương tiện ${cleanPlate} đang chờ kiểm tra nghiệm thu kỹ thuật sau chuyến đi, chưa thể bàn giao!`
+                    : `Vehicle ${cleanPlate} is pending inspection, cannot be leased yet!`
+            );
+        }
+        if (targetStatus === 'INACTIVE' || targetStatus === 'RESERVED') {
+            return failValidation(
+                language === 'vi'
+                    ? `Phương tiện ${cleanPlate} hiện không ở trạng thái sẵn sàng cho thuê (${targetVehicle.status}).`
+                    : `Vehicle ${cleanPlate} is not available for rent (${targetVehicle.status}).`
+            );
+        }
+
+        // Kiểm tra xem xe có đang nằm trong hợp đồng có hiệu lực (ACTIVE) nào không
+        try {
+            const rawContracts = localStorage.getItem('sys_e_contracts');
+            if (rawContracts) {
+                const contracts = JSON.parse(rawContracts);
+                if (Array.isArray(contracts)) {
+                    const conflictContract = contracts.find((c: any) => {
+                        const plate = String(c.carPlate || c.contractData?.carPlate || '').trim().toUpperCase();
+                        return c.status === 'ACTIVE' && plate === cleanPlate && c.id !== formData.id;
+                    });
+                    if (conflictContract) {
+                        return failValidation(
+                            language === 'vi'
+                                ? `Phương tiện ${cleanPlate} đang có hợp đồng thuê hiệu lực (${conflictContract.id} - Khách: ${conflictContract.partnerName || 'Đang thuê'}), không thể tạo thêm hợp đồng!`
+                                : `Vehicle ${cleanPlate} has an active contract (${conflictContract.id}), cannot create contract!`
+                        );
+                    }
+                }
+            }
+        } catch (e) {
+            console.warn('Lỗi kiểm tra trùng lịch hợp đồng:', e);
         }
         if (!formData.rentStartDate || !formData.rentEndDate) {
             return failValidation(
@@ -1015,13 +1134,88 @@ export default function CreateContract() {
         try {
             const enteredPrice = Number(formData.rentPrice) || 0;
             const cleanPlate = formData.carPlate.trim().toUpperCase();
+
+            // Atomic check: Xác thực lại điều kiện xe lần cuối ngay tại thời điểm lưu hợp đồng
+            const currentTenantVehicles = readAllVehiclesForTenant(tenantId);
+            const liveVehicle = currentTenantVehicles.find(v => v.plate.toUpperCase() === cleanPlate);
+            const liveStatus = String(liveVehicle?.status || '').trim().toUpperCase();
+
+            if (!liveVehicle || (liveStatus !== 'AVAILABLE' && liveVehicle.status !== 'Sẵn sàng cho thuê' && liveVehicle.status !== 'Rảnh')) {
+                setIsSaving(false);
+                setIsContractModalOpen(false);
+                setAvailableVehicles(readTenantVehicles(tenantId));
+                return failValidation(
+                    language === 'vi'
+                        ? `Phương tiện ${cleanPlate} không còn sẵn sàng cho thuê tại thời điểm xác nhận (${liveVehicle?.status || 'Không tồn tại'}). Thao tác đã bị hủy!`
+                        : `Vehicle ${cleanPlate} is no longer available at the time of confirmation. Operation aborted!`
+                );
+            }
+
+            // Kiểm tra trùng hợp đồng hiệu lực
+            const currentContracts = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
+            const activeConflict = currentContracts.find((c: any) => {
+                const plate = String(c.carPlate || c.contractData?.carPlate || '').trim().toUpperCase();
+                return c.status === 'ACTIVE' && plate === cleanPlate && c.id !== formData.id;
+            });
+            if (activeConflict) {
+                setIsSaving(false);
+                setIsContractModalOpen(false);
+                setAvailableVehicles(readTenantVehicles(tenantId));
+                return failValidation(
+                    language === 'vi'
+                        ? `Phương tiện ${cleanPlate} vừa có hợp đồng thuê hiệu lực (${activeConflict.id}). Thao tác tạo hợp đồng bị hủy!`
+                        : `Vehicle ${cleanPlate} is already in active contract (${activeConflict.id}). Operation aborted!`
+                );
+            }
+
             const token = localStorage.getItem('token');
+            let backendContractId: number | null = null;
 
             if (token) {
                 try {
-                    await contractService.create({
-                        customerId: 1,
-                        vehicleId: 1,
+                    // 1. Phân giải hoặc tự động tạo thông tin khách hàng trên Backend
+                    let resolvedCustomerId = 1;
+                    try {
+                        const custRes = await customerService.getAll();
+                        const custList = custRes?.data || custRes || [];
+                        const foundCust = Array.isArray(custList)
+                            ? custList.find((c: any) => c.phone === formData.renterPhone || (formData.cccdNumber && c.idCardNumber === formData.cccdNumber))
+                            : null;
+                        if (foundCust) {
+                            resolvedCustomerId = foundCust.id;
+                        } else if (formData.renterName.trim()) {
+                            const newCust = await customerService.create({
+                                fullName: formData.renterName.trim(),
+                                phone: formData.renterPhone.trim() || '0900000000',
+                                idCardNumber: formData.cccdNumber?.trim() || '001099000000',
+                                drivingLicense: formData.licenseNumber?.trim() || 'B2-999999',
+                                address: formData.renterAddress?.trim() || 'Việt Nam',
+                            });
+                            resolvedCustomerId = newCust?.data?.id || newCust?.id || 1;
+                        }
+                    } catch (custErr) {
+                        console.warn('Lỗi tra cứu khách hàng backend:', custErr);
+                    }
+
+                    // 2. Phân giải ID phương tiện trên Backend theo biển số
+                    let resolvedVehicleId = 1;
+                    try {
+                        const vListRes = await axiosClient.get('/vehicles');
+                        const vList = vListRes?.data?.data || vListRes?.data || [];
+                        const matchedV = Array.isArray(vList)
+                            ? vList.find((v: any) => (v.licensePlate || v.plate || '').toUpperCase() === cleanPlate.toUpperCase())
+                            : null;
+                        if (matchedV) {
+                            resolvedVehicleId = matchedV.id;
+                        }
+                    } catch (vErr) {
+                        console.warn('Lỗi tra cứu phương tiện backend:', vErr);
+                    }
+
+                    // 3. Tạo hợp đồng trên Backend
+                    const beContract = await contractService.create({
+                        customerId: resolvedCustomerId,
+                        vehicleId: resolvedVehicleId,
                         startTime: formData.rentStartDate
                             ? new Date(formData.rentStartDate).toISOString()
                             : new Date().toISOString(),
@@ -1032,6 +1226,7 @@ export default function CreateContract() {
                         depositAmount: Number(formData.depositAmount) || 0,
                         notes: `Hợp đồng thuê xe ${cleanPlate || 'tự lái'} - Khách: ${formData.renterName}`
                     });
+                    backendContractId = beContract?.data?.id || beContract?.id || null;
                 } catch (beErr) {
                     console.warn('Lỗi ghi nhận hợp đồng Backend:', beErr);
                 }
@@ -1042,6 +1237,7 @@ export default function CreateContract() {
 
             const newContract = {
                 id: contractId,
+                backendId: backendContractId,
                 tenantId,
                 type: signatureData ? 'E_CONTRACT' : 'HARDCOPY',
                 partnerName: formData.renterName.trim(),
@@ -1077,7 +1273,19 @@ export default function CreateContract() {
                 const staffName =
                     sessionStorage.getItem('sys_staff_name') ||
                     localStorage.getItem('userName') ||
+                    localStorage.getItem('username') ||
                     'Nhân viên kinh doanh';
+
+                if (backendContractId) {
+                    try {
+                        await priceService.createRequest(backendContractId, {
+                            proposedPrice: enteredPrice,
+                            reason: priceChangeReason.trim() || `Đề xuất điều chỉnh đơn giá xe ${cleanPlate} cho khách ${formData.renterName}`
+                        });
+                    } catch (prErr) {
+                        console.warn('Gửi duyệt giá lên backend fallback:', prErr);
+                    }
+                }
 
                 existingPriceReqs.unshift({
                     id: `PR-${Date.now().toString().slice(-6)}`,
@@ -1643,10 +1851,11 @@ export default function CreateContract() {
                                         {language === 'vi' ? 'Gợi ý nhanh:' : 'Quick pick:'}
                                     </span>
                                     {availableVehicles.length === 0 ? (
-                                        <span className="text-[11px] text-slate-400 italic">
+                                        <span className="text-[11px] text-amber-600 font-semibold italic flex items-center gap-1">
+                                            <AlertTriangle className="w-3.5 h-3.5" />
                                             {language === 'vi'
-                                                ? 'Chưa có phương tiện nào trong đội xe của đơn vị này.'
-                                                : 'No vehicles in this enterprise fleet yet.'}
+                                                ? 'Không có phương tiện nào sẵn sàng cho thuê (các xe đều đang được thuê, bảo trì hoặc chờ nghiệm thu).'
+                                                : 'No vehicles currently available for rent (all vehicles are rented, in maintenance, or pending inspection).'}
                                         </span>
                                     ) : (
                                         availableVehicles.slice(0, 6).map((v) => {

@@ -1,11 +1,10 @@
 import { NextRequest } from 'next/server';
-import CorePlatformController from '@/core/controller/CorePlatformController';
+import CoreAdminController from '@/core/controller/CoreAdminController';
 
 export async function GET(request: NextRequest) {
-  return CorePlatformController.getDevices(request);
+  return CoreAdminController.getDevices(request);
 }
 
 export async function POST(request: NextRequest) {
-  return CorePlatformController.createDevice(request);
+  return CoreAdminController.createDevice(request);
 }
-

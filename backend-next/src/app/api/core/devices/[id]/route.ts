@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import CorePlatformController from '@/core/controller/CorePlatformController';
+import CoreAdminController from '@/core/controller/CoreAdminController';
 import { invalidIdResponse, parsePositiveIntId } from '@/common/validation/InputValidator';
 
 export async function PUT(
@@ -8,6 +8,5 @@ export async function PUT(
 ) {
   const deviceId = parsePositiveIntId(params.id);
   if (!deviceId) return invalidIdResponse('ID thiết bị');
-  return CorePlatformController.updateDevice(request, deviceId);
+  return CoreAdminController.updateDevice(request, String(deviceId));
 }
-

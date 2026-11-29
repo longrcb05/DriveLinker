@@ -102,6 +102,120 @@ export class CoreAdminController {
       return ApiResponse.error(error.message || 'Lỗi đồng bộ cấu hình Production.', 400);
     }
   }
+
+  // ================= CONTROLLER TÀI KHOẢN ADMIN =================
+  /**
+   * GET /api/core/accounts
+   */
+  static async getAccounts(request: NextRequest) {
+    try {
+      await this.extractAdmin(request);
+      const list = await CoreAdminService.getAccounts();
+      return ApiResponse.success(list);
+    } catch (error: any) {
+      return ApiResponse.error(error.message || 'Lỗi lấy danh sách tài khoản Core Admin.', 403);
+    }
+  }
+
+  /**
+   * POST /api/core/accounts
+   */
+  static async createAccount(request: NextRequest) {
+    try {
+      await this.extractAdmin(request);
+      const body = await request.json();
+      const account = await CoreAdminService.createAccount(body);
+      return ApiResponse.success(account, 'Tạo tài khoản quản trị thành công', 201);
+    } catch (error: any) {
+      return ApiResponse.error(error.message || 'Lỗi tạo tài khoản quản trị.', 400);
+    }
+  }
+
+  /**
+   * PUT /api/core/accounts/[id]/lock
+   */
+  static async toggleAccountLock(request: NextRequest, accountIdStr: string) {
+    try {
+      await this.extractAdmin(request);
+      const id = parseInt(accountIdStr, 10);
+      if (isNaN(id)) return ApiResponse.error('Mã tài khoản không hợp lệ.', 400);
+
+      const result = await CoreAdminService.toggleAccountLock(id);
+      return ApiResponse.success(result, 'Cập nhật trạng thái tài khoản thành công');
+    } catch (error: any) {
+      return ApiResponse.error(error.message || 'Lỗi cập nhật trạng thái tài khoản.', 400);
+    }
+  }
+
+  // ================= CONTROLLER KHO THIẾT BỊ =================
+  /**
+   * GET /api/core/devices
+   */
+  static async getDevices(request: NextRequest) {
+    try {
+      await this.extractAdmin(request);
+      const list = await CoreAdminService.getDevices();
+      return ApiResponse.success(list);
+    } catch (error: any) {
+      return ApiResponse.error(error.message || 'Lỗi lấy danh sách kho thiết bị.', 403);
+    }
+  }
+
+  /**
+   * POST /api/core/devices
+   */
+  static async createDevice(request: NextRequest) {
+    try {
+      const admin = await this.extractAdmin(request);
+      const body = await request.json();
+      const device = await CoreAdminService.createDevice(admin.userId, body);
+      return ApiResponse.success(device, 'Nhập thiết bị vào kho thành công', 201);
+    } catch (error: any) {
+      return ApiResponse.error(error.message || 'Lỗi nhập thiết bị vào kho.', 400);
+    }
+  }
+
+  /**
+   * PUT /api/core/devices/[id]
+   */
+  static async updateDevice(request: NextRequest, deviceIdStr: string) {
+    try {
+      const admin = await this.extractAdmin(request);
+      const body = await request.json();
+      const updated = await CoreAdminService.updateDevice(admin.userId, deviceIdStr, body);
+      return ApiResponse.success(updated, 'Cập nhật thiết bị thành công');
+    } catch (error: any) {
+      return ApiResponse.error(error.message || 'Lỗi cập nhật thiết bị.', 400);
+    }
+  }
+
+  // ================= CONTROLLER BILLING & HÓA ĐƠN =================
+  /**
+   * GET /api/core/billing/invoices
+   */
+  static async getBillingInvoices(request: NextRequest) {
+    try {
+      await this.extractAdmin(request);
+      const invoices = await CoreAdminService.getBillingInvoices();
+      return ApiResponse.success(invoices);
+    } catch (error: any) {
+      return ApiResponse.error(error.message || 'Lỗi lấy danh sách hóa đơn gói cước.', 403);
+    }
+  }
+
+  /**
+   * POST /api/core/billing/settle
+   */
+  static async settleInvoice(request: NextRequest) {
+    try {
+      const admin = await this.extractAdmin(request);
+      const body = await request.json();
+      const settled = await CoreAdminService.settleInvoice(admin.userId, body);
+      return ApiResponse.success(settled, 'Quyết toán công nợ thành công');
+    } catch (error: any) {
+      return ApiResponse.error(error.message || 'Lỗi quyết toán công nợ.', 400);
+    }
+  }
 }
 
 export default CoreAdminController;

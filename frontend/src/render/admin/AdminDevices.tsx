@@ -4,6 +4,7 @@ import { CircleAlert, MapPin, Package, Search, Plus, History, Warehouse, Wrench,
 import { Link } from 'react-router-dom';
 import { recordAdminAction } from './adminAudit';
 import { useLanguage } from '../../context/LanguageContext';
+import coreAdminService from '../../api/coreAdminService';
 
 type DeviceType = 'Camera' | 'DL GPS';
 type Status = 'Tồn kho' | 'Đang lắp đặt' | 'Đang sử dụng' | 'Lỗi' | 'Bảo hành' | 'Lỗi/Bảo hành';
@@ -91,6 +92,22 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
             }
         };
 
+        const loadRemoteDevices = async () => {
+            try {
+                const res = await coreAdminService.getDevices();
+                const fetched = res?.data || res;
+                if (Array.isArray(fetched) && fetched.length > 0) {
+                    setDevices(fetched);
+                    localStorage.setItem(key, JSON.stringify(fetched));
+                }
+            } catch {
+                // fallback to local storage
+            }
+        };
+
+        syncAll();
+        loadRemoteDevices();
+
         window.addEventListener(PLATFORM_SYNC_EVENT_NAME, syncAll);
         window.addEventListener('storage', syncAll);
         return () => {
@@ -130,7 +147,7 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
         }
     };
 // Kiểm tra IMEI, Serial Number và thêm thiết bị vào danh sách.
-    const add = (event: FormEvent) => {
+    const add = async (event: FormEvent) => {
         event.preventDefault();
         const imei = form.imei.trim();
         const serial = form.serial.trim();
@@ -147,19 +164,42 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
             return;
         }
         const entry: Device = { ...form, imei, serial, id: `device-${Date.now()}-${Math.random().toString(36).slice(2)}`, history: [{ time: new Date().toISOString(), detail: `Nhập thiết bị · trạng thái ${form.status}` }] };
+        
+        try {
+            await coreAdminService.createDevice({
+                imei,
+                serial,
+                type: form.type,
+                status: form.status,
+                received: form.received,
+                tenantId: form.tenantId,
+                vehicle: form.vehicle
+            });
+        } catch {
+            // fallback local storage
+        }
+
         if (save([entry, ...devices], 'Đã thêm thiết bị.', `Thêm thiết bị ${serial}`)) {
             setAdding(false);
             setForm(blank);
         }
     };
 // Cập nhật trạng thái và ghi lại lịch sử thay đổi của thiết bị.
-    const changeStatus = (device: Device, next: Status) => {
+    const changeStatus = async (device: Device, next: Status) => {
         if (next === device.status) return;
         const detail = `Chuyển trạng thái: ${device.status} → ${next}`;
+        try {
+            await coreAdminService.updateDevice(device.id, {
+                status: next,
+                historyDetail: detail
+            });
+        } catch {
+            // fallback
+        }
         save(devices.map(d => d.id === device.id ? { ...d, status: next, history: [{ time: new Date().toISOString(), detail }, ...d.history] } : d), 'Đã cập nhật trạng thái.', `${device.serial}: ${detail}`);
     };
 // Liên kết hoặc tháo liên kết thiết bị với doanh nghiệp và phương tiện.
-    const updateLink = (event: FormEvent) => {
+    const updateLink = async (event: FormEvent) => {
         event.preventDefault();
         const device = devices.find(d => d.id === linkTarget);
         if (!device) return;
@@ -167,6 +207,17 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
         if (vehicle && !linkTenant) { setError('Vui lòng chọn doanh nghiệp trước khi nhập phương tiện.'); return; }
         if (linkTenant && !tenants.some(t => t.id === linkTenant)) { setError('Doanh nghiệp không còn tồn tại.'); return; }
         const detail = linkTenant ? `Liên kết với ${tenantName(linkTenant)}${vehicle ? ` · xe ${vehicle}` : ''}` : 'Đã tháo liên kết doanh nghiệp và phương tiện';
+        
+        try {
+            await coreAdminService.updateDevice(device.id, {
+                tenantId: linkTenant,
+                vehicle,
+                historyDetail: detail
+            });
+        } catch {
+            // fallback
+        }
+
         if (save(devices.map(d => d.id === device.id ? { ...d, tenantId: linkTenant, vehicle, history: [{ time: new Date().toISOString(), detail }, ...d.history] } : d), 'Đã cập nhật liên kết.', `${device.serial}: ${detail}`)) {
             setLinkTarget(null);
         }
