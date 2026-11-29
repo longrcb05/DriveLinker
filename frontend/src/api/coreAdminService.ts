@@ -1,95 +1,112 @@
-import axios from 'axios';
-
-const CORE_API_BASE = 'http://localhost:3000/api/core';
-
-const getAuthHeaders = () => {
-  const token = sessionStorage.getItem('sys_core_token') || localStorage.getItem('token');
-  return {
-    headers: { Authorization: `Bearer ${token}` }
-  };
-};
+import axiosClient from './axiosClient';
 
 export const coreAdminService = {
   login: async (username: string, password: string) => {
-    const res = await axios.post(`${CORE_API_BASE}/auth/login`, { username, password });
+    const res = await axiosClient.post('/core/auth/login', { username, password });
     return res.data;
   },
 
   getTenants: async () => {
-    const res = await axios.get(`${CORE_API_BASE}/tenants`, getAuthHeaders());
+    const res = await axiosClient.get('/core/tenants');
     return res.data;
   },
 
   createTenant: async (data: any) => {
-    const res = await axios.post(`${CORE_API_BASE}/tenants`, data, getAuthHeaders());
+    const res = await axiosClient.post('/core/tenants', data);
+    return res.data;
+  },
+
+  updateTenant: async (tenantId: number | string, data: any) => {
+    const res = await axiosClient.patch(`/core/tenants/${tenantId}`, data);
     return res.data;
   },
 
   impersonate: async (tenantId: number) => {
-    const res = await axios.post(`${CORE_API_BASE}/tenants/${tenantId}/impersonate`, {}, getAuthHeaders());
+    const res = await axiosClient.post(`/core/tenants/${tenantId}/impersonate`, {});
     return res.data;
   },
 
   getPatches: async () => {
-    const res = await axios.get(`${CORE_API_BASE}/patches`, getAuthHeaders());
+    const res = await axiosClient.get('/core/patches');
     return res.data;
   },
 
   syncProduction: async (data: any) => {
-    const res = await axios.post(`${CORE_API_BASE}/sync-production`, data, getAuthHeaders());
+    const res = await axiosClient.post('/core/sync-production', data);
     return res.data;
   },
 
   // ===== ACCOUNTS API =====
   getAccounts: async () => {
-    const res = await axios.get(`${CORE_API_BASE}/accounts`, getAuthHeaders());
+    const res = await axiosClient.get('/core/accounts');
     return res.data;
   },
 
   createAccount: async (data: { username: string; password: string; fullName: string; email: string; role?: string }) => {
-    const res = await axios.post(`${CORE_API_BASE}/accounts`, data, getAuthHeaders());
+    const res = await axiosClient.post('/core/accounts', data);
     return res.data;
   },
 
-  toggleAccountLock: async (id: number | string) => {
-    const res = await axios.put(`${CORE_API_BASE}/accounts/${id}/lock`, {}, getAuthHeaders());
+  toggleAccountLock: async (id: number | string, status?: 'ACTIVE' | 'LOCKED') => {
+    const res = await axiosClient.put(`/core/accounts/${id}/lock`, status ? { status } : {});
     return res.data;
   },
 
   // ===== INVENTORY DEVICES API =====
   getDevices: async () => {
-    const res = await axios.get(`${CORE_API_BASE}/devices`, getAuthHeaders());
+    const res = await axiosClient.get('/core/devices');
     return res.data;
   },
 
   createDevice: async (data: {
+    deviceCode?: string;
     imei: string;
-    serial: string;
-    type: string;
+    serial?: string;
+    serialNumber?: string;
+    type?: string;
+    deviceType?: string;
     received?: string;
-    status: string;
+    status?: string;
+    inventoryStatus?: string;
     tenantId?: string;
     vehicle?: string;
   }) => {
-    const res = await axios.post(`${CORE_API_BASE}/devices`, data, getAuthHeaders());
+    const res = await axiosClient.post('/core/devices', {
+      deviceCode: data.deviceCode || data.imei,
+      deviceType: data.deviceType || data.type || 'CAMERA',
+      imei: data.imei,
+      serialNumber: data.serialNumber || data.serial,
+      inventoryStatus: data.inventoryStatus || data.status || 'IN_STOCK',
+    });
     return res.data;
   },
 
   updateDevice: async (id: number | string, data: any) => {
-    const res = await axios.put(`${CORE_API_BASE}/devices/${id}`, data, getAuthHeaders());
+    const res = await axiosClient.put(`/core/devices/${id}`, data);
+    return res.data;
+  },
+
+  assignDevice: async (id: number | string, data: { vehicleId: number | null; note?: string }) => {
+    const res = await axiosClient.post(`/core/devices/${id}/assign`, data);
     return res.data;
   },
 
   // ===== BILLING & INVOICES API =====
   getBillingInvoices: async () => {
-    const res = await axios.get(`${CORE_API_BASE}/billing/invoices`, getAuthHeaders());
+    const res = await axiosClient.get('/core/billing/invoices');
     return res.data;
   },
 
-  settleInvoice: async (data: { invoiceId: string; amount: number; paymentNote?: string }) => {
-    const res = await axios.post(`${CORE_API_BASE}/billing/settle`, data, getAuthHeaders());
+  settleInvoice: async (data: { invoiceId: string | number; amount: number; paymentNote?: string }) => {
+    const res = await axiosClient.post('/core/billing/settle', data);
     return res.data;
-  }
+  },
+
+  // ===== SYSTEM AUDIT LOGS =====
+  getAuditLogs: async (params?: { organizationId?: number; action?: string; limit?: number }) => {
+    const res = await axiosClient.get('/core/audit-logs', { params });
+    return res.data;
+  },
 };
 
 export default coreAdminService;

@@ -52,7 +52,7 @@ export class TelemetryService {
         data: {
           eventId: request.eventId,
           vehicleId: vehicle.id,
-          monitoringSessionId: activeSession!.id,
+          monitoringSessionId: activeSession.id,
           latitude: request.latitude,
           longitude: request.longitude,
           speed: request.speed ?? 0,

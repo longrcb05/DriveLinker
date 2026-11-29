@@ -13,12 +13,13 @@ import {
 } from 'lucide-react';
 import { vehicleService, matchesPlate, type Vehicle, type VehicleStatus } from '../services/vehicleService';
 import { useLanguage } from '../context/LanguageContext';
+import { isManagerRole } from '../utils/roleUtils';
 
 export default function FleetManagement() {
   const { t, language } = useLanguage();
   const tenantId = localStorage.getItem('tenantId') || 'COMPANY_A';
   const userRole = localStorage.getItem('userRole') || 'TENANT_STAFF';
-  const isManager = userRole === 'TENANT_ADMIN' || userRole === 'SYS_ADMIN' || userRole === 'SUPER_ADMIN_VIEW';
+  const isManager = isManagerRole(userRole);
 
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [loading, setLoading] = useState<boolean>(true);

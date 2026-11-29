@@ -1,11 +1,12 @@
 import { NextRequest } from 'next/server';
 import TenantController from '@/tenant/controller/TenantController';
+import { invalidIdResponse, parsePositiveIntId } from '@/common/validation/InputValidator';
 
 export async function PUT(
   request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
+  { params }: { params: { id: string } }
 ) {
-  const resolvedParams = await params;
-  return TenantController.updateDeviceStatus(request, resolvedParams.id);
+  const deviceId = parsePositiveIntId(params.id);
+  if (!deviceId) return invalidIdResponse('ID thiết bị');
+  return TenantController.updateDeviceStatus(request, String(deviceId));
 }
-

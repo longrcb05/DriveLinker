@@ -3036,7 +3036,7 @@ export const AdminBillingManagement: React.FC = () => {
                               setPreviewProofImage({
                                 title: `${inv.tenantName} · ${inv.invoiceCode}`,
                                 subtitle: `${tierLabel} · ${inv.duration === 12 ? tr('admin.pkg12m') : tr('admin.pkg6m')}`,
-                                imageUrl: inv.proofImage!,
+                                imageUrl: inv.proofImage || '',
                               })
                             }
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"

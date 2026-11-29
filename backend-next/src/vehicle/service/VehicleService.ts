@@ -102,7 +102,7 @@ export class VehicleService {
     request: VehicleRequest & { year?: number; seats?: number; driverPhone?: string },
     organizationId: number
   ): Promise<VehicleResponse> {
-    const normalizedPlate = (request.licensePlate || '').trim().toUpperCase();
+    const normalizedPlate = (request.licensePlate || '').trim().toUpperCase().replace(/\./g, '');
     const normalizedType = (request.vehicleType || '').trim().toUpperCase();
     const normalizedBrand = (request.brand || '').trim();
     const normalizedModel = (request.model || '').trim();

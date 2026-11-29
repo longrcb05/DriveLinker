@@ -1,5 +1,6 @@
 import prisma from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
+import { ConflictError } from '@/common/errors/ApiErrorHandler';
 
 const VALID_CORE_ROLES = ['SUPER_ADMIN', 'SUPPORT_ADMIN', 'BILLING_ADMIN'];
 const VALID_PLANS = ['TRIAL_14D', 'STARTER', 'PRO', 'ENTERPRISE'];
@@ -382,6 +383,48 @@ export class CorePlatformService {
       invoiceCode: created.invoiceCode,
       status: created.status,
       amount: created.amount,
+    };
+  }
+
+  static async settleBillingInvoice(data: {
+    invoiceId?: number;
+    invoiceCode?: string;
+    amount?: number;
+  }) {
+    if (!data?.invoiceId && !data?.invoiceCode) {
+      throw new Error('Vui lòng cung cấp invoiceId hoặc invoiceCode để thanh toán.');
+    }
+    if (data.amount !== undefined && (!Number.isFinite(data.amount) || data.amount <= 0)) {
+      throw new Error('Số tiền thanh toán phải lớn hơn 0.');
+    }
+
+    const invoice = await prisma.billingInvoice.findFirst({
+      where: data.invoiceId ? { id: BigInt(data.invoiceId) } : { invoiceCode: String(data.invoiceCode).trim() },
+    });
+    if (!invoice) {
+      throw new Error('Không tìm thấy hóa đơn cần thanh toán.');
+    }
+    if (invoice.status === 'PAID') {
+      throw new ConflictError('Hóa đơn này đã được thanh toán trước đó.');
+    }
+
+    const now = new Date();
+    const res = await prisma.billingInvoice.updateMany({
+      where: { id: invoice.id, status: { not: 'PAID' } },
+      data: {
+        status: 'PAID',
+        paidAt: now,
+      },
+    });
+    if (res.count === 0) {
+      throw new ConflictError('Hóa đơn vừa được thanh toán bởi một quản trị viên khác.');
+    }
+
+    return {
+      id: Number(invoice.id),
+      invoiceCode: invoice.invoiceCode,
+      status: 'PAID',
+      paidAt: now.toISOString(),
     };
   }
 

@@ -175,6 +175,7 @@ export default function PriceApprovals() {
     }, [tenantId]);
 
     useEffect(() => {
+        void loadData();
         window.addEventListener('storage', loadData);
         return () => window.removeEventListener('storage', loadData);
     }, [loadData]);
@@ -245,7 +246,7 @@ export default function PriceApprovals() {
             if (!processingReq) return;
 
             const numericNewPrice = Number(newPrice);
-            if (action === 'APPROVED' && (!newPrice || Number.isNaN(numericNewPrice) || numericNewPrice <= 0)) {
+            if (action === 'APPROVED' && (!newPrice || Number.isNaN(numericNewPrice) || numericNewPrice <= 0 || numericNewPrice > 10_000_000_000)) {
                 setFormError(t('approvals.alertInputNewPrice'));
                 priceInputRef.current?.focus();
                 return;
@@ -301,15 +302,15 @@ export default function PriceApprovals() {
             // 5. Đồng bộ phê duyệt/từ chối lên Backend API
             const token = localStorage.getItem('token');
             if (token && processingReq.id) {
-                try {
-                    const cleanId = processingReq.id.replace(/^REQ-/, '');
-                    if (action === 'APPROVED') {
-                        priceService.approve(cleanId, managerNote.trim()).catch(() => {});
-                    } else {
-                        priceService.reject(cleanId, managerNote.trim()).catch(() => {});
-                    }
-                } catch (beErr) {
-                    console.warn('Gửi phê duyệt giá lên backend fallback:', beErr);
+                const cleanId = String(processingReq.id).replace(/^REQ-/, '');
+                if (/^\d+$/.test(cleanId)) {
+                    const apiCall =
+                        action === 'APPROVED'
+                            ? priceService.approve(cleanId, managerNote.trim(), numericNewPrice)
+                            : priceService.reject(cleanId, managerNote.trim() || 'Từ chối');
+                    apiCall.catch((beErr: any) => {
+                        showToast('error', beErr?.response?.data?.message || 'Lỗi đồng bộ phê duyệt lên server.');
+                    });
                 }
             }
 

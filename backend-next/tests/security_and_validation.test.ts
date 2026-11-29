@@ -135,3 +135,40 @@ test('ApiErrorHandler: map đúng status code 400 / 403 / 404 / 409 và ẩn SQL
   assert.equal(body.message, 'Lỗi xử lý yêu cầu.');
 });
 
+
+import { NextRequest } from 'next/server';
+import JwtService from '../src/common/security/JwtService';
+
+test('RoleGuard.requireCoreAdmin: chấp nhận token CoreAdmin có organizationId = 0', async () => {
+  const token = await JwtService.generateToken({
+    userId: 1,
+    username: 'superadmin',
+    role: CORE_ADMIN_ROLES.SUPER_ADMIN,
+    organizationId: 0,
+    companyCode: 'ROOT',
+  });
+
+  const req = new NextRequest('http://localhost:3000/api/core/audit-logs', {
+    headers: { authorization: `Bearer ${token}` },
+  });
+
+  const admin = await RoleGuard.requireCoreAdmin(req, [CORE_ADMIN_ROLES.SUPER_ADMIN]);
+  assert.equal(admin.organizationId, 0);
+  assert.equal(admin.role, 'SUPER_ADMIN');
+
+  // Chặn SUPPORT_ADMIN nếu endpoint chỉ cho SUPER_ADMIN
+  const supportToken = await JwtService.generateToken({
+    userId: 2,
+    username: 'support',
+    role: CORE_ADMIN_ROLES.SUPPORT_ADMIN,
+    organizationId: 0,
+    companyCode: 'ROOT',
+  });
+  const supportReq = new NextRequest('http://localhost:3000/api/core/accounts', {
+    headers: { authorization: `Bearer ${supportToken}` },
+  });
+  await assert.rejects(
+    () => RoleGuard.requireCoreAdmin(supportReq, [CORE_ADMIN_ROLES.SUPER_ADMIN]),
+    (err: any) => err instanceof AuthError && err.status === 403
+  );
+});

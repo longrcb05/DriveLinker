@@ -68,29 +68,32 @@ export class AnalyticsService {
       take: clampLimit(limit, 100, maxLimit),
     });
 
-    return alerts.map((alert) => ({
-      id: Number(alert.id),
-      eventId: alert.eventId,
-      vehicleId: alert.vehicleId,
-      plateNumber: alert.vehicle?.licensePlate || 'N/A',
-      vehicleModel: alert.vehicle
-        ? `${alert.vehicle.brand || ''} ${alert.vehicle.model || ''}`.trim()
-        : 'N/A',
-      alertType: alert.alertType,
-      severity: alert.severityLevel,
-      status: alert.resolutionStatus,
-      drowsinessScore: alert.drowsinessScore,
-      latitude: alert.latitude,
-      longitude: alert.longitude,
-      timestamp: alert.occurredAt.toISOString(),
-      resolvedAt: alert.resolvedAt ? alert.resolvedAt.toISOString() : null,
-      resolvedBy: alert.resolver
-        ? alert.resolver.fullName
-        : alert.resolvedBy
-          ? `User #${alert.resolvedBy}`
-          : null,
-      resolutionNote: alert.resolutionNote,
-    }));
+    return alerts.map((alert) => {
+      const resolvedAt = alert.resolvedAt as Date | null;
+      return {
+        id: Number(alert.id),
+        eventId: alert.eventId,
+        vehicleId: alert.vehicleId,
+        plateNumber: alert.vehicle?.licensePlate || 'N/A',
+        vehicleModel: alert.vehicle
+          ? `${(alert.vehicle as { brand: string | null; model: string | null }).brand || ''} ${(alert.vehicle as { brand: string | null; model: string | null }).model || ''}`.trim()
+          : 'N/A',
+        alertType: alert.alertType,
+        severity: alert.severityLevel,
+        status: alert.resolutionStatus,
+        drowsinessScore: alert.drowsinessScore,
+        latitude: alert.latitude,
+        longitude: alert.longitude,
+        timestamp: alert.occurredAt.toISOString(),
+        resolvedAt: resolvedAt ? resolvedAt.toISOString() : null,
+        resolvedBy: alert.resolver
+          ? (alert.resolver as { fullName: string }).fullName
+          : alert.resolvedBy
+            ? `User #${alert.resolvedBy}`
+            : null,
+        resolutionNote: alert.resolutionNote,
+      };
+    });
   }
 
   /**

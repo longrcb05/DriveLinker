@@ -132,6 +132,7 @@ export class RentalContractService {
         createdByStaff: true,
       },
       orderBy: { createdAt: 'desc' },
+      take: 500,
     });
 
     return list.map((item: any) => new RentalContractResponse(item));

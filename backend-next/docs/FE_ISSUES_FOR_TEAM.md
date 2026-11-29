@@ -1,54 +1,68 @@
-# GHI CHÚ CÁC LỖI FRONTEND (FE) CẦN TEAM SỬA & DANH SÁCH API BACKEND ĐÃ SẴN SÀNG
+# DANH SÁCH LỖI FRONTEND (CẬP NHẬT SAU PR #23 & #24) — BÀN GIAO TEAM FE
 
-> **Lưu ý:** Toàn bộ `backend-next` đã được vá bảo mật, chuẩn hóa Role, bổ sung đủ API và kiểm tra build (`53` API routes, `tsc --noEmit` & `next build` PASS). Tài liệu này tổng hợp **tất cả các lỗi đang tồn tại bên `frontend/`** để team FE xử lý và nối vào `backend-next`.
-
----
-
-## 1. Lỗi Phân quyền & Bảo vệ Route (Nghiêm trọng)
-
-1. **`frontend/src/App.tsx` không bọc `ProtectedRoute` cho toàn bộ khu vực Customer:**
-   - Các route `/overview`, `/fleet`, `/tracking`, `/analytics`, `/partners`, `/create-contract`, `/approvals`, `/settings` hiện đang mở tự do.
-   - Người chưa đăng nhập vào thẳng `/overview` vẫn xem được dữ liệu mặc định (`COMPANY_A`, `TENANT_STAFF`).
-   - `DashboardLayout.tsx` chỉ ẩn menu `/approvals` và `/settings` ở sidebar, nhưng **nhân viên (`STAFF` / `TENANT_STAFF`) gõ thẳng URL `/approvals` vẫn vào tự duyệt/từ chối yêu cầu đổi giá được** vì `PriceApprovals.tsx` không có role guard bên trong.
-   - Thiếu route catch-all `*` (gõ URL sai bị trắng trang).
-2. **Lệch tên Role giữa `backend-next` và `frontend`:**
-   - `backend-next` trả về **`ADMIN`** và **`STAFF`** (hoặc `SUPER_ADMIN_VIEW` khi impersonate).
-   - `DashboardLayout.tsx`, `Overview.tsx`, `FleetManagement.tsx`, `ContractManagement.tsx`, `Settings.tsx` lại chỉ kiểm tra **`TENANT_ADMIN`**, **`TENANT_STAFF`** và role thừa **`SYS_ADMIN`** (không bao giờ được cấp).
-   - **Cần sửa:** Cho phép nhận cả `'ADMIN'` và `'STAFF'` trên toàn bộ FE (hoặc map thống nhất từ `ADMIN` / `STAFF`).
-3. **File thừa / chết cần dọn bên FE:**
-   - `src/api/axiosClinet.ts` (lỗi chính tả), `src/routes/AdminRouter.tsx`, `src/UI/AdminLayout.tsx`, `src/render/CompanyLogin.tsx`, `src/render/Manager.tsx`.
-   - `AdminDashboard.tsx` (lines 572–589) đang link tới `/overview/admin/devices`, `/overview/admin/accounts` trong khi `AdminDashboard` & `AdminBillingManagement` chỉ render dạng tab trong `AdminTenantList.tsx`.
+> **Mục đích:** Tổng hợp toàn bộ lỗi đang tồn tại trong `frontend/` sau khi merge PR #23 & #24, đối chiếu trực tiếp với `backend-next/src/app/api/**`.  
+> **Nguyên tắc:** BE (`backend-next`) đã có sẵn API thật; team FE cần sửa các điểm dưới đây để dữ liệu lưu DB 100% và đồng bộ đúng giữa các màn hình/vai trò.
 
 ---
 
-## 2. Lỗi Chưa Lưu DB (99% dùng `localStorage` / Mock tĩnh)
+## 1. Lỗi Phân quyền & Role (Nghiêm trọng)
 
-| Trang / Component FE | Hiện trạng sai | API BE (`backend-next`) đã sẵn sàng để nối |
-|---|---|---|
-| **`Login.tsx`** | Xác thực bằng `DEMO_DB` + `localStorage['sys_accounts']`, **không bao giờ lưu `token`** | `POST /api/auth/login`, `GET /api/auth/me` |
-| **`FleetManagement.tsx`** | Import nhầm `../services/vehicleService` (`localStorage['sys_vehicles']`) thay vì `../api/vehicleService` | `GET/POST /api/vehicles`, `PUT/DELETE /api/vehicles/[id]`, `POST /api/vehicles/[id]/inspect` |
-| **`Overview.tsx`** | Dùng hằng số tĩnh `MOCK_DATA_BY_TENANT`, bấm Refresh chỉ reset lại mock | `GET /api/dashboard/summary`, `GET /api/vehicles`, `GET /api/alerts?status=NEW` |
-| **`LiveTracking.tsx`** | Dùng `MOCK_LIVE_FLEET` tĩnh; nút còi cabin chỉ hiện state 4.5s rồi tắt | `GET /api/tracking/kpi`, `GET /api/tracking/positions`, `GET /api/alerts` |
-| **`Analytics.tsx`** | Dùng `RAW_EVENTS` tĩnh; bấm "Đã xử lý" chỉ lưu `localStorage['analytics_resolved_events:...']`; export CSV tự tạo ở client | `GET /api/analytics/kpis`, `GET /api/analytics/events`, `POST /api/alerts/[id]/resolve`, `GET /api/analytics/export` |
-| **`CreateContract.tsx`** | Chỉ gọi `contractService.create` nếu có `token` (nhưng `Login` không lưu `token`); hơn nữa còn **hardcode `customerId: 1, vehicleId: 1`** | `GET/POST /api/customers`, `GET /api/vehicles`, `POST /api/contracts`, `POST /api/contracts/[id]/price-requests` |
-| **`ContractManagement.tsx`** | Đọc/ghi `localStorage['sys_e_contracts']` & `sys_price_requests` | `GET /api/contracts`, `POST /api/contracts/[id]/confirm\|handover\|return\|cancel`, `POST /api/contracts/[id]/price-requests` |
-| **`VehicleRecallModal.tsx`** | Đọc/ghi `localStorage['sys_vehicle_recalls']` | `POST /api/contracts/[id]/recall`, `recall-receive`, `recall-complete`, `POST /api/vehicles/[id]/inspect` |
-| **`PriceApprovals.tsx`** | Đọc/ghi `localStorage['sys_price_requests']` | `GET /api/price-requests`, `POST /api/price-requests/[id]/approve`, `reject` |
-| **`Settings.tsx`** | 4 tab đều lưu `localStorage` (`sys_tenants`, `sys_accounts`, `sys_access_devices`, `sys_logs`) | `PUT /api/tenant/security/code`, `GET/POST /api/tenant/users`, `PATCH /api/tenant/users/[id]/status`, `GET /api/tenant/devices`, `PUT /api/tenant/devices/[id]/status`, `GET /api/tenant/logs` |
-| **`AdminLogin.tsx` & `Admin*`** | Dùng `sessionStorage`/`localStorage` (`sys_demo_admin_accounts`, `sys_admin_billing_invoices_v1`, `sys_admin_inventory_demo_v1`, `sys_core_audit_logs`) | `POST /api/core/auth/login`, `GET/POST /api/core/tenants`, `PATCH /api/core/tenants/[id]`, `POST /api/core/tenants/[id]/impersonate`, `GET/POST /api/core/accounts`, `PATCH /api/core/accounts/[id]/status`, `GET/POST /api/core/devices`, `PUT /api/core/devices/[id]`, `POST /api/core/devices/[id]/assign`, `GET/POST /api/core/billing/invoices`, `GET /api/core/audit-logs`, `GET /api/core/patches`, `POST /api/core/sync-production` |
+1. **4 trang chính bỏ qua `isManagerRole()` trong `src/utils/roleUtils.ts`:**
+   - Backend `/api/auth/login` trả về role chuẩn là **`ADMIN`** hoặc **`STAFF`** (và `SUPER_ADMIN_VIEW` khi impersonate).
+   - Dù `src/utils/roleUtils.ts` đã có `isManagerRole()`, 4 trang sau vẫn check raw string `userRole === 'TENANT_ADMIN' || userRole === 'SYS_ADMIN' || userRole === 'SUPER_ADMIN_VIEW'`:
+     - `src/render/Overview.tsx` (dòng 178) → **`ADMIN` bị che doanh thu (`***`)**.
+     - `src/render/FleetManagement.tsx` (dòng 21) → **`ADMIN` bị ẩn nút Thêm/Sửa/Xóa/Nghiệm thu xe**.
+     - `src/render/ContractManagement.tsx` (dòng 20–23) → **`ADMIN` bị ẩn doanh thu dự kiến & thao tác quản lý**.
+     - `src/render/Settings.tsx` (dòng 681–686) → **`ADMIN` bị chặn vào trang Settings ("Khu vực hạn chế")** dù `ProtectedRoute` đã cho vào!
+   - `src/UI/DashboardLayout.tsx` (dòng 206) cũng đang check `userRole === 'TENANT_ADMIN'` để tô màu badge.
+   - **Cách sửa:** Dùng thống nhất `isManagerRole(userRole)` từ `src/utils/roleUtils.ts` ở cả 5 file trên.
 
 ---
 
-## 3. Lỗi Mất Đồng Bộ & Rò Rỉ Đa Công Ty (Cross-Tenant Leak) trên FE
+## 2. Lỗi HTTP Client & URL Hardcode
 
-1. **`LiveTracking.tsx` & `Analytics.tsx` không lọc theo `tenantId`:** Đăng nhập công ty B hoặc C vẫn hiển thị dữ liệu xe & cảnh báo mẫu của công ty A.
-2. **`ContractManagement.tsx` ↔ `PriceApprovals.tsx`:**
-   - `ContractManagement.tsx` tạo yêu cầu đổi giá vào `sys_price_requests` **không gắn `tenantId`**.
-   - `PriceApprovals.tsx` **không lọc theo `tenantId`** → Quản lý công ty B thấy và duyệt được yêu cầu đổi giá của công ty A.
-3. **`FleetManagement.tsx` ↔ `Overview.tsx`:** Thêm/sửa/xóa hoặc bàn giao xe ở `FleetManagement` không làm thay đổi số liệu trên `Overview`.
-4. **`FleetManagement.tsx` ↔ `AdminTenantList.tsx` / `AdminDashboard.tsx`:** `FleetManagement` lưu xe vào `sys_vehicles`, còn Admin lại tìm `sys_vehicles_<tenantId>` nên Admin luôn hiện số xe hardcode (`5, 2, 1`).
-5. **Lỗi sai tên key `userName` vs `username`:** `Login.tsx` lưu `username` (chữ `n` thường), nhưng `ContractManagement.tsx:150` và `CreateContract.tsx:1079` đọc `userName` (chữ `N` hoa) → tên nhân viên luôn bị fallback thành `'Quản lý'`/`'Nhân viên'`.
-6. **Lỗi hiển thị doanh thu:** `ContractManagement.tsx:621` hardcode `kpiExpectedRevenue` là `'0 đ'` cho Manager.
-7. **Core Toolbar giả trong `DashboardLayout.tsx`:** 2 nút "Cấu hình & Sửa lỗi" và "Đồng bộ hệ thống" chỉ chạy `setTimeout` + `alert(...)`.
-8. **`axiosClient.ts`:** Đang gửi lẫn `token` và `sys_core_token` không phân biệt `/core/*`, và khi gặp `401` không điều hướng về trang login.
+1. **`src/api/coreAdminService.ts` (dòng 1–3):** Dùng `axios` thuần và hardcode `http://localhost:3000/api/core` thay vì dùng `axiosClient` (nên bị mất baseURL động `VITE_API_BASE_URL` và interceptor xử lý `401`).
+2. **`src/api/analyticsService.ts` (dòng 50):** `getExportCsvUrl` hardcode `http://localhost:3000/api/analytics/export...`.
+3. **`src/UI/DashboardLayout.tsx` (dòng 57–70):** 2 nút trên Core Admin Toolbar (`handleFixSystem`, `handleSync`) vẫn là giả lập `alert(...)` + `setTimeout(..., 2000)`, chưa gọi `coreAdminService.getPatches()` / `syncProduction()`.
 
+---
+
+## 3. Lỗi Sai Endpoint, Sai Payload & Sai Tên Trường theo Từng Trang
+
+### A. `services/vehicleService.ts` & `FleetManagement.tsx`
+- **Gửi biển số thay vì ID số khi Xóa (`services/vehicleService.ts:598`):** Truyền `id` là biển số (VD `'43A-112.22'`) vào `DELETE /api/vehicles/:id`, trong khi BE yêu cầu ID số nguyên dương (`400 Invalid ID`). Ngoài ra `syncWithBackend` (dòng 362) đang vứt bỏ `beVehicle.id` từ DB.
+- **Lệch regex biển số (`services/vehicleService.ts:65-181`):** Dữ liệu mẫu FE dùng dấu chấm (`43A-112.22`), nhưng BE chỉ nhận dạng `43A-12345` hoặc `43A-1234` (không có dấu chấm).
+- **Thiếu trường khi Tạo xe (`services/vehicleService.ts:506-511`):** Chỉ gửi `{ licensePlate, vehicleType, brand, model }`, bỏ mất `year`, `driverPhone`, `seats`.
+- **Sửa & Nghiệm thu xe chưa gọi BE (`services/vehicleService.ts:523, 549`):** `updateVehicle` và `updateVehicleStatus` mới chỉ sửa `localStorage`, chưa gọi `PUT /api/vehicles/[id]` và `POST /api/vehicles/[id]/inspect`.
+
+### B. `ContractManagement.tsx` & `CreateContract.tsx` & `VehicleRecallModal.tsx`
+- **Đọc sai cấu trúc `RentalContractResponse` (`ContractManagement.tsx:57-69`):** FE đọc `bc.customer?.fullName`, `bc.vehicle?.licensePlate` (nested object), trong khi BE trả về dạng phẳng (`customerName`, `customerPhone`, `licensePlate`, `vehicleModel`, `staffName`). Kết quả luôn hiển thị `'Khách hàng'` và `'Xe hệ thống'`.
+- **Không gọi `confirm` / `handover` / `cancel` (`ContractManagement.tsx`):** Các nút xác nhận, bàn giao, hủy hợp đồng chưa gọi `POST /api/contracts/[id]/confirm|handover|cancel`.
+- **Fallback ngầm `customerId: 1, vehicleId: 1` (`CreateContract.tsx:1177, 1201`):** Nếu lookup khách/xe lỗi vẫn âm thầm tạo hợp đồng gắn vào ID `1`.
+- **Lệch trạng thái hợp đồng mới (`CreateContract.tsx:1255`):** BE `POST /api/contracts` tạo hợp đồng ở trạng thái `DRAFT`, nhưng FE tự lưu `localStorage` là `ACTIVE` mà không gọi `confirm` + `handover`.
+- **Thu hồi xe 3 bước (`VehicleRecallModal.tsx:138, 165, 233`):** Bước 1 & 2 mới chỉ lưu `localStorage` (chưa gọi `POST /api/contracts/[id]/recall` và `recall-receive`); Bước 3 đang gọi nhầm `/return` thay vì `/recall-complete` và chưa gọi `POST /api/vehicles/[id]/inspect`.
+
+### C. `PriceApprovals.tsx` & `RequestPriceChangeModal.tsx`
+- **Không tải dữ liệu từ BE khi mở trang (`PriceApprovals.tsx:129-180`):** `loadData` chỉ gắn vào `window.addEventListener('storage', loadData)` mà **không gọi `loadData()` trong `useEffect` khi mount**.
+- **Nuốt lỗi BE (`PriceApprovals.tsx:303-314`):** Dùng `.catch(() => {})` sau khi đã báo toast thành công giả.
+- **`RequestPriceChangeModal.tsx` (dòng 8):** `onSubmit` chỉ truyền `(reason: string)`, không truyền `proposedPrice` sang `ContractManagement.tsx:180`.
+
+### D. `LiveTracking.tsx` & `Analytics.tsx` & `Overview.tsx` & `Settings.tsx`
+- **`LiveTracking.tsx`:**
+  - Nút còi cabin (dòng 817) gọi `alertService.resolveAlert(activeVehicle.id, ...)` truyền ID xe (`'V01'`) thay vì ID cảnh báo số → BE trả lỗi `400 ID cảnh báo không hợp lệ`.
+  - `fetchLiveFleet` (dòng 639–643) bỏ qua kết quả `getKpi()` và `getAlerts('NEW')`; toàn bộ danh sách xe/EAR/MAR/gallery vẫn lấy từ `MOCK_LIVE_FLEET` & `SAMPLE_HISTORY_EVIDENCES`.
+- **`Analytics.tsx`:**
+  - Đọc sai key `localStorage.getItem('userName')` (dòng 87) trong khi `Login.tsx` lưu `'username'`.
+  - Khi dùng fallback `RAW_EVENTS`, nút xử lý gửi ID `'EVT-017'` lên `POST /api/alerts/EVT-017/resolve` → lỗi `400`.
+  - Chưa gọi `analyticsService.getKpis()`; biểu đồ Burndown vẫn hardcode `burnSlotsConfig`.
+- **`Overview.tsx`:**
+  - Doanh thu (`revenueData`, dòng 365–444) vẫn tính từ `localStorage['sys_e_contracts']` + hệ số mock; màu an toàn marker trên bản đồ (dòng 240–251) đang gán giả bằng `idx % 4`.
+- **`Settings.tsx`:**
+  - `updateCompanyCode` dùng `.catch(() => {})` nuốt lỗi BE.
+  - 3 tab `ACCOUNTS`, `DEVICES`, `LOGS` hoàn toàn chưa gọi API (`/api/tenant/users`, `/api/tenant/devices`, `/api/tenant/devices/[id]/status`, `/api/tenant/logs`).
+
+### E. Core Admin Portal (`AdminTenantList`, `AdminAccountList`, `AdminDevices`, `AdminBillingManagement`, `AdminDashboard`)
+- **`AdminTenantList.tsx`:** Chưa gọi `coreAdminService.getTenants()` & `createTenant()`; `impersonate` (dòng 468) ép `'COMPANY_A'` thành `1` rồi rơi về token giả `'dl_impersonate_...'`.
+- **`AdminAccountList.tsx` & `AdminDevices.tsx`:** Dùng ID giả `'adm-...'`, `'demo-1'` gửi lên API yêu cầu ID số → lỗi `400`; `changePassword` & `assign` thiết bị chưa gọi BE.
+- **`AdminBillingManagement.tsx`:** Lệch cấu trúc `BillingInvoice` giữa FE (`pkg-6m`, `pkg-12m`, `tier`, `tenantCode`) và BE (`TRIAL_14D`, `STARTER`, `PRO`, `ENTERPRISE`); các nút `settleInvoice` (dòng 1266, 2561, 2690) không `await` và không báo lỗi.
+- **`AdminDashboard.tsx`:** 100% vẫn dùng `localStorage` & dữ liệu giả `monthlySeries`; `App.tsx` chưa có route riêng cho `AdminDashboard` và `AdminBillingManagement`.

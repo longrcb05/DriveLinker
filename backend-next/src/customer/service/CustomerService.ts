@@ -33,11 +33,14 @@ export class CustomerService {
     request: CustomerRequest,
     organizationId: number
   ): Promise<CustomerResponse> {
-    if (!request.fullName || request.fullName.trim() === '') {
-      throw new Error('Tên khách hàng không được để trống');
+    if (!request.fullName || request.fullName.trim() === '' || request.fullName.trim().length > 100) {
+      throw new Error('Tên khách hàng không được để trống và tối đa 100 ký tự.');
     }
-    if (!request.drivingLicense || request.drivingLicense.trim() === '') {
-      throw new Error('Giấy phép lái xe không được để trống');
+    if (!request.drivingLicense || request.drivingLicense.trim() === '' || request.drivingLicense.trim().length > 50) {
+      throw new Error('Giấy phép lái xe không được để trống và tối đa 50 ký tự.');
+    }
+    if (request.address && request.address.trim().length > 255) {
+      throw new Error('Địa chỉ tối đa 255 ký tự.');
     }
 
     this.validatePhone(request.phone);
@@ -75,6 +78,7 @@ export class CustomerService {
     const listFromDB = await prisma.customer.findMany({
       where: { organizationId: orgId },
       orderBy: { createdAt: 'desc' },
+      take: 500,
     });
 
     return listFromDB.map((cus) => new CustomerResponse(cus));

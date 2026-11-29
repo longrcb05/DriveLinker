@@ -813,8 +813,9 @@ export default function LiveTracking() {
     setCabinAlarmAlert(`${t('tracking.alarmSent')} ${activeVehicle.plate}!`);
     try {
       const token = localStorage.getItem('token');
-      if (token) {
-        await alertService.resolveAlert(activeVehicle.id, 'CABIN_ALARM', 'Kích hoạt còi báo động cabin taplo từ giao diện');
+      const alertId = activeVehicle.recentEvidence?.id;
+      if (token && alertId && /^\d+$/.test(String(alertId))) {
+        await alertService.resolveAlert(String(alertId), 'CABIN_ALARM', 'Kích hoạt còi báo động cabin taplo từ giao diện');
       }
     } catch {
       // Offline fallback

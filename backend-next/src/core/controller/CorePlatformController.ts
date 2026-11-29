@@ -115,6 +115,17 @@ export class CorePlatformController {
     }
   }
 
+  static async settleBillingInvoice(request: NextRequest) {
+    try {
+      await RoleGuard.requireCoreAdmin(request, [CORE_ADMIN_ROLES.SUPER_ADMIN, CORE_ADMIN_ROLES.BILLING_ADMIN]);
+      const body = await request.json();
+      const settled = await CorePlatformService.settleBillingInvoice(body);
+      return ApiResponse.success(settled, 'Thanh toán hóa đơn thành công.');
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi thanh toán hóa đơn.');
+    }
+  }
+
   // --- SYSTEM AUDIT LOGS ---
   static async getAuditLogs(request: NextRequest) {
     try {

@@ -36,7 +36,13 @@ export class RoleGuard {
     }
 
     const user = await JwtService.extractUser(token);
-    if (!user || !user.organizationId || !user.role) {
+    if (
+      !user ||
+      user.organizationId === undefined ||
+      user.organizationId === null ||
+      Number.isNaN(user.organizationId) ||
+      !user.role
+    ) {
       throw new AuthError('Token không hợp lệ hoặc đã hết hạn.', 401);
     }
 

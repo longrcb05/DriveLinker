@@ -117,8 +117,14 @@ export class PriceChangeService {
     requestId: number,
     managerId: number,
     organizationId: number,
-    managerNote?: string
+    managerNote?: string,
+    approvedPrice?: number
   ): Promise<PriceChangeResponse> {
+    if (approvedPrice !== undefined && approvedPrice !== null) {
+      if (!Number.isFinite(approvedPrice) || approvedPrice <= 0 || approvedPrice > 10_000_000_000) {
+        throw new Error('Giá phê duyệt phải lớn hơn 0 và không vượt quá 10 tỷ VNĐ.');
+      }
+    }
     const existingReq = await prisma.priceChangeRequest.findUnique({
       where: { id: requestId },
       include: { contract: true },
@@ -151,7 +157,7 @@ export class PriceChangeService {
       await tx.rentalContract.update({
         where: { id: existingReq.contractId },
         data: {
-          price: existingReq.proposedPrice ?? existingReq.currentPrice,
+          price: approvedPrice ?? existingReq.proposedPrice ?? existingReq.currentPrice,
           hasPendingPriceRequest: false,
         },
       });

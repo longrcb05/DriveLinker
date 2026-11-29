@@ -50,9 +50,13 @@ export class PriceChangeController {
       RoleGuard.requireTenantAdmin(userPayload);
 
       let managerNote: string | undefined;
+      let approvedPrice: number | undefined;
       try {
         const body = await request.json();
         managerNote = body?.managerNote;
+        if (body?.approvedPrice !== undefined && body?.approvedPrice !== null) {
+          approvedPrice = Number(body.approvedPrice);
+        }
       } catch (e) {
         // Body có thể để trống
       }
@@ -61,7 +65,8 @@ export class PriceChangeController {
         requestId,
         userPayload.userId,
         userPayload.organizationId,
-        managerNote
+        managerNote,
+        approvedPrice
       );
       return ApiResponse.success(response, 'Đã phê duyệt thay đổi giá thành công.');
     } catch (error: unknown) {
