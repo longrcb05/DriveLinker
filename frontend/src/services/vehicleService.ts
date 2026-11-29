@@ -5,6 +5,8 @@
  * và tuân thủ máy trạng thái hữu hạn 6 cấp độ nghiêm ngặt.
  */
 
+import axiosClient from '../api/axiosClient';
+
 export type VehicleStatus =
   | 'AVAILABLE'
   | 'RENTED'
@@ -32,6 +34,14 @@ export interface Vehicle {
   createdAt: number;
   updatedAt: number;
   notes?: string;
+  // Thông tin thiết bị IoT Định vị GPS & Camera AI DMS gắn với xe
+  gpsImei?: string;
+  gpsSerial?: string;
+  gpsInstallDate?: string;
+  cameraImei?: string;
+  cameraSerial?: string;
+  cameraInstallDate?: string;
+  firstImageReceivedAt?: string; // Thời gian nhận hình ảnh đầu tiên khi active thiết bị
 }
 
 export interface VehicleFilter {
@@ -66,6 +76,13 @@ const SEED_VEHICLES: Vehicle[] = [
     lng: 108.202167,
     gpsOnline: true,
     cameraOnline: true,
+    gpsImei: '356938035643817',
+    gpsSerial: 'GPS-DL-002',
+    gpsInstallDate: '2026-10-10',
+    cameraImei: '356938035643809',
+    cameraSerial: 'CAM-DL-001',
+    cameraInstallDate: '2026-10-12',
+    firstImageReceivedAt: '2026-10-12T08:35',
     tenantId: 'COMPANY_A',
     createdAt: Date.now() - 86400000 * 30,
     updatedAt: Date.now(),
@@ -85,6 +102,13 @@ const SEED_VEHICLES: Vehicle[] = [
     lng: 108.206230,
     gpsOnline: true,
     cameraOnline: true,
+    gpsImei: '356938035643825',
+    gpsSerial: 'GPS-DL-003',
+    gpsInstallDate: '2026-10-15',
+    cameraImei: '356938035643833',
+    cameraSerial: 'CAM-DL-004',
+    cameraInstallDate: '2026-10-16',
+    firstImageReceivedAt: '2026-10-16T09:12',
     tenantId: 'COMPANY_A',
     createdAt: Date.now() - 86400000 * 25,
     updatedAt: Date.now(),
@@ -104,6 +128,13 @@ const SEED_VEHICLES: Vehicle[] = [
     lng: 108.215000,
     gpsOnline: true,
     cameraOnline: false,
+    gpsImei: '356938035643841',
+    gpsSerial: 'GPS-DL-005',
+    gpsInstallDate: '2026-10-20',
+    cameraImei: '356938035643858',
+    cameraSerial: 'CAM-DL-006',
+    cameraInstallDate: '2026-10-22',
+    firstImageReceivedAt: '2026-10-22T07:45',
     tenantId: 'COMPANY_A',
     createdAt: Date.now() - 86400000 * 20,
     updatedAt: Date.now(),
@@ -222,7 +253,35 @@ class VehicleService {
       return SEED_VEHICLES;
     }
     try {
-      return JSON.parse(raw);
+      const parsed: Vehicle[] = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(SEED_VEHICLES));
+        return SEED_VEHICLES;
+      }
+      // Tự động bổ sung thông tin thiết bị từ seed nếu xe cũ chưa có trường thiết bị
+      let hasUpdate = false;
+      const enriched = parsed.map(v => {
+        const seed = SEED_VEHICLES.find(s => s.plate === v.plate);
+        if (seed && (!v.gpsImei || !v.cameraImei)) {
+          hasUpdate = true;
+          return {
+            ...v,
+            gpsImei: v.gpsImei || seed.gpsImei,
+            gpsSerial: v.gpsSerial || seed.gpsSerial,
+            gpsInstallDate: v.gpsInstallDate || seed.gpsInstallDate,
+            cameraImei: v.cameraImei || seed.cameraImei,
+            cameraSerial: v.cameraSerial || seed.cameraSerial,
+            cameraInstallDate: v.cameraInstallDate || seed.cameraInstallDate,
+            firstImageReceivedAt: v.firstImageReceivedAt || seed.firstImageReceivedAt,
+          };
+        }
+        return v;
+      });
+      if (hasUpdate) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(enriched));
+        return enriched;
+      }
+      return parsed;
     } catch {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(SEED_VEHICLES));
       return SEED_VEHICLES;
@@ -234,6 +293,97 @@ class VehicleService {
     // Phát sự kiện đồng bộ đa Tab và thông báo cho các component trong cùng tab
     window.dispatchEvent(new Event('storage'));
     window.dispatchEvent(new CustomEvent('dl_vehicles_updated', { detail: vehicles }));
+  }
+
+  /**
+   * Đồng bộ dữ liệu phương tiện từ Backend API (nếu có token) và điều hòa trạng thái với các hợp đồng đang hiệu lực.
+   */
+  async syncWithBackend(tenantId: string): Promise<Vehicle[]> {
+    let all = this.initStorage();
+
+    // 1. Đồng bộ trạng thái phương tiện dựa trên hợp đồng thuê thực tế
+    try {
+      const rawContracts = localStorage.getItem('sys_e_contracts');
+      if (rawContracts) {
+        const contracts = JSON.parse(rawContracts);
+        if (Array.isArray(contracts)) {
+          const activeContractPlates = new Set(
+            contracts
+              .filter((c: any) => c.status === 'ACTIVE' && (!c.tenantId || c.tenantId === tenantId))
+              .map((c: any) => String(c.carPlate || c.contractData?.carPlate || '').trim().toUpperCase())
+              .filter(Boolean)
+          );
+
+          let hasChanges = false;
+          all = all.map(v => {
+            if (v.tenantId !== tenantId) return v;
+            const normPlate = v.plate.trim().toUpperCase();
+            if (activeContractPlates.has(normPlate) && v.status !== 'RENTED') {
+              hasChanges = true;
+              return { ...v, status: 'RENTED', updatedAt: Date.now() };
+            }
+            return v;
+          });
+
+          if (hasChanges) {
+            this.saveStorage(all);
+          }
+        }
+      }
+    } catch (cErr) {
+      console.warn('Lỗi kiểm tra hợp đồng khi đồng bộ xe:', cErr);
+    }
+
+    // 2. Thử fetch từ backend API nếu có xác thực
+    try {
+      const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
+      if (token) {
+        const res = await axiosClient.get('/vehicles');
+        const beData = res.data?.data || res.data;
+        if (Array.isArray(beData) && beData.length > 0) {
+          let updated = false;
+          beData.forEach((beVehicle: any) => {
+            const plate = (beVehicle.licensePlate || beVehicle.plate || '').trim().toUpperCase();
+            if (!plate) return;
+            const existingIdx = all.findIndex(
+              v => v.tenantId === tenantId && v.plate.trim().toUpperCase() === plate
+            );
+            if (existingIdx >= 0) {
+              all[existingIdx] = {
+                ...all[existingIdx],
+                status: (beVehicle.status as VehicleStatus) || all[existingIdx].status,
+                brand: beVehicle.brand || all[existingIdx].brand,
+                model: beVehicle.model || all[existingIdx].model,
+                updatedAt: Date.now()
+              };
+              updated = true;
+            } else {
+              all.push({
+                id: plate,
+                plate,
+                brand: beVehicle.brand || 'Hyundai',
+                model: beVehicle.model || 'Thương mại',
+                year: Number(beVehicle.year) || new Date().getFullYear(),
+                payload: beVehicle.payload || 'Tiêu chuẩn',
+                status: (beVehicle.status as VehicleStatus) || 'AVAILABLE',
+                driver: beVehicle.driver || 'Chưa xếp tài',
+                tenantId,
+                createdAt: Date.now(),
+                updatedAt: Date.now()
+              });
+              updated = true;
+            }
+          });
+          if (updated) {
+            this.saveStorage(all);
+          }
+        }
+      }
+    } catch {
+      // Backend offline hoặc chưa có dữ liệu thì giữ nguyên local storage
+    }
+
+    return all.filter(v => v.tenantId === tenantId);
   }
 
   /**
@@ -286,6 +436,13 @@ class VehicleService {
       driver?: string;
       driverPhone?: string;
       notes?: string;
+      gpsImei?: string;
+      gpsSerial?: string;
+      gpsInstallDate?: string;
+      cameraImei?: string;
+      cameraSerial?: string;
+      cameraInstallDate?: string;
+      firstImageReceivedAt?: string;
     }
   ): Promise<Vehicle> {
     const all = this.initStorage();
@@ -314,7 +471,14 @@ class VehicleService {
       lat: 16.047079 + (Math.random() - 0.5) * 0.02,
       lng: 108.206230 + (Math.random() - 0.5) * 0.02,
       gpsOnline: true,
-      cameraOnline: false,
+      cameraOnline: Boolean(data.cameraImei),
+      gpsImei: data.gpsImei?.trim() || '',
+      gpsSerial: data.gpsSerial?.trim() || '',
+      gpsInstallDate: data.gpsInstallDate || '',
+      cameraImei: data.cameraImei?.trim() || '',
+      cameraSerial: data.cameraSerial?.trim() || '',
+      cameraInstallDate: data.cameraInstallDate || '',
+      firstImageReceivedAt: data.firstImageReceivedAt || '',
       tenantId,
       createdAt: now,
       updatedAt: now,

@@ -12,7 +12,7 @@ import { matchesPlate } from '../services/vehicleService';
 import {
   Download, ChevronRight, AlertTriangle, ShieldCheck,
   Activity, BarChart3, PieChart, FileText, Loader2,
-  TrendingDown, Flame, CheckCircle2, Clock
+  TrendingDown, Flame, CheckCircle2, Clock, Printer, X, Building2
 } from 'lucide-react';
 
 const todayStr = new Date().toISOString().split('T')[0];
@@ -58,7 +58,23 @@ export default function Analytics() {
   const [resolutionError, setResolutionError] = useState('');
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [isExporting, setIsExporting] = useState(false);
-  // Các bộ lọc dùng chung cho bảng, thống kê, biểu đồ và dữ liệu xuất CSV.
+  const [isReportModalOpen, setIsReportModalOpen] = useState(false);
+
+  const tenantName = localStorage.getItem('tenantName') || 'Công ty TNHH Vận tải DriveLinker';
+  const tenantId = localStorage.getItem('tenantId') || 'COMPANY_A';
+  const userName = localStorage.getItem('userName') || 'Quản trị viên vận hành';
+
+  const handlePrintReport = () => {
+    const originalTitle = document.title;
+    const safeDate = selectedDate ? selectedDate.replace(/-/g, '') : 'ALL';
+    document.title = `BaoCao_AnToan_DriveLinker_${safeDate}`;
+    window.print();
+    setTimeout(() => {
+      document.title = originalTitle;
+    }, 1000);
+  };
+
+  // Các bộ lọc dùng chung cho bảng, thống kê, biểu đồ và dữ liệu xuất báo cáo.
   const [plateSearch, setPlateSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -254,12 +270,11 @@ export default function Analytics() {
 
             {/* Nút xuất báo cáo */}
             <button
-              onClick={handleExportCSV}
-              disabled={isExporting}
-              className="bg-[#0EA5E9] text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 hover:bg-sky-600 transition-all shadow-sm disabled:opacity-50 cursor-pointer"
+              onClick={() => setIsReportModalOpen(true)}
+              className="bg-[#0EA5E9] text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 hover:bg-sky-600 transition-all shadow-sm cursor-pointer"
             >
-              {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-              {isExporting ? t('analytics.exporting') : t('analytics.exportCsv')}
+              <FileText className="w-4 h-4" />
+              <span>{t('analytics.exportReport') || t('analytics.exportCsv') || 'Xuất Báo Cáo'}</span>
             </button>
           </div>
         </div>
@@ -745,6 +760,274 @@ export default function Analytics() {
           <div className="mt-6 flex justify-end gap-3"><button type="button" onClick={() => { setPendingEvent(null); setResolutionError(''); }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancel</button><button type="button" onClick={confirmResolution} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">OK</button></div>
         </section>
       </div>}
+
+      {/* =========================================================================
+          MODAL XUẤT BÁO CÁO CHUYÊN NGHIỆP & IN / XUẤT PDF CHUẨN DOANH NGHIỆP
+          ========================================================================= */}
+      {isReportModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto animate-in fade-in duration-200">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
+            {/* Header thanh công cụ (Ẩn khi in ấn) */}
+            <div className="no-print p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-sky-50 text-sky-600 rounded-xl">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    {language === 'vi' ? 'Xem trước Báo cáo Vận hành & An toàn' : 'Fleet Safety & Operational Report Preview'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {language === 'vi' ? 'Định dạng chuẩn doanh nghiệp, hỗ trợ in ấn hoặc xuất file PDF' : 'Standard enterprise format, ready for print and PDF export'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportCSV}
+                  disabled={isExporting}
+                  className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold rounded-xl border border-slate-200 flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
+                >
+                  {isExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                  <span>{language === 'vi' ? 'Tải file CSV' : 'Export CSV'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrintReport}
+                  className="px-4 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-sm active:scale-95"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{language === 'vi' ? 'In / Lưu file PDF' : 'Print / Save PDF'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsReportModalOpen(false)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Khung nội dung Báo cáo (Hiển thị xem trước & In ấn trực tiếp) */}
+            <div className="flex-1 overflow-y-auto p-6 sm:p-10 bg-slate-100/50">
+              <div
+                id="report-print-area"
+                className="bg-white p-8 sm:p-12 rounded-xl border border-slate-200/80 shadow-sm max-w-3xl mx-auto space-y-6 text-slate-800 font-sans"
+              >
+                {/* 1. Header văn bản chuyên nghiệp */}
+                <div className="border-b-2 border-slate-800 pb-5">
+                  <div className="flex justify-between items-start mb-3">
+                    <div>
+                      <span className="text-[11px] font-black tracking-widest text-sky-700 uppercase">
+                        DRIVELINKER TELEMATICS PLATFORM
+                      </span>
+                      <h4 className="text-xs font-bold text-slate-600 uppercase mt-0.5">
+                        {tenantName}
+                      </h4>
+                    </div>
+                    <div className="text-right text-[10px] text-slate-500 font-mono">
+                      <p>MÃ BÁO CÁO: <strong>RP-{Date.now().toString().slice(-6)}</strong></p>
+                      <p>NGÀY XUẤT: {new Date().toLocaleDateString('vi-VN')}</p>
+                    </div>
+                  </div>
+
+                  <div className="text-center mt-6">
+                    <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight uppercase">
+                      BÁO CÁO GIÁM SÁT AN TOÀN VẬN HÀNH &amp; PHÂN TÍCH RỦI RO
+                    </h1>
+                    <p className="text-xs text-slate-500 mt-1 italic font-medium">
+                      (Ban hành theo quy chuẩn an toàn vận tải &amp; hệ thống giám sát hành vi tài xế AI)
+                    </p>
+                  </div>
+                </div>
+
+                {/* 2. Thông tin chung doanh nghiệp & Thời gian thống kê */}
+                <div className="grid grid-cols-2 gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                  <div className="space-y-1.5">
+                    <p><span className="text-slate-500 font-medium">Đơn vị vận hành:</span> <strong className="text-slate-900">{tenantName}</strong></p>
+                    <p><span className="text-slate-500 font-medium">Mã doanh nghiệp:</span> <span className="font-mono font-bold text-slate-700">{tenantId}</span></p>
+                    <p><span className="text-slate-500 font-medium">Người lập báo cáo:</span> <strong className="text-slate-900">{userName}</strong></p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <p><span className="text-slate-500 font-medium">Thời gian thống kê:</span> <strong className="text-slate-900">{selectedDate ? `Ngày ${selectedDate}` : 'Toàn bộ thời gian'}</strong></p>
+                    <p><span className="text-slate-500 font-medium">Tổng sự cố phát hiện:</span> <span className="font-bold text-rose-600">{stats.total} sự cố</span></p>
+                    <p><span className="text-slate-500 font-medium">Tỷ lệ triệt tiêu rủi ro:</span> <span className="font-bold text-emerald-600">{stats.resolveRate}%</span></p>
+                  </div>
+                </div>
+
+                {/* 3. Bảng chỉ số tổng quan quan trọng (KPI Summary) */}
+                <div>
+                  <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+                    <Activity className="w-3.5 h-3.5 text-sky-600" />
+                    I. CHỈ SỐ VẬN HÀNH TRỌNG YẾU (KEY PERFORMANCE INDICATORS)
+                  </h4>
+                  <div className="grid grid-cols-4 gap-3 text-center">
+                    <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
+                      <span className="text-[10px] text-slate-500 uppercase font-bold block mb-1">Tổng vi phạm</span>
+                      <span className="text-xl font-black text-slate-800">{stats.total}</span>
+                    </div>
+                    <div className="p-3 bg-rose-50 rounded-lg border border-rose-200">
+                      <span className="text-[10px] text-rose-600 uppercase font-bold block mb-1">Rủi ro cao (Ngủ gật)</span>
+                      <span className="text-xl font-black text-rose-600">{stats.highRiskCount}</span>
+                    </div>
+                    <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-200">
+                      <span className="text-[10px] text-emerald-700 uppercase font-bold block mb-1">Đã xử lý nhắc nhở</span>
+                      <span className="text-xl font-black text-emerald-700">{stats.resolved}</span>
+                    </div>
+                    <div className="p-3 bg-sky-50 rounded-lg border border-sky-200">
+                      <span className="text-[10px] text-sky-700 uppercase font-bold block mb-1">Điểm an toàn</span>
+                      <span className="text-xl font-black text-sky-700">{stats.safetyScore}/100</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4. Bảng chi tiết danh sách sự cố */}
+                <div>
+                  <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-sky-600" />
+                    II. BẢNG DỮ LIỆU CHI TIẾT SỰ CỐ VÀ CẢNH BÁO AN TOÀN
+                  </h4>
+                  <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead className="bg-slate-100 text-slate-700 text-[10px] uppercase font-bold border-b border-slate-200">
+                        <tr>
+                          <th className="py-2.5 px-3 border-r border-slate-200 text-center w-10">STT</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200">Mã sự cố</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200">Thời gian</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200">Biển số xe</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200">Tài xế</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200">Hành vi vi phạm</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200 text-center">Mức độ</th>
+                          <th className="py-2.5 px-3 text-center">Trạng thái</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {filteredEvents.length === 0 ? (
+                          <tr>
+                            <td colSpan={8} className="py-6 text-center text-slate-400 italic">
+                              Không có sự cố nào được ghi nhận trong khoảng thời gian này.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredEvents.map((evt, idx) => (
+                            <tr key={evt.id} className="hover:bg-slate-50">
+                              <td className="py-2 px-3 border-r border-slate-200 text-center font-mono text-[11px] text-slate-500">
+                                {idx + 1}
+                              </td>
+                              <td className="py-2 px-3 border-r border-slate-200 font-mono font-bold text-slate-700">
+                                {evt.id}
+                              </td>
+                              <td className="py-2 px-3 border-r border-slate-200 font-mono text-slate-600 text-[11px]">
+                                {evt.date} {evt.time}
+                              </td>
+                              <td className="py-2 px-3 border-r border-slate-200 font-mono font-bold text-slate-900">
+                                {evt.vehicle}
+                              </td>
+                              <td className="py-2 px-3 border-r border-slate-200 font-medium text-slate-800">
+                                {evt.driver}
+                              </td>
+                              <td className="py-2 px-3 border-r border-slate-200 font-semibold text-slate-800">
+                                {evt.type}
+                              </td>
+                              <td className="py-2 px-3 border-r border-slate-200 text-center">
+                                <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
+                                  evt.severity === 'HIGH'
+                                    ? 'bg-rose-100 text-rose-700'
+                                    : evt.severity === 'MEDIUM'
+                                      ? 'bg-amber-100 text-amber-700'
+                                      : 'bg-slate-100 text-slate-700'
+                                }`}>
+                                  {evt.severity === 'HIGH' ? 'Cao' : evt.severity === 'MEDIUM' ? 'Trung bình' : 'Thấp'}
+                                </span>
+                              </td>
+                              <td className="py-2 px-3 text-center">
+                                <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
+                                  evt.status === 'RESOLVED'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}>
+                                  {evt.status === 'RESOLVED' ? 'Đã xử lý' : 'Chưa xử lý'}
+                                </span>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* 5. Tóm tắt & Đánh giá an toàn */}
+                <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
+                  <h4 className="font-bold text-slate-900 uppercase text-[11px]">
+                    III. ĐÁNH GIÁ TỔNG KẾT &amp; KHUYẾN NGHỊ VẬN HÀNH
+                  </h4>
+                  <p className="text-slate-600 leading-relaxed">
+                    - Điểm an toàn chung toàn đội xe đạt <strong>{stats.safetyScore}/100</strong>. Đã xử lý và nhắc nhở thành công <strong>{stats.resolved}/{stats.total}</strong> vi phạm phát hiện ({stats.resolveRate}%).
+                  </p>
+                  <p className="text-slate-600 leading-relaxed">
+                    - <strong>Khuyến nghị an toàn:</strong> Đối với các tài xế phát hiện tình trạng ngáp liên tục hoặc nhắm mắt kéo dài, yêu cầu điều phối viên gọi điện nhắc nhở ngay lập tức hoặc điều hướng xe vào trạm dừng nghỉ gần nhất theo đúng quy chuẩn lái xe an toàn.
+                  </p>
+                </div>
+
+                {/* 6. Chữ ký xác nhận */}
+                <div className="pt-6 border-t border-slate-200 grid grid-cols-2 text-center text-xs">
+                  <div className="space-y-16">
+                    <p className="font-bold uppercase text-slate-800">NGƯỜI LẬP BÁO CÁO</p>
+                    <div>
+                      <p className="font-bold text-slate-900">{userName}</p>
+                      <p className="text-[10px] text-slate-400">Điều phối viên an toàn</p>
+                    </div>
+                  </div>
+                  <div className="space-y-16">
+                    <p className="font-bold uppercase text-slate-800">ĐẠI DIỆN DOANH NGHIỆP</p>
+                    <div>
+                      <p className="font-bold text-slate-900">{tenantName}</p>
+                      <p className="text-[10px] text-slate-400">Giám đốc điều hành / Quản lý đội xe</p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Footer văn bản */}
+                <div className="pt-4 border-t border-slate-100 text-[10px] text-slate-400 text-center font-mono">
+                  Bản quyền tài liệu thuộc về Hệ thống DriveLinker Telematics • Báo cáo có giá trị pháp lý nội bộ doanh nghiệp
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Style hỗ trợ in PDF riêng biệt, không vỡ khung */}
+      <style>{`
+        @media print {
+          body * {
+            visibility: hidden !important;
+          }
+          #report-print-area, #report-print-area * {
+            visibility: visible !important;
+          }
+          #report-print-area {
+            position: fixed !important;
+            left: 0 !important;
+            top: 0 !important;
+            width: 100% !important;
+            margin: 0 !important;
+            padding: 20px 30px !important;
+            border: none !important;
+            box-shadow: none !important;
+            background: white !important;
+            color: #0f172a !important;
+            z-index: 999999 !important;
+          }
+          .no-print {
+            display: none !important;
+          }
+        }
+      `}</style>
     </div>
   );
 }
