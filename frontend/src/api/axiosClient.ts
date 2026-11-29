@@ -15,6 +15,14 @@ import axios from 'axios';
 
 const baseURL = (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:3000/api';
 
+const isLocalFallbackToken = (token?: string | null): boolean =>
+  Boolean(
+    token &&
+      (token.startsWith('sys_core_token_') ||
+        token.startsWith('dl_token_') ||
+        token.startsWith('dl_impersonate_'))
+  );
+
 const axiosClient = axios.create({
   baseURL,
   headers: {
@@ -30,10 +38,18 @@ axiosClient.interceptors.request.use(
   (config) => {
     const url = config.url || '';
     const isCoreRequest = url.includes('/core/') || url.startsWith('core/') || url.startsWith('/core');
+    const isLoginEndpoint = url.includes('/auth/login');
 
     if (isCoreRequest) {
       // 1. Phân luồng Core Admin
       const coreToken = sessionStorage.getItem('sys_core_token');
+      if (!isLoginEndpoint && isLocalFallbackToken(coreToken)) {
+        return Promise.reject(
+          Object.assign(new Error('Phiên Core Admin cục bộ (offline fallback), bỏ qua gọi API.'), {
+            isLocalFallback: true,
+          })
+        );
+      }
       if (coreToken) {
         config.headers['Authorization'] = `Bearer ${coreToken}`;
       }
@@ -45,6 +61,13 @@ axiosClient.interceptors.request.use(
       }
 
       const token = localStorage.getItem('token');
+      if (!isLoginEndpoint && isLocalFallbackToken(token)) {
+        return Promise.reject(
+          Object.assign(new Error('Phiên Tenant cục bộ (offline fallback), bỏ qua gọi API.'), {
+            isLocalFallback: true,
+          })
+        );
+      }
       if (token) {
         config.headers['Authorization'] = `Bearer ${token}`;
       }
@@ -65,11 +88,24 @@ axiosClient.interceptors.response.use(
     return response;
   },
   (error) => {
+    if (error?.isLocalFallback) {
+      return Promise.reject(error);
+    }
+
     if (error.response && error.response.status === 401) {
       const url = error.config?.url || '';
       const isCoreRequest = url.includes('/core/') || url.startsWith('core/') || url.startsWith('/core');
+      const isLoginEndpoint = url.includes('/auth/login');
+
+      if (isLoginEndpoint) {
+        return Promise.reject(error);
+      }
 
       if (isCoreRequest) {
+        const coreToken = sessionStorage.getItem('sys_core_token');
+        if (isLocalFallbackToken(coreToken)) {
+          return Promise.reject(error);
+        }
         sessionStorage.removeItem('sys_core_token');
         sessionStorage.removeItem('sys_core_role');
         if (typeof window !== 'undefined' && !window.location.pathname.includes('/overview/admin/login')) {
@@ -77,6 +113,10 @@ axiosClient.interceptors.response.use(
           window.location.href = '/overview/admin/login';
         }
       } else {
+        const token = localStorage.getItem('token');
+        if (isLocalFallbackToken(token)) {
+          return Promise.reject(error);
+        }
         localStorage.removeItem('token');
         if (typeof window !== 'undefined' && !window.location.pathname.includes('/portal/login')) {
           console.warn('[HTTP 401] Phiên làm việc hết hạn, điều hướng đăng nhập.');

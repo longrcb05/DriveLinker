@@ -316,6 +316,7 @@ export default function AdminTenantList() {
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [editingTenant, setEditingTenant] = useState<TenantRecord | null>(null);
   const [formError, setFormError] = useState('');
+  const [backendTenantMap, setBackendTenantMap] = useState<Record<string, { id: number; totalVehicles: number }>>({});
 
   const [formValues, setFormValues] = useState<{
     name: string;
@@ -430,6 +431,29 @@ export default function AdminTenantList() {
 
   useEffect(() => {
     loadData();
+    const fetchBackendTenants = async () => {
+      if (!sessionStorage.getItem('sys_core_token')) return;
+      try {
+        const res = await coreAdminService.getTenants();
+        const list = res?.data || res;
+        if (Array.isArray(list)) {
+          const map: Record<string, { id: number; totalVehicles: number }> = {};
+          list.forEach((item: any) => {
+            if (item?.companyCode && item?.id) {
+              map[String(item.companyCode).toUpperCase()] = {
+                id: Number(item.id),
+                totalVehicles: Number(item.totalVehicles || 0),
+              };
+            }
+          });
+          setBackendTenantMap(map);
+        }
+      } catch {
+        // fallback giữ nguyên dữ liệu local
+      }
+    };
+    fetchBackendTenants();
+
     const handleSync = () => loadData();
     window.addEventListener(PLATFORM_SYNC_EVENT, handleSync);
     window.addEventListener('storage', handleSync);
@@ -464,15 +488,25 @@ export default function AdminTenantList() {
         : `Nhập vai quản trị vào hệ thống: ${tenantName}`
     );
 
-    // Thử tạo phiên impersonate thật từ Backend Core API nếu có ID số
-    const numericTenantId = parseInt(tenantId.replace(/\D/g, '') || '1', 10);
+    const targetTenant = tenants.find((t) => t.id === tenantId);
+    const tenantCode = (targetTenant?.code || '').toUpperCase();
+    const mappedBackendId =
+      (tenantCode && backendTenantMap[tenantCode]?.id) ||
+      (tenantId === 'COMPANY_A' ? 2 : tenantId === 'COMPANY_B' ? 3 : parseInt(tenantId.replace(/\D/g, '') || '1', 10));
+
     try {
-      const beRes = await coreAdminService.impersonate(numericTenantId);
+      const beRes = await coreAdminService.impersonate(mappedBackendId);
       const data = beRes?.data || beRes;
       if (data?.token) {
         localStorage.setItem('token', data.token);
       } else {
         localStorage.setItem('token', `dl_impersonate_${tenantId}_${Date.now()}`);
+      }
+      if (data?.tenant?.id) {
+        localStorage.setItem('organizationId', String(data.tenant.id));
+      }
+      if (data?.tenant?.companyCode || tenantCode) {
+        localStorage.setItem('tenantCode', data?.tenant?.companyCode || tenantCode);
       }
     } catch {
       localStorage.setItem('token', `dl_impersonate_${tenantId}_${Date.now()}`);
@@ -491,6 +525,7 @@ export default function AdminTenantList() {
       adminLang === 'en' ? 'LOGOUT' : 'ĐĂNG XUẤT',
       adminLang === 'en' ? 'Signed out of admin session' : 'Kết thúc phiên làm việc'
     );
+    sessionStorage.removeItem('sys_core_token');
     sessionStorage.removeItem('sys_core_role');
     sessionStorage.removeItem('sys_core_admin_name');
     sessionStorage.removeItem('sys_core_username');

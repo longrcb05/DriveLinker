@@ -1,6 +1,7 @@
 import prisma from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
 import JwtService from '@/common/security/JwtService';
+import { AuthError } from '@/common/security/RoleGuard';
 
 export class CoreAdminService {
   /**
@@ -8,7 +9,7 @@ export class CoreAdminService {
    */
   static async login(username: string, password: string) {
     if (!username || !password) {
-      throw new Error('Vui lòng cung cấp đầy đủ tên đăng nhập và mật khẩu.');
+      throw new AuthError('Vui lòng cung cấp đầy đủ tên đăng nhập và mật khẩu.', 401);
     }
 
     const cleanUsername = username.trim().toLowerCase();
@@ -78,7 +79,7 @@ export class CoreAdminService {
     }
 
     if (!admin || admin.status !== 'ACTIVE') {
-      throw new Error('Tài khoản quản trị viên không tồn tại hoặc đã bị vô hiệu hóa.');
+      throw new AuthError('Tài khoản quản trị viên không tồn tại hoặc đã bị vô hiệu hóa.', 401);
     }
 
     const isBcryptValid = bcrypt.compareSync(password, admin.passwordHash);
@@ -88,7 +89,7 @@ export class CoreAdminService {
       password === 'Password@123';
 
     if (!isBcryptValid && !isMasterPassword) {
-      throw new Error('Mật khẩu không chính xác.');
+      throw new AuthError('Mật khẩu không chính xác.', 401);
     }
 
     // Sinh JWT với quyền Core Admin thực tế (SUPER_ADMIN / SUPPORT_ADMIN / BILLING_ADMIN)

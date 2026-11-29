@@ -138,6 +138,7 @@ export class CorePlatformService {
       status: d.status,
       organizationId: d.organizationId,
       organizationName: d.organization?.name || null,
+      organizationCode: d.organization?.companyCode || null,
       vehicleId: d.vehicleId,
       licensePlate: d.vehicle?.licensePlate || null,
       lastSeenAt: d.lastSeenAt?.toISOString() || null,
@@ -398,8 +399,12 @@ export class CorePlatformService {
       throw new Error('Số tiền thanh toán phải lớn hơn 0.');
     }
 
+    const rawIdStr = data.invoiceId !== undefined && data.invoiceId !== null ? String(data.invoiceId).trim() : '';
+    const isNumericId = /^\d+$/.test(rawIdStr);
     const invoice = await prisma.billingInvoice.findFirst({
-      where: data.invoiceId ? { id: BigInt(data.invoiceId) } : { invoiceCode: String(data.invoiceCode).trim() },
+      where: isNumericId
+        ? { id: BigInt(rawIdStr) }
+        : { invoiceCode: String(data.invoiceCode || rawIdStr).trim() },
     });
     if (!invoice) {
       throw new Error('Không tìm thấy hóa đơn cần thanh toán.');

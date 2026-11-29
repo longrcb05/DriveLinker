@@ -39,16 +39,91 @@ const emitPlatformSync = (): void => {
     }
 };
 
+const API_TO_LOCAL_STATUS: Record<string, Status> = {
+    IN_STOCK: 'Tồn kho',
+    INSTALLING: 'Đang lắp đặt',
+    IN_USE: 'Đang sử dụng',
+    FAULTY: 'Lỗi',
+    WARRANTY: 'Bảo hành',
+    'Trong kho': 'Tồn kho',
+};
+
+const LOCAL_TO_API_STATUS: Record<string, string> = {
+    'Tồn kho': 'IN_STOCK',
+    'Đang lắp đặt': 'INSTALLING',
+    'Đang sử dụng': 'IN_USE',
+    'Lỗi': 'FAULTY',
+    'Bảo hành': 'WARRANTY',
+    'Lỗi/Bảo hành': 'FAULTY',
+};
+
+function mapOrgToTenantId(raw: any): string {
+    if (typeof raw?.tenantId === 'string') return raw.tenantId;
+    const code = String(raw?.organizationCode || '').toUpperCase();
+    if (code === 'CTA2026') return 'COMPANY_A';
+    if (code === 'CTB2026') return 'COMPANY_B';
+    if (code === 'CTC2026') return 'COMPANY_C';
+    try {
+        const stored = JSON.parse(localStorage.getItem('sys_tenants') || '[]');
+        if (Array.isArray(stored) && code) {
+            const matched = stored.find((t: any) => String(t.code || '').toUpperCase() === code);
+            if (matched?.id) return String(matched.id);
+        }
+    } catch {
+        // ignore
+    }
+    return raw?.organizationId ? String(raw.organizationId) : '';
+}
+
+function normalizeDeviceRecord(raw: any): Device {
+    const rawType = String(raw?.type || raw?.deviceType || 'Camera');
+    const type: DeviceType =
+        rawType === 'DL GPS' || rawType === 'GPS Tracker' || rawType.toUpperCase().includes('GPS')
+            ? 'DL GPS'
+            : 'Camera';
+
+    const rawInvStatus = String(raw?.inventoryStatus || raw?.status || 'Tồn kho');
+    const mappedStatus: Status =
+        API_TO_LOCAL_STATUS[rawInvStatus] ||
+        (statuses.includes(rawInvStatus as Status) || rawInvStatus === 'Lỗi/Bảo hành'
+            ? (rawInvStatus as Status)
+            : 'Tồn kho');
+
+    const received =
+        typeof raw?.received === 'string' && raw.received.trim()
+            ? raw.received.trim().slice(0, 10)
+            : typeof raw?.createdAt === 'string' && raw.createdAt.trim()
+              ? raw.createdAt.slice(0, 10)
+              : '';
+
+    const history: Entry[] = Array.isArray(raw?.history)
+        ? raw.history
+        : Array.isArray(raw?.recentHistories)
+          ? raw.recentHistories.map((h: any) => ({
+                time: h?.createdAt || new Date().toISOString(),
+                detail: h?.note || h?.action || 'Cập nhật thiết bị',
+            }))
+          : [];
+
+    return {
+        id: String(raw?.id ?? `device-${Date.now()}`),
+        imei: String(raw?.imei ?? ''),
+        serial: String(raw?.serial ?? raw?.serialNumber ?? raw?.deviceCode ?? ''),
+        type,
+        received,
+        status: mappedStatus,
+        tenantId: mapOrgToTenantId(raw),
+        vehicle: String(raw?.vehicle ?? raw?.licensePlate ?? ''),
+        history,
+    };
+}
+
 function readDevices(): Device[] {
     const raw = localStorage.getItem(key);
     if (!raw) return demo;
     const data: unknown = JSON.parse(raw);
     if (!Array.isArray(data)) throw new Error('Dữ liệu không hợp lệ');
-    return data.map((device: Omit<Device, 'type' | 'status'> & { type: string; status: string }) => ({
-        ...device,
-        type: device.type === 'AI Camera' ? 'Camera' : device.type === 'GPS Tracker' ? 'DL GPS' : device.type,
-        status: device.status === 'Trong kho' ? 'Tồn kho' : device.status,
-    })) as Device[];
+    return data.map(normalizeDeviceRecord);
 }
 
 function readTenants(): Tenant[] {
@@ -97,8 +172,9 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
                 const res = await coreAdminService.getDevices();
                 const fetched = res?.data || res;
                 if (Array.isArray(fetched) && fetched.length > 0) {
-                    setDevices(fetched);
-                    localStorage.setItem(key, JSON.stringify(fetched));
+                    const normalized = fetched.map(normalizeDeviceRecord);
+                    setDevices(normalized);
+                    localStorage.setItem(key, JSON.stringify(normalized));
                 }
             } catch {
                 // fallback to local storage
@@ -166,17 +242,23 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
         const entry: Device = { ...form, imei, serial, id: `device-${Date.now()}-${Math.random().toString(36).slice(2)}`, history: [{ time: new Date().toISOString(), detail: `Nhập thiết bị · trạng thái ${form.status}` }] };
         
         try {
-            await coreAdminService.createDevice({
+            const createdRes = await coreAdminService.createDevice({
+                deviceCode: serial,
                 imei,
-                serial,
-                type: form.type,
-                status: form.status,
-                received: form.received,
-                tenantId: form.tenantId,
-                vehicle: form.vehicle
+                serialNumber: serial,
+                deviceType: form.type === 'DL GPS' ? 'GPS' : 'CAMERA',
+                inventoryStatus: LOCAL_TO_API_STATUS[form.status] || 'IN_STOCK',
             });
-        } catch {
-            // fallback local storage
+            const createdData = createdRes?.data || createdRes;
+            if (createdData?.id) {
+                entry.id = String(createdData.id);
+            }
+        } catch (apiErr: any) {
+            if (apiErr?.response) {
+                setError(apiErr.response.data?.message || 'Không thể lưu thiết bị lên hệ thống.');
+                return;
+            }
+            // fallback local storage khi mất mạng
         }
 
         if (save([entry, ...devices], 'Đã thêm thiết bị.', `Thêm thiết bị ${serial}`)) {
@@ -189,14 +271,18 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
         if (next === device.status) return;
         const detail = `Chuyển trạng thái: ${device.status} → ${next}`;
         try {
-            await coreAdminService.updateDevice(device.id, {
-                status: next,
-                historyDetail: detail
-            });
-        } catch {
-            // fallback
+            if (/^\d+$/.test(String(device.id))) {
+                await coreAdminService.updateDevice(device.id, {
+                    inventoryStatus: LOCAL_TO_API_STATUS[next] || 'IN_STOCK',
+                });
+            }
+        } catch (apiErr: any) {
+            if (apiErr?.response) {
+                setError(apiErr.response.data?.message || 'Không thể cập nhật trạng thái thiết bị trên hệ thống.');
+                return;
+            }
         }
-        save(devices.map(d => d.id === device.id ? { ...d, status: next, history: [{ time: new Date().toISOString(), detail }, ...d.history] } : d), 'Đã cập nhật trạng thái.', `${device.serial}: ${detail}`);
+        save(devices.map(d => d.id === device.id ? { ...d, status: next, history: [{ time: new Date().toISOString(), detail }, ...(d.history || [])] } : d), 'Đã cập nhật trạng thái.', `${device.serial}: ${detail}`);
     };
 // Liên kết hoặc tháo liên kết thiết bị với doanh nghiệp và phương tiện.
     const updateLink = async (event: FormEvent) => {
@@ -209,16 +295,14 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
         const detail = linkTenant ? `Liên kết với ${tenantName(linkTenant)}${vehicle ? ` · xe ${vehicle}` : ''}` : 'Đã tháo liên kết doanh nghiệp và phương tiện';
         
         try {
-            await coreAdminService.updateDevice(device.id, {
-                tenantId: linkTenant,
-                vehicle,
-                historyDetail: detail
-            });
+            if (/^\d+$/.test(String(device.id)) && !linkTenant) {
+                await coreAdminService.assignDevice(device.id, { vehicleId: null, note: detail });
+            }
         } catch {
             // fallback
         }
 
-        if (save(devices.map(d => d.id === device.id ? { ...d, tenantId: linkTenant, vehicle, history: [{ time: new Date().toISOString(), detail }, ...d.history] } : d), 'Đã cập nhật liên kết.', `${device.serial}: ${detail}`)) {
+        if (save(devices.map(d => d.id === device.id ? { ...d, tenantId: linkTenant, vehicle, history: [{ time: new Date().toISOString(), detail }, ...(d.history || [])] } : d), 'Đã cập nhật liên kết.', `${device.serial}: ${detail}`)) {
             setLinkTarget(null);
         }
     };
@@ -337,7 +421,7 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
                                         <div>{d.imei}</div>
                                         <div className="mt-1 text-slate-500">{d.serial}</div>
                                     </td>
-                                    <td className="px-5 py-4 whitespace-nowrap">{d.received.split('-').reverse().join('/')}</td>
+                                    <td className="px-5 py-4 whitespace-nowrap">{d.received ? d.received.split('-').reverse().join('/') : '—'}</td>
                                     <td className="px-5 py-4">
                                         <label>
                                             <span className="sr-only">Trạng thái {d.serial}</span>
@@ -419,13 +503,13 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
                             <button aria-label="Đóng" onClick={() => setSelected(null)}><X className="h-5 w-5" /></button>
                         </div>
                         <dl className="mt-5 grid grid-cols-2 gap-4 text-sm">
-                            {[['Loại', selectedDevice.type], ['Trạng thái', selectedDevice.status], ['IMEI', selectedDevice.imei], ['Serial Number', selectedDevice.serial], ['Ngày nhập', selectedDevice.received.split('-').reverse().join('/')], ['Doanh nghiệp', tenantName(selectedDevice.tenantId)], ['Phương tiện', selectedDevice.vehicle || 'Chưa liên kết']].map(([label, value]) => (
+                            {[['Loại', selectedDevice.type], ['Trạng thái', selectedDevice.status], ['IMEI', selectedDevice.imei], ['Serial Number', selectedDevice.serial], ['Ngày nhập', selectedDevice.received ? selectedDevice.received.split('-').reverse().join('/') : '—'], ['Doanh nghiệp', tenantName(selectedDevice.tenantId)], ['Phương tiện', selectedDevice.vehicle || 'Chưa liên kết']].map(([label, value]) => (
                                 <div key={label}><dt className="text-slate-500">{label}</dt><dd className="mt-1 font-semibold break-words">{value}</dd></div>
                             ))}
                         </dl>
                         <h3 className="mt-7 flex items-center gap-2 font-bold"><History className="h-4 w-4 text-rose-600" /> Lịch sử thay đổi</h3>
                         <ul className="mt-3 space-y-3">
-                            {selectedDevice.history.map((entry, i) => (
+                            {(selectedDevice.history || []).map((entry, i) => (
                                 <li key={i} className="rounded-lg bg-slate-50 p-3 text-sm">
                                     <p>{entry.detail}</p>
                                     <p className="mt-1 text-xs text-slate-500">{new Date(entry.time).toLocaleString('vi-VN')}</p>
