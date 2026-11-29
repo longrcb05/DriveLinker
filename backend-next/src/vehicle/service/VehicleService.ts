@@ -199,10 +199,13 @@ export class VehicleService {
       throw new Error('Trạng thái phương tiện không hợp lệ.');
     }
 
-    if (data.licensePlate && data.licensePlate.trim().toUpperCase() !== existing.licensePlate) {
-      const normalizedPlate = data.licensePlate.trim().toUpperCase();
-      this.validateLicensePlate(normalizedPlate, data.vehicleType || existing.vehicleType || 'CAR');
-      const dup = await prisma.vehicle.findUnique({ where: { licensePlate: normalizedPlate } });
+    const normalizedUpdatePlate = data.licensePlate
+      ? data.licensePlate.trim().toUpperCase().replace(/\./g, '')
+      : undefined;
+
+    if (normalizedUpdatePlate && normalizedUpdatePlate !== existing.licensePlate) {
+      this.validateLicensePlate(normalizedUpdatePlate, data.vehicleType || existing.vehicleType || 'CAR');
+      const dup = await prisma.vehicle.findUnique({ where: { licensePlate: normalizedUpdatePlate } });
       if (dup && dup.id !== vehicleId) {
         throw new Error('Biển số xe này đã tồn tại trong hệ thống!');
       }
@@ -222,7 +225,7 @@ export class VehicleService {
     const updated = await prisma.vehicle.update({
       where: { id: vehicleId },
       data: {
-        licensePlate: data.licensePlate ? data.licensePlate.trim().toUpperCase() : undefined,
+        licensePlate: normalizedUpdatePlate,
         vehicleType: data.vehicleType,
         brand: data.brand?.trim(),
         model: data.model?.trim(),

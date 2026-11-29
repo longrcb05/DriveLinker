@@ -36,8 +36,9 @@ export class CustomerService {
     if (!request.fullName || request.fullName.trim() === '' || request.fullName.trim().length > 100) {
       throw new Error('Tên khách hàng không được để trống và tối đa 100 ký tự.');
     }
-    if (!request.drivingLicense || request.drivingLicense.trim() === '' || request.drivingLicense.trim().length > 50) {
-      throw new Error('Giấy phép lái xe không được để trống và tối đa 50 ký tự.');
+    const cleanLicense = request.drivingLicense?.trim() || '';
+    if (cleanLicense.length > 50) {
+      throw new Error('Giấy phép lái xe tối đa 50 ký tự.');
     }
     if (request.address && request.address.trim().length > 255) {
       throw new Error('Địa chỉ tối đa 255 ký tự.');
@@ -62,11 +63,11 @@ export class CustomerService {
 
     const newCustomer = await prisma.customer.create({
       data: {
-        fullName: request.fullName,
-        phone: request.phone,
-        idCardNumber: request.idCardNumber,
-        drivingLicense: request.drivingLicense || null,
-        address: request.address || null,
+        fullName: request.fullName.trim(),
+        phone: request.phone.trim(),
+        idCardNumber: request.idCardNumber.trim(),
+        drivingLicense: cleanLicense || null,
+        address: request.address?.trim() || null,
         organizationId: organizationId,
       },
     });

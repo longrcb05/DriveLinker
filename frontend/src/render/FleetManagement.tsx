@@ -103,6 +103,8 @@ export default function FleetManagement() {
     };
 
     const fetchRemoteDevices = async () => {
+      // Chỉ gọi API /core/devices khi đang có phiên Core Admin (tránh lỗi 401 đá Tenant về trang Admin Login)
+      if (!sessionStorage.getItem('sys_core_token')) return;
       try {
         const res = await coreAdminService.getDevices();
         const fetched = res?.data || res;
