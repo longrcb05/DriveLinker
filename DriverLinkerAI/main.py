@@ -73,11 +73,15 @@ class SmoothBox:
 def format_vietnamese_label(text_or_reason, status=None, conf=None):
     """
     Chuyển đổi nhãn vi phạm/trạng thái sang tiếng Việt có dấu chuẩn xác,
-    loại bỏ hoàn toàn tiền tố trước dấu hai chấm (như DANGER:, ORANGE:, VANG:, DO:, Driver:).
+    loại bỏ hoàn toàn tiền tố trước dấu hai chấm (như DANGER:, ORANGE:, VANG:, DO:, Driver:)
+    và loại bỏ chỉ số phần trăm (chỉ giữ lại tên trạng thái gọn gàng).
     """
+    import re
     raw = str(text_or_reason or "").strip()
     if ":" in raw:
         raw = raw.split(":", 1)[1].strip()
+    # Loại bỏ chỉ số phần trăm nếu có (ví dụ: 81%, 95%)
+    raw = re.sub(r'\s*\d+%\s*', '', raw).strip()
     r = raw.upper()
 
     label_vn = ""
@@ -107,9 +111,6 @@ def format_vietnamese_label(text_or_reason, status=None, conf=None):
         label_vn = "Tỉnh táo"
     else:
         label_vn = raw if raw else "Tỉnh táo"
-
-    if conf is not None:
-        label_vn = f"{label_vn} {int(conf * 100)}%"
 
     return label_vn
 
@@ -715,9 +716,9 @@ if __name__ == "__main__":
             prev_status = status
 
             # 4. Vẽ khung nhận diện khuôn mặt và bảng thông tin trong suốt lên display_frame
-            # Nhãn trạng thái hiển thị trên khung khuôn mặt tiếng Việt có dấu, không có tiền tố ":"
+            # Nhãn trạng thái hiển thị trên khung khuôn mặt tiếng Việt có dấu (gọn gàng, không có tiền tố và không có %)
             if best_yolo_label and best_yolo_conf >= yolo_conf_thresh:
-                box_label = format_vietnamese_label(best_yolo_label, conf=best_yolo_conf)
+                box_label = format_vietnamese_label(best_yolo_label)
             else:
                 box_label = format_vietnamese_label(violation_reason or status, status=status)
 
