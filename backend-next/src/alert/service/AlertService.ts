@@ -1,0 +1,182 @@
+import prisma from '@/lib/prisma';
+import { AlertRequest } from '@/alert/dto/AlertRequest';
+import { RealtimeAlertEvent } from '@/alert/dto/RealtimeAlertEvent';
+import { AlertDetailResponse } from '@/alert/dto/AlertDetailResponse';
+import { resolveOrCreateMonitoringSession } from '@/monitoring/service/MonitoringSessionHelper';
+import { ResolutionStatus } from '@/alert/enums/ResolutionStatus';
+import { ConflictError } from '@/common/errors/ApiErrorHandler';
+
+/**
+ * Service lưu trữ, truy vấn và xử lý Cảnh báo (Alerts).
+ * Tương ứng 1:1 với com.drivelinker.alert.service.AlertService trong Java.
+ */
+export class AlertService {
+  /**
+   * Lưu Cảnh báo từ Thiết bị IoT gửi lên
+   */
+  public static async saveAlert(request: AlertRequest, deviceId: number): Promise<void> {
+    // Idempotency check: Tránh trùng lặp sự kiện
+    const existingAlert = await prisma.alert.findUnique({
+      where: { eventId: request.eventId },
+    });
+    if (existingAlert) {
+      return;
+    }
+
+    const device = await prisma.device.findUnique({
+      where: { id: deviceId },
+      include: {
+        vehicle: true,
+        organization: true,
+      },
+    });
+
+    if (!device || !device.vehicle || !device.organizationId) {
+      throw new Error('Thiết bị không tồn tại hoặc chưa được gán vào doanh nghiệp/xe');
+    }
+
+    const vehicle = device.vehicle;
+
+    const activeSession = await resolveOrCreateMonitoringSession(
+      vehicle.id,
+      device.organizationId,
+      'Cảnh báo'
+    );
+
+    const occurredAtDate = new Date(request.occurredAt);
+
+    const savedAlert = await prisma.alert.create({
+      data: {
+        eventId: request.eventId,
+        organizationId: device.organizationId,
+        vehicleId: vehicle.id,
+        monitoringSessionId: activeSession.id,
+        alertType: request.alertType,
+        severityLevel: request.severityLevel,
+        drowsinessScore: request.drowsinessScore ?? null,
+        latitude: request.latitude ?? vehicle.lastLatitude ?? null,
+        longitude: request.longitude ?? vehicle.lastLongitude ?? null,
+        resolutionStatus: 'NEW',
+        occurredAt: occurredAtDate,
+      },
+    });
+
+    // Realtime Alert Event
+    const realtimeEvent = new RealtimeAlertEvent(
+      savedAlert.id.toString(),
+      savedAlert.alertType,
+      savedAlert.severityLevel,
+      vehicle.id,
+      savedAlert.latitude,
+      savedAlert.longitude,
+      occurredAtDate
+    );
+
+    console.log(
+      `[Alert] Triggered ${savedAlert.severityLevel} Alert: ${savedAlert.alertType} for vehicle ${vehicle.licensePlate} (${vehicle.id})`
+    );
+  }
+
+  /**
+   * Lấy danh sách Cảnh báo cho Web Frontend (có thể lọc theo status)
+   */
+  public static async getAlerts(
+    organizationId: number,
+    statusFilter?: string
+  ): Promise<AlertDetailResponse[]> {
+    const whereCondition: any = { organizationId };
+
+    if (statusFilter && statusFilter.trim() !== '') {
+      whereCondition.resolutionStatus = statusFilter.trim();
+    }
+
+    const list = await prisma.alert.findMany({
+      where: whereCondition,
+      include: {
+        vehicle: true,
+        resolver: true,
+      },
+      orderBy: { occurredAt: 'desc' },
+      take: 100,
+    });
+
+    return list.map((item: any) => new AlertDetailResponse(item));
+  }
+
+  /**
+   * Nhân viên trực điều hành xác nhận đã xử lý cảnh báo
+   */
+  public static async resolveAlert(
+    alertId: string | number,
+    userId: number,
+    organizationId: number,
+    note?: string,
+    actionName?: string
+  ): Promise<AlertDetailResponse> {
+    const idStr = String(alertId).trim();
+    if (!/^\d+$/.test(idStr)) {
+      throw new Error('ID cảnh báo không hợp lệ.');
+    }
+    const numericId = BigInt(idStr);
+
+    const existingAlert = await prisma.alert.findFirst({
+      where: {
+        id: numericId,
+        organizationId,
+      },
+    });
+
+    if (!existingAlert) {
+      throw new Error('Không tìm thấy cảnh báo hoặc bạn không có quyền truy cập.');
+    }
+
+    if (existingAlert.resolutionStatus === 'RESOLVED') {
+      throw new ConflictError('Cảnh báo này đã được giải quyết trước đó.');
+    }
+
+    const now = new Date();
+
+    const updatedAlert = await prisma.$transaction(async (tx: { alert: { updateMany: (arg0: { where: { id: bigint; organizationId: number; resolutionStatus: { not: string; }; }; data: { resolutionStatus: string; resolvedBy: number; resolvedAt: Date; resolutionNote: string | null; }; }) => any; findUniqueOrThrow: (arg0: { where: { id: bigint; }; include: { vehicle: boolean; resolver: boolean; }; }) => any; }; alertAction: { create: (arg0: { data: { alertId: bigint; action: string; performedBy: number; note: string; }; }) => any; }; }) => {
+      const claim = await tx.alert.updateMany({
+        where: {
+          id: numericId,
+          organizationId,
+          resolutionStatus: { not: 'RESOLVED' },
+        },
+        data: {
+          resolutionStatus: 'RESOLVED',
+          resolvedBy: userId,
+          resolvedAt: now,
+          resolutionNote: note?.slice(0, 500) || null,
+        },
+      });
+      if (claim.count === 0) {
+        throw new ConflictError('Cảnh báo này vừa được xử lý bởi một nhân viên khác.');
+      }
+
+      const alert = await tx.alert.findUniqueOrThrow({
+        where: { id: numericId },
+        include: {
+          vehicle: true,
+          resolver: true,
+        },
+      });
+
+      // 2. Ghi nhận lịch sử hành động giải quyết
+      await tx.alertAction.create({
+        data: {
+          alertId: numericId,
+          action: actionName || 'RESOLVE_ALERT',
+          performedBy: userId,
+          note: note || 'Nhân viên đã gọi điện nhắc nhở tài xế an toàn',
+        },
+      });
+
+      return alert;
+    });
+
+    return new AlertDetailResponse(updatedAlert);
+  }
+}
+
+export default AlertService;

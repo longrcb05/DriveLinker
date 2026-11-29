@@ -1,0 +1,193 @@
+###========================================================================
+### TẬP HỢP TOÀN BỘ KỊCH BẢN TEST CỦA DỰ ÁN DRIVELINKER
+### Nơi này chứa mọi thứ để bạn dễ dàng bấm nút test ở bất kỳ Phase nào
+###========================================================================
+
+
+### ==========================================================
+### PHẦN 1: QUẢN TRỊ VIÊN (WEB ADMIN)
+### ==========================================================
+
+### BƯỚC 1: Đăng nhập lấy thẻ Token
+# @name login
+POST http://localhost:8080/api/auth/login
+Content-Type: application/json
+
+{
+    "companyCode": "ORG_1",
+    "username": "admin",
+    "password": "123456"
+}
+
+### Lấy token tự động từ response trên (nếu dùng REST Client):
+@authToken = {{login.response.body.data.token}}
+
+### BƯỚC 1B: Lấy thông tin Profile người dùng hiện tại (API /api/auth/me mới hoàn thành)
+GET http://localhost:8080/api/auth/me
+Content-Type: application/json
+Authorization: Bearer {{authToken}}
+
+
+### BƯỚC 1C: Kiểm tra bảo mật /api/auth/me khi KHÔNG có Token (Mong đợi: 403 Forbidden)
+GET http://localhost:8080/api/auth/me
+Content-Type: application/json
+
+
+### BƯỚC 2A: Tạo Khách Hàng Hợp Lệ (Thành công)
+POST http://localhost:8080/api/customers
+Content-Type: application/json
+Authorization: Bearer {{authToken}}
+
+{
+    "fullName": "Le Thi C test2222",
+    "phone": "0912345678",
+    "idCardNumber": "079012345678",
+    "drivingLicense": "123456789012",
+    "address": "44 Le Duan, Da Nang"
+}
+
+### BƯỚC 2B: Tạo Khách Hàng Thất Bại (Số điện thoại có chứa chữ cái)
+POST http://localhost:8080/api/customers
+Content-Type: application/json
+Authorization: Bearer {{authToken}}
+
+{
+    "fullName": "Nguyen Van B",
+    "phone": "0912345abc",
+    "idCardNumber": "079012345678",
+    "drivingLicense": "123456789012",
+    "address": "Da Nang"
+}
+
+### BƯỚC 2C: Tạo Khách Hàng Thất Bại (CCCD không đủ 12 số)
+POST http://localhost:8080/api/customers
+Content-Type: application/json
+Authorization: Bearer {{authToken}}
+
+{
+    "fullName": "Le Thi C",
+    "phone": "0912345678",
+    "idCardNumber": "07933",
+    "drivingLicense": "123456789012",
+    "address": "Da Nang"
+}
+
+### BƯỚC 3: Lấy danh sách toàn bộ Khách hàng
+GET http://localhost:8080/api/customers
+Content-Type: application/json
+Authorization: Bearer {{authToken}}
+
+
+### BƯỚC 4A: Tạo Xe Hợp Lệ (Thành công)
+POST http://localhost:8080/api/vehicles
+Content-Type: application/json
+Authorization: Bearer {{authToken}}
+
+{
+    "licensePlate": "43A-999.88",
+    "brand": "VINFAST",
+    "vehicleType": "CAR",
+    "model": "VF8",
+    "color": "XANH",
+    "yearOfManufacture": 2024,
+    "status": "AVAILABLE"
+}
+
+### BƯỚC 4B: Tạo Xe Thất Bại (Trùng biển số xe)
+POST http://localhost:8080/api/vehicles
+Content-Type: application/json
+Authorization: Bearer {{authToken}}
+
+{
+    "licensePlate": "43A-999.88",
+    "brand": "HONDA",
+    "vehicleType": "MOTORCYCLE",
+    "model": "SH",
+    "color": "ĐỎ",
+    "yearOfManufacture": 2023,
+    "status": "AVAILABLE"
+}
+
+### BƯỚC 5: Lấy danh sách toàn bộ Xe
+GET http://localhost:8080/api/vehicles
+Content-Type: application/json
+Authorization: Bearer {{authToken}}
+
+
+### BƯỚC 6A: Kiểm tra bảo mật API Hợp đồng - KHÔNG có Token (Mong đợi: 403 Forbidden)
+POST http://localhost:8080/api/contracts
+Content-Type: application/json
+
+{
+    "customerId": 1,
+    "vehicleId": 1,
+    "startTime": "2026-11-05T08:00:00",
+    "endTime": "2026-11-10T17:00:00",
+    "notes": "Hợp đồng thuê xe có cọc"
+}
+
+### BƯỚC 6B: Tạo Hợp đồng Hợp Lệ (CÓ Token - StaffId tự động trích xuất từ Token)
+POST http://localhost:8080/api/contracts
+Content-Type: application/json
+Authorization: Bearer {{authToken}}
+
+{
+    "customerId": 1,
+    "vehicleId": 1,
+    "startTime": "2026-11-05T08:00:00",
+    "endTime": "2026-11-10T17:00:00",
+    "notes": "Hợp đồng thuê xe kiểm thử Sprint 1"
+}
+
+
+### ==========================================================
+### PHẦN 2: THIẾT BỊ PHẦN CỨNG IOT & WEBSOCKET REALTIME
+### Chú ý: Các API này dùng mật khẩu phần cứng (X-Device-Token)
+### ==========================================================
+
+### 1. Giả lập phần cứng gửi tọa độ GPS lên Server
+POST http://localhost:8080/api/iot/telemetry
+Content-Type: application/json
+X-Device-Code: PI-001
+X-Device-Token: admin
+
+{
+  "eventId": "{{$guid}}",
+  "latitude": 16.0{{$randomInt 100 999}},
+  "longitude": 108.2{{$randomInt 100 999}},
+  "speed": {{$randomInt 40 80}},
+  "recordedAt": "{{$localDatetime "YYYY-MM-DDTHH:mm:ss"}}"
+}
+
+
+### 2. Giả lập AI phát hiện tài xế nhắm mắt quá lâu
+POST http://localhost:8080/api/iot/alerts
+Content-Type: application/json
+X-Device-Code: PI-001
+X-Device-Token: admin
+
+{
+  "eventId": "{{$guid}}",
+  "alertType": "DROWSINESS",
+  "severityLevel": "DANGER",
+  "drowsinessScore": {{$randomInt 80 100}},
+  "latitude": 16.0{{$randomInt 100 999}},
+  "longitude": 108.2{{$randomInt 100 999}},
+  "occurredAt": "{{$localDatetime "YYYY-MM-DDTHH:mm:ss"}}"
+}
+
+
+### ==========================================================
+### PHẦN 3: DASHBOARD & THỐNG KÊ
+### (Dùng Token của Admin để lấy dữ liệu thống kê Web)
+### ==========================================================
+
+### 1. Lấy thông số Tổng quan để vẽ Dashboard
+GET http://localhost:8080/api/dashboard/summary
+Content-Type: application/json
+Authorization: Bearer {{authToken}}
+
+### 2. Lấy Lịch sử GPS của xe để vẽ vết bản đồ (Journey)
+GET http://localhost:8080/api/dashboard/vehicles/1/journey?from=2026-10-01T00:00:00&to=2026-10-31T23:59:59
+Content-Type: application/json
+Authorization: Bearer {{authToken}}

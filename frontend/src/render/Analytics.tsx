@@ -1,0 +1,1124 @@
+/**
+ * @file Analytics.tsx
+ * @description Phân hệ Phân tích và Báo cáo (Analytics & Alerts).
+ * Tích hợp Sơ đồ Burndown (Burn Chart) và Biểu đồ Cột (Bar Chart) phân phối sự cố theo thời gian.
+ * Theo dõi tần suất rủi ro, tiến độ triệt tiêu cảnh báo an toàn và kết xuất báo cáo CSV.
+ * Dữ liệu được cách ly theo định danh doanh nghiệp (tenantId).
+ */
+
+import { useState, useMemo, useEffect } from 'react';
+import { useLanguage } from '../context/LanguageContext';
+import { matchesPlate } from '../services/vehicleService';
+import { analyticsService } from '../api/analyticsService';
+import { alertService } from '../api/dashboardService';
+import axiosClient from '../api/axiosClient';
+import {
+  Download, ChevronRight, AlertTriangle, ShieldCheck,
+  Activity, BarChart3, PieChart, FileText, Loader2,
+  TrendingDown, Flame, CheckCircle2, Clock, Printer, X, Building2
+} from 'lucide-react';
+
+const todayStr = new Date().toISOString().split('T')[0];
+
+interface RawEventItem {
+  id: string;
+  tenantId?: string;
+  date: string;
+  time: string;
+  vehicle: string;
+  driver: string;
+  type: string;
+  severity: 'HIGH' | 'MEDIUM' | 'LOW';
+  status: 'UNRESOLVED' | 'RESOLVED';
+}
+
+const RAW_EVENTS: RawEventItem[] = [
+  // --- Dữ liệu ngày hiện tại (Hôm nay - COMPANY_A) ---
+  { id: 'EVT-017', tenantId: 'COMPANY_A', date: todayStr, time: '21:15:00', vehicle: '15C-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'UNRESOLVED' },
+  { id: 'EVT-016', tenantId: 'COMPANY_A', date: todayStr, time: '19:40:00', vehicle: '51D-987.65', driver: 'Trần Thị B', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-015', tenantId: 'COMPANY_A', date: todayStr, time: '17:20:00', vehicle: '43A-112.22', driver: 'Hoàng Văn D', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-014', tenantId: 'COMPANY_A', date: todayStr, time: '15:10:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'RESOLVED' },
+  { id: 'EVT-013', tenantId: 'COMPANY_A', date: todayStr, time: '14:35:00', vehicle: '51D-987.65', driver: 'Trần Thị B', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'UNRESOLVED' },
+  { id: 'EVT-012', tenantId: 'COMPANY_A', date: todayStr, time: '14:05:00', vehicle: '15C-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
+  { id: 'EVT-011', tenantId: 'COMPANY_A', date: todayStr, time: '11:20:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-010', tenantId: 'COMPANY_A', date: todayStr, time: '09:15:00', vehicle: '43A-112.22', driver: 'Hoàng Văn D', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-009', tenantId: 'COMPANY_A', date: todayStr, time: '07:50:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
+
+  // --- Dữ liệu test ngày 30/10 ---
+  { id: 'EVT-008', tenantId: 'COMPANY_A', date: '2026-10-30', time: '16:45:00', vehicle: '15C-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'UNRESOLVED' },
+  { id: 'EVT-007', tenantId: 'COMPANY_A', date: '2026-10-30', time: '11:20:00', vehicle: '51D-987.65', driver: 'Trần Thị B', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-006', tenantId: 'COMPANY_A', date: '2026-10-30', time: '08:15:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
+
+  // --- Dữ liệu test ngày 29/10 ---
+  { id: 'EVT-005', tenantId: 'COMPANY_A', date: '2026-10-29', time: '14:30:00', vehicle: '43A-112.22', driver: 'Hoàng Văn D', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'UNRESOLVED' },
+  { id: 'EVT-004', tenantId: 'COMPANY_A', date: '2026-10-29', time: '09:10:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
+
+  // --- Dữ liệu cũ ---
+  { id: 'EVT-001', tenantId: 'COMPANY_A', date: '2026-10-28', time: '10:15:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'UNRESOLVED' },
+  { id: 'EVT-002', tenantId: 'COMPANY_A', date: '2026-10-28', time: '09:30:00', vehicle: '51D-987.65', driver: 'Trần Thị B', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-003', tenantId: 'COMPANY_A', date: '2026-10-27', time: '14:20:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
+
+  // --- COMPANY_B ---
+  { id: 'EVT-101', tenantId: 'COMPANY_B', date: todayStr, time: '14:20:00', vehicle: '51F-888.11', driver: 'Phạm Văn D', type: 'Ngáp liên tục', severity: 'LOW', status: 'UNRESOLVED' },
+  { id: 'EVT-102', tenantId: 'COMPANY_B', date: todayStr, time: '11:15:00', vehicle: '51G-999.22', driver: 'Hoàng Thị E', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
+
+  // --- COMPANY_C ---
+  { id: 'EVT-201', tenantId: 'COMPANY_C', date: todayStr, time: '09:45:00', vehicle: '29A-111.11', driver: 'Vũ Thị H', type: 'Chớp mắt chậm', severity: 'LOW', status: 'UNRESOLVED' },
+];
+
+export default function Analytics() {
+  const { language, t } = useLanguage();
+  // Trang dùng dữ liệu mẫu; lưu các dữ liệu đã xử lý theo doanh nghiệp trên trình duyệt.
+  const resolutionKey = `analytics_resolved_events:${localStorage.getItem('tenantId') || 'default'}`;
+  const [resolvedEvents, setResolvedEvents] = useState<string[]>(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(resolutionKey) || '[]');
+      return Array.isArray(saved) ? saved.filter((item): item is string => typeof item === 'string') : [];
+    } catch { return []; }
+  });
+  const [pendingEvent, setPendingEvent] = useState<(typeof RAW_EVENTS)[number] | null>(null);
+  const [resolutionError, setResolutionError] = useState('');
+  const [selectedDate, setSelectedDate] = useState(todayStr);
+  const [isExporting, setIsExporting] = useState(false);
+  const [isReportModalOpen, setIsReportModalOpen] = useState(false);
+
+  const tenantName = localStorage.getItem('tenantName') || 'Công ty TNHH Vận tải DriveLinker';
+  const tenantId = localStorage.getItem('tenantId') || 'COMPANY_A';
+  const userName = localStorage.getItem('username') || localStorage.getItem('userName') || 'Quản trị viên vận hành';
+
+  const [backendEvents, setBackendEvents] = useState<RawEventItem[] | null>(null);
+
+  // Đồng bộ sự kiện vi phạm và KPI từ Backend API
+  useEffect(() => {
+    const fetchAnalytics = async () => {
+      try {
+        const token = localStorage.getItem('token');
+        if (token) {
+          const res = await analyticsService.getEvents({ date: selectedDate });
+          const list = res?.data || res;
+          if (Array.isArray(list) && list.length > 0) {
+            const mapped: RawEventItem[] = list.map((item: any) => ({
+              id: item.id ? String(item.id) : (item.eventId || ''),
+              tenantId,
+              date: item.timestamp ? item.timestamp.split('T')[0] : selectedDate,
+              time: item.timestamp ? new Date(item.timestamp).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '12:00:00',
+              vehicle: item.plateNumber || (item.vehicle ? item.vehicle.licensePlate : 'Xe hệ thống'),
+              driver: item.driver || 'Tài xế vận hành',
+              type: item.alertType === 'DROWSINESS' ? 'Ngủ gật / Nhắm mắt' : item.alertType === 'YAWN' ? 'Ngáp liên tục' : (item.alertType || 'Cảnh báo an toàn'),
+              severity: (item.severity === 'CRITICAL' || item.severity === 'DANGER' || item.severity === 'HIGH' ? 'HIGH' : item.severity === 'WARNING' || item.severity === 'MEDIUM' ? 'MEDIUM' : 'LOW') as 'HIGH' | 'MEDIUM' | 'LOW',
+              status: item.status === 'RESOLVED' ? 'RESOLVED' : 'UNRESOLVED'
+            }));
+            setBackendEvents(mapped);
+          }
+        }
+      } catch (err) {
+        console.warn('Backend analytics sync fallback:', err);
+      }
+    };
+
+    fetchAnalytics();
+  }, [selectedDate, tenantId]);
+
+  const handlePrintReport = () => {
+    const originalTitle = document.title;
+    const safeDate = selectedDate ? selectedDate.replace(/-/g, '') : 'ALL';
+    document.title = `BaoCao_AnToan_DriveLinker_${safeDate}`;
+    window.print();
+    setTimeout(() => {
+      document.title = originalTitle;
+    }, 1000);
+  };
+
+  // Các bộ lọc dùng chung cho bảng, thống kê, biểu đồ và dữ liệu xuất báo cáo.
+  const [plateSearch, setPlateSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+
+  const getEventTypeName = (type: string) => {
+    if (type === 'Nhắm mắt kéo dài' || type === 'Ngủ gật / Nhắm mắt') return t('analytics.typeDrowsy');
+    if (type === 'Ngáp liên tục') return t('analytics.typeYawn');
+    if (type === 'Mất tập trung') return t('analytics.typeDistracted');
+    if (type === 'Vượt tốc độ') return t('analytics.typeSpeeding');
+    return type;
+  };
+
+  // Chế độ hiển thị biểu đồ: 'burn' (Sơ đồ Burndown) hoặc 'bar' (Biểu đồ Cột)
+  const [chartMode, setChartMode] = useState<'burn' | 'bar'>('burn');
+  const [hoveredSlot, setHoveredSlot] = useState<number | null>(null);
+
+  // Áp dụng cùng bộ lọc cho bảng, thống kê, biểu đồ và CSV (Lọc sự kiện theo ngày, biển số, loại cảnh báo và trạng thái xử lý)
+  const filteredEvents = useMemo(() => {
+    const sourceEvents = backendEvents && backendEvents.length > 0
+      ? backendEvents
+      : RAW_EVENTS.filter(e => !e.tenantId || e.tenantId === tenantId);
+
+    // Ghép trạng thái đã lưu trước khi lọc để bảng, thống kê và CSV dùng cùng kết quả.
+    return sourceEvents
+      .map(event => resolvedEvents.includes(`${event.date}:${event.id}`)
+        ? { ...event, status: 'RESOLVED' as const }
+        : event)
+      .filter(event =>
+        (!selectedDate || event.date === selectedDate) &&
+        (!plateSearch.trim() || matchesPlate(event.vehicle, plateSearch)) &&
+        (typeFilter === 'ALL' || event.type === typeFilter) &&
+        (statusFilter === 'ALL' || event.status === statusFilter)
+      );
+  }, [selectedDate, plateSearch, typeFilter, statusFilter, resolvedEvents, backendEvents, tenantId]);
+
+  // Chỉ lưu khi người dùng chọn OK; hộp thoại này không gửi thông báo tới tài xế.
+  const confirmResolution = async () => {
+    if (!pendingEvent) return;
+    const key = `${pendingEvent.date}:${pendingEvent.id}`;
+    const next = resolvedEvents.includes(key) ? resolvedEvents : [...resolvedEvents, key];
+    try {
+      localStorage.setItem(resolutionKey, JSON.stringify(next));
+      setResolvedEvents(next);
+
+      // Đồng bộ giải quyết sự cố lên Backend API nếu có token và ID cảnh báo dạng số
+      const token = localStorage.getItem('token');
+      if (token && /^\d+$/.test(String(pendingEvent.id))) {
+        await alertService.resolveAlert(
+          pendingEvent.id,
+          'RESOLVED',
+          'Nhân viên giám sát xác nhận xử lý vi phạm qua màn hình phân tích'
+        );
+      }
+
+      setResolutionError('');
+      setPendingEvent(null);
+    } catch {
+      setResolutionError(language === 'vi' ? 'Không thể lưu trạng thái. Vui lòng thử lại.' : 'Could not save the status. Please try again.');
+    }
+  };
+
+  /**
+   * Thống kê KPI tổng quan
+   */
+  const stats = useMemo(() => {
+    const total = filteredEvents.length;
+    const unresolved = filteredEvents.filter(e => e.status === 'UNRESOLVED').length;
+    const resolved = total - unresolved;
+    const resolveRate = total > 0 ? Math.round((resolved / total) * 100) : 100;
+
+    const highRiskCount = filteredEvents.filter(e => e.severity === 'HIGH').length;
+    const safetyScore = Math.max(0, 100 - (highRiskCount * 10) - ((total - highRiskCount) * 2));
+
+    return { total, unresolved, resolved, resolveRate, safetyScore, highRiskCount };
+  }, [filteredEvents]);
+
+  /**
+   * 8 Khung giờ chuẩn hóa trong ngày phục vụ tính toán Sơ đồ Burndown & Bar Chart
+   */
+  const burnSlotsConfig = [
+    { label: '06:00', start: 6, end: 8, ideal: 12, actual: 12, defaultCount: 2, defaultHigh: 0, defaultMed: 1, defaultLow: 1 },
+    { label: '08:00', start: 8, end: 10, ideal: 10.3, actual: 11, defaultCount: 3, defaultHigh: 1, defaultMed: 2, defaultLow: 0 },
+    { label: '10:00', start: 10, end: 12, ideal: 8.6, actual: 8, defaultCount: 2, defaultHigh: 0, defaultMed: 1, defaultLow: 1 },
+    { label: '12:00', start: 12, end: 14, ideal: 6.9, actual: 6, defaultCount: 1, defaultHigh: 0, defaultMed: 0, defaultLow: 1 },
+    { label: '14:00', start: 14, end: 16, ideal: 5.1, actual: 7, defaultCount: 4, defaultHigh: 2, defaultMed: 1, defaultLow: 1 }, // Đỉnh điểm buồn ngủ ca chiều
+    { label: '16:00', start: 16, end: 18, ideal: 3.4, actual: 4, defaultCount: 2, defaultHigh: 0, defaultMed: 2, defaultLow: 0 },
+    { label: '18:00', start: 18, end: 20, ideal: 1.7, actual: 2, defaultCount: 1, defaultHigh: 0, defaultMed: 1, defaultLow: 0 },
+    { label: '20:00', start: 20, end: 22, ideal: 0, actual: 1, defaultCount: 1, defaultHigh: 0, defaultMed: 0, defaultLow: 1 },
+  ];
+  // Biểu đồ cột chia cả ngày thành các khoảng 3 giờ; burndown giữ cấu hình mẫu.
+  const timeSlotsConfig = chartMode === 'burn' ? burnSlotsConfig : Array.from({ length: 8 }, (_, i) => ({
+    label: `${String(i * 3).padStart(2, '0')}:00`, start: i * 3, end: (i + 1) * 3,
+    ideal: 0, actual: 0, defaultCount: 0, defaultHigh: 0, defaultMed: 0, defaultLow: 0,
+  }));
+
+  // Tọa độ hình học và dữ liệu phân bổ trên SVG
+  const chartPoints = useMemo(() => {
+    return timeSlotsConfig.map((slot, i) => {
+      const x = 55 + (i / 7) * 545; // Trục X từ 55px đến 600px
+
+      // Lọc các sự kiện phát sinh trong khung giờ này
+      const slotEvents = filteredEvents.filter(e => {
+        const hour = parseInt(e.time.split(':')[0], 10);
+        return hour >= slot.start && hour < slot.end;
+      });
+
+      // Chỉ burndown dùng số liệu mặc định khi khoảng giờ không có sự kiện.
+      const count = chartMode === 'burn' && slotEvents.length === 0 ? slot.defaultCount : slotEvents.length;
+      const high = chartMode === 'burn' && slotEvents.length === 0 ? slot.defaultHigh : slotEvents.filter(e => e.severity === 'HIGH').length;
+      const med = chartMode === 'burn' && slotEvents.length === 0 ? slot.defaultMed : slotEvents.filter(e => e.severity === 'MEDIUM').length;
+      const low = chartMode === 'burn' && slotEvents.length === 0 ? slot.defaultLow : slotEvents.filter(e => e.severity === 'LOW').length;
+
+      // Tính tọa độ Y: thang giá trị từ 0 đến 12 (155px chiều cao biểu đồ)
+      const yActual = 20 + ((12 - slot.actual) / 12) * 155;
+      const yIdeal = 20 + ((12 - slot.ideal) / 12) * 155;
+
+      return {
+        ...slot,
+        x,
+        yActual,
+        yIdeal,
+        count,
+        high,
+        med,
+        low,
+      };
+    });
+  }, [filteredEvents, chartMode]);
+
+  // Giữ mẫu số tối thiểu là 1 khi không có sự kiện và tìm khoảng có nhiều sự kiện nhất.
+  const chartMax = Math.max(1, ...chartPoints.map(point => point.count));
+  const peakSlot = chartPoints.reduce((best, point) => point.count > best.count ? point : best, chartPoints[0]);
+
+  // Đường vẽ SVG Burndown Line & Area
+  const { burnLinePath, burnAreaPath } = useMemo(() => {
+    if (!chartPoints.length) return { burnLinePath: '', burnAreaPath: '' };
+
+    const first = chartPoints[0];
+    const last = chartPoints[chartPoints.length - 1];
+
+    const lineCommands = chartPoints.map((pt, idx) => (idx === 0 ? `M ${pt.x} ${pt.yActual}` : `L ${pt.x} ${pt.yActual}`)).join(' ');
+    const areaCommands = `${lineCommands} L ${last.x} 175 L ${first.x} 175 Z`;
+
+    return { burnLinePath: lineCommands, burnAreaPath: areaCommands };
+  }, [chartPoints]);
+
+  /**
+   * Kết xuất báo cáo CSV
+   */
+  const handleExportCSV = async () => {
+    setIsExporting(true);
+
+    try {
+      const token = localStorage.getItem('token');
+      if (token) {
+        const downloadUrl = analyticsService.getExportCsvUrl(selectedDate);
+        const res = await axiosClient.get(downloadUrl, { responseType: 'blob' });
+        const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' });
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.setAttribute("download", `BaoCao_VanHanh_${selectedDate || 'ALL'}_${Date.now()}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(url);
+        setIsExporting(false);
+        return;
+      }
+    } catch (apiErr) {
+      console.warn('API Export CSV không khả dụng, sử dụng bộ xuất CSV cục bộ:', apiErr);
+    }
+
+    setTimeout(() => {
+      const headers = [t('analytics.colId'), 'Date', t('analytics.colTime'), t('analytics.colVehicle'), t('analytics.colDriver'), t('analytics.colType'), t('analytics.colSeverity'), t('analytics.colStatus')];
+      // Bao từng ô và nhân đôi dấu ngoặc kép để dấu phẩy hoặc dấu nháy không làm lệch cột CSV.
+      const csvCell = (value: string) => `"${value.replace(/"/g, '""')}"`;
+      const csvRows = [headers.map(csvCell).join(',')];
+
+      filteredEvents.forEach(e => {
+        csvRows.push([e.id, e.date, e.time, e.vehicle, e.driver, e.type, e.severity, e.status].map(csvCell).join(','));
+      });
+
+      const csvContent = "data:text/csv;charset=utf-8,﻿" + csvRows.join('\n');
+      // Chỉ mã hóa phần nội dung để ký tự đặc biệt không phá vỡ data URI.
+      const encodedUri = 'data:text/csv;charset=utf-8,' + encodeURIComponent(csvContent.slice('data:text/csv;charset=utf-8,'.length));
+      const link = document.createElement("a");
+      link.setAttribute("href", encodedUri);
+      link.setAttribute("download", `BaoCao_VanHanh_${selectedDate || 'ALL'}_${Date.now()}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      setIsExporting(false);
+    }, 800);
+  };
+
+  return (
+    <div className="flex-1 overflow-auto bg-[#F8FAFC]">
+
+      {/* KHU VỰC 1: HEADER & CÔNG CỤ BỘ LỌC */}
+      <div className="px-6 pt-5 pb-3">
+        <div className="flex items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">
+          <span className="hover:text-slate-800 cursor-pointer transition-colors">{t('analytics.breadcrumbMenu')}</span>
+          <ChevronRight className="w-3 h-3 mx-2" />
+          <span className="text-sky-600 cursor-pointer">{t('nav.analytics')}</span>
+        </div>
+
+        <div className="flex items-end justify-between">
+          <div>
+            <h2 className="text-2xl font-bold text-slate-800 leading-tight">{t('analytics.title')}</h2>
+            <p className="text-xs text-slate-500 mt-1">{t('analytics.subtitle')}</p>
+          </div>
+
+          <div className="flex items-center gap-3">
+            {/* Bộ chọn ngày (Date Picker) */}
+            <div className="relative">
+              <input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                aria-label={language === 'vi' ? 'Chọn ngày' : 'Select date'}
+                className="peer px-4 py-2 bg-white border border-slate-200 rounded-lg text-sm text-transparent font-bold focus:text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#0EA5E9] focus:border-transparent transition-all shadow-sm cursor-pointer"
+              />
+              <span aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-sm text-slate-700 font-bold peer-focus:opacity-0">
+                {selectedDate ? `${selectedDate.slice(8, 10)}-${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(selectedDate.slice(5, 7)) - 1]}-${selectedDate.slice(2, 4)}` : 'dd-mmm-yy'}
+              </span>
+            </div>
+
+            {/* Nút xuất báo cáo */}
+            <button
+              onClick={() => setIsReportModalOpen(true)}
+              className="bg-[#0EA5E9] text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 hover:bg-sky-600 transition-all shadow-sm cursor-pointer"
+            >
+              <FileText className="w-4 h-4" />
+              <span>{t('analytics.exportReport') || t('analytics.exportCsv') || 'Xuất Báo Cáo'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* KHU VỰC 2: THẺ THỐNG KÊ (KPI CARDS) */}
+      <div className="px-6 grid grid-cols-4 gap-4 mb-6">
+        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between transition-all hover:shadow-md">
+          <div className="flex justify-between items-start mb-2">
+            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t('analytics.totalViolations')}</p>
+            <Activity className="w-4 h-4 text-sky-500" />
+          </div>
+          <h3 className="text-3xl font-bold text-slate-800">{stats.total}</h3>
+        </div>
+
+        <div className="bg-rose-50 p-5 rounded-xl border border-rose-100 shadow-sm flex flex-col justify-between transition-all hover:shadow-md">
+          <div className="flex justify-between items-start mb-2">
+            <p className="text-[10px] font-bold text-rose-500 uppercase tracking-wider">{t('tracking.kpiDrowsyAlert')}</p>
+            <AlertTriangle className="w-4 h-4 text-rose-500" />
+          </div>
+          <h3 className="text-3xl font-bold text-rose-600">{stats.highRiskCount}</h3>
+        </div>
+
+        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between transition-all hover:shadow-md">
+          <div className="flex justify-between items-start mb-2">
+            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t('analytics.resolved')}</p>
+            <ShieldCheck className="w-4 h-4 text-emerald-500" />
+          </div>
+          <h3 className="text-3xl font-bold text-slate-800">{stats.resolveRate}%</h3>
+        </div>
+
+        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between transition-all hover:shadow-md">
+          <div className="flex justify-between items-start mb-2">
+            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t('analytics.safetyScore')}</p>
+            <ShieldCheck className="w-4 h-4 text-indigo-500" />
+          </div>
+          <h3 className="text-3xl font-bold text-slate-800">{stats.safetyScore} <span className="text-sm font-medium text-slate-500">/ 100</span></h3>
+        </div>
+      </div>
+
+      {/* KHU VỰC 3: BIỂU ĐỒ TRỰC QUAN (CHARTS) */}
+      <div className="px-6 flex gap-4 mb-6">
+        {/* KHU VỰC 3A: SƠ ĐỒ PHÂN PHỐI & BURNDOWN CHART THEO THỜI GIAN */}
+        <div className="flex-[2] bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 flex flex-col justify-between min-h-[350px]">
+          {/* Header biểu đồ & Nút chuyển chế độ (Burndown vs Bar Chart) */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-sky-500/10 text-sky-600 flex items-center justify-center border border-sky-500/20">
+                {chartMode === 'burn' ? (
+                  <TrendingDown className="w-4 h-4 text-sky-600" />
+                ) : (
+                  <BarChart3 className="w-4 h-4 text-sky-600" />
+                )}
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                  {t('analytics.distributionTitle')}
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-600 border border-sky-200/80 font-mono">
+                    {chartMode === 'burn' ? 'BURNDOWN SLA' : 'HOURLY BAR'}
+                  </span>
+                </h3>
+                <p className="text-[11px] text-slate-400 font-medium">
+                  {chartMode === 'burn'
+                    ? t('analytics.burndownSubtitle')
+                    : t('analytics.barSubtitle')}
+                </p>
+              </div>
+            </div>
+
+            {/* Bộ chuyển đổi chế độ biểu đồ */}
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/80">
+              <button
+                type="button"
+                onClick={() => setChartMode('burn')}
+                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                  chartMode === 'burn'
+                    ? 'bg-white text-sky-700 shadow-xs border border-slate-200/60'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <TrendingDown className="w-3.5 h-3.5 text-sky-500" />
+                <span>{t('analytics.burndownMode')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setChartMode('bar')}
+                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                  chartMode === 'bar'
+                    ? 'bg-white text-sky-700 shadow-xs border border-slate-200/60'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5 text-indigo-500" />
+                <span>{t('analytics.barMode')}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Thanh chỉ số nhanh & Chú thích (Legend) */}
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-3 bg-slate-50/70 p-2.5 rounded-xl border border-slate-100 text-xs">
+            <div className="flex items-center gap-3">
+              <span className="flex items-center gap-1.5 font-semibold text-slate-600">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 shadow-xs shadow-emerald-500/50" />
+                <span>{t('analytics.resolvePerformance')}:</span>
+                <strong className="text-emerald-700 font-bold">{stats.resolveRate}% {t('analytics.completed')}</strong>
+              </span>
+              <span className="hidden md:inline-block text-slate-300">|</span>
+              <span className="hidden md:flex items-center gap-1.5 font-semibold text-slate-600">
+                <Flame className="w-3.5 h-3.5 text-rose-500" />
+                <span>{t('analytics.peakRisk')}:</span>
+                <span className="text-rose-600 font-bold bg-rose-50 border border-rose-200/60 px-1.5 py-0.5 rounded text-[11px]">{peakSlot.count ? `${peakSlot.label} - ${String(peakSlot.end).padStart(2, '0')}:00` : '—'}</span>
+              </span>
+            </div>
+
+            {/* Chú giải tương ứng theo chế độ */}
+            <div className="flex items-center gap-3 text-[11px] font-semibold text-slate-500">
+              {chartMode === 'burn' ? (
+                <>
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-4 h-0.5 border-b-2 border-dashed border-slate-400 inline-block" />
+                    <span>{t('analytics.slaTarget')}</span>
+                  </span>
+                  <span className="flex items-center gap-1.5 text-sky-700">
+                    <span className="w-2.5 h-2.5 rounded-full bg-sky-500 inline-block" />
+                    <span>{t('analytics.pendingIssues')}</span>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="flex items-center gap-1.5 text-rose-600">
+                    <span className="w-2 h-2 rounded-full bg-rose-500" />
+                    <span>{t('analytics.highRisk')}</span>
+                  </span>
+                  <span className="flex items-center gap-1.5 text-sky-600">
+                    <span className="w-2 h-2 rounded-full bg-sky-500" />
+                    <span>{t('analytics.medLowRisk')}</span>
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Vùng vẽ đồ thị SVG linh hoạt & sắc nét */}
+          <div className="relative w-full h-[220px] select-none">
+            <svg
+              viewBox="0 0 640 210"
+              className="w-full h-full overflow-visible"
+              preserveAspectRatio="none"
+            >
+              <defs>
+                {/* Gradient nền diện tích của Burndown */}
+                <linearGradient id="burnAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#0EA5E9" stopOpacity="0.25" />
+                  <stop offset="60%" stopColor="#0EA5E9" stopOpacity="0.08" />
+                  <stop offset="100%" stopColor="#0EA5E9" stopOpacity="0.0" />
+                </linearGradient>
+
+                {/* Gradient cho cột Bar Chart tiêu chuẩn */}
+                <linearGradient id="barSkyGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#38BDF8" />
+                  <stop offset="100%" stopColor="#0284C7" />
+                </linearGradient>
+
+                {/* Gradient cho cột Bar Chart nguy cơ cao */}
+                <linearGradient id="barRoseGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#FB7185" />
+                  <stop offset="100%" stopColor="#E11D48" />
+                </linearGradient>
+              </defs>
+
+              {/* Burndown dùng thang cố định; biểu đồ cột dùng giá trị lớn nhất hiện có. */}
+              {[1, 0.75, 0.5, 0.25, 0].map((fraction, idx) => {
+                const val = Number((fraction * (chartMode === 'burn' ? 12 : chartMax)).toFixed(2));
+                const y = 20 + (1 - fraction) * 155;
+                return (
+                  <g key={idx}>
+                    <line
+                      x1="40"
+                      y1={y}
+                      x2="615"
+                      y2={y}
+                      stroke="#F1F5F9"
+                      strokeWidth="1"
+                      strokeDasharray={val === 0 ? "none" : "3 3"}
+                    />
+                    <text
+                      x="32"
+                      y={y + 3.5}
+                      textAnchor="end"
+                      className="text-[10px] fill-slate-400 font-mono font-medium"
+                    >
+                      {val}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* TRƯỜNG HỢP 1: SƠ ĐỒ BURNDOWN (BURN CHART) */}
+              {chartMode === 'burn' && (
+                <>
+                  {/* Đường chuẩn mục tiêu lý tưởng (Ideal Burndown Baseline) */}
+                  <line
+                    x1="55"
+                    y1={20 + ((12 - 12) / 12) * 155}
+                    x2="600"
+                    y2={20 + ((12 - 0) / 12) * 155}
+                    stroke="#94A3B8"
+                    strokeWidth="2"
+                    strokeDasharray="5 5"
+                  />
+
+                  {/* Vùng diện tích Gradient thực tế (Actual Burndown Area) */}
+                  <path
+                    d={burnAreaPath}
+                    fill="url(#burnAreaGrad)"
+                    className="transition-all duration-700"
+                  />
+
+                  {/* Đường nối thực tế (Actual Burndown Line) */}
+                  <path
+                    d={burnLinePath}
+                    fill="none"
+                    stroke="#0284C7"
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="transition-all duration-700 drop-shadow-sm"
+                  />
+
+                  {/* Các điểm mốc thời gian (Nodes) */}
+                  {chartPoints.map((pt, idx) => (
+                    <g
+                      key={idx}
+                      className="cursor-pointer"
+                      onMouseEnter={() => setHoveredSlot(idx)}
+                      onMouseLeave={() => setHoveredSlot(null)}
+                    >
+                      {hoveredSlot === idx && (
+                        <>
+                          <line x1={pt.x} y1="20" x2={pt.x} y2="175" stroke="#CBD5E1" strokeWidth="1" strokeDasharray="2 2" />
+                          <circle cx={pt.x} cy={pt.yActual} r="12" className="fill-sky-500/20 animate-ping" />
+                        </>
+                      )}
+                      <circle
+                        cx={pt.x}
+                        cy={pt.yActual}
+                        r={hoveredSlot === idx ? 6 : 4}
+                        className="fill-white stroke-sky-600 stroke-[3] transition-all drop-shadow-sm"
+                      />
+                    </g>
+                  ))}
+                </>
+              )}
+
+              {/* TRƯỜNG HỢP 2: BIỂU ĐỒ CỘT (BAR CHART) */}
+              {chartMode === 'bar' && (
+                <>{/* Các cột dữ liệu theo khung giờ */}
+                  {chartPoints.map((pt, idx) => {
+                    const barHeight = (pt.count / chartMax) * 155;
+                    const barY = 175 - barHeight;
+                    const isHighRisk = pt.high > 0;
+
+                    return (
+                      <g
+                        key={idx}
+                        className="cursor-pointer"
+                        onMouseEnter={() => setHoveredSlot(idx)}
+                        onMouseLeave={() => setHoveredSlot(null)}
+                      >
+                        {/* Ray trượt nền mờ */}
+                        <rect
+                          x={pt.x - 17}
+                          y="20"
+                          width="34"
+                          height="155"
+                          rx="6"
+                          className="fill-slate-50/80 hover:fill-slate-100 transition-colors"
+                        />
+
+                        {/* Cột dữ liệu chính */}
+                        <rect
+                          x={pt.x - 17}
+                          y={barY}
+                          width="34"
+                          height={barHeight}
+                          rx="6"
+                          fill={isHighRisk ? 'url(#barRoseGrad)' : 'url(#barSkyGrad)'}
+                          className="transition-all duration-500 hover:brightness-110 drop-shadow-xs"
+                        />
+
+                        {/* Số đếm trên đầu cột */}
+                        <text
+                          x={pt.x}
+                          y={barY - 6}
+                          textAnchor="middle"
+                          className="text-[11px] font-mono font-extrabold fill-slate-700"
+                        >
+                          {pt.count}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </>
+              )}
+
+              {/* Nhãn trục thời gian X */}
+              {chartPoints.map((pt, idx) => (
+                <text
+                  key={idx}
+                  x={pt.x}
+                  y="196"
+                  textAnchor="middle"
+                  className={`text-[11px] font-mono font-bold transition-colors ${
+                    hoveredSlot === idx ? 'fill-sky-600 font-extrabold' : 'fill-slate-500'
+                  }`}
+                >
+                  {pt.label}
+                </text>
+              ))}
+            </svg>
+
+            {/* Tooltip nổi bật khi người dùng rê chuột qua mốc thời gian */}
+            {hoveredSlot !== null && chartPoints[hoveredSlot] && (
+              <div
+                className="absolute z-20 pointer-events-none bg-slate-900/95 text-white px-3.5 py-2.5 rounded-xl text-xs shadow-xl border border-slate-700 backdrop-blur-sm -translate-x-1/2 transition-all duration-150 animate-in fade-in-50 zoom-in-95"
+                style={{
+                  left: `${(chartPoints[hoveredSlot].x / 640) * 100}%`,
+                  top: '10px',
+                }}
+              >
+                <div className="flex items-center gap-2 border-b border-slate-700/80 pb-1 mb-1.5">
+                  <span className="font-bold text-sky-400 font-mono">
+                    {t('analytics.timeFrame')}: {chartPoints[hoveredSlot].label} - {chartPoints[hoveredSlot].end}:00
+                  </span>
+                </div>
+                {chartMode === 'burn' ? (
+                  <div className="space-y-1 text-[11px]">
+                    <p className="flex justify-between gap-4">
+                      <span className="text-slate-300">{t('analytics.actualPending')}:</span>
+                      <strong className="text-amber-400 font-mono">{chartPoints[hoveredSlot].actual} {t('analytics.casesCount')}</strong>
+                    </p>
+                    <p className="flex justify-between gap-4">
+                      <span className="text-slate-400">{t('analytics.idealSla')}:</span>
+                      <span className="text-slate-300 font-mono">{chartPoints[hoveredSlot].ideal} {t('analytics.casesCount')}</span>
+                    </p>
+                    <p className="text-[10px] text-emerald-400 pt-0.5">
+                      {t('analytics.resolvedShift', { count: chartPoints[hoveredSlot].count })}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-1 text-[11px]">
+                    <p className="flex justify-between gap-4">
+                      <span className="text-slate-300">{t('analytics.totalDetected')}:</span>
+                      <strong className="text-sky-400 font-mono">{chartPoints[hoveredSlot].count} {t('analytics.casesCount')}</strong>
+                    </p>
+                    <p className="flex justify-between gap-4">
+                      <span className="text-rose-300">{t('analytics.highRiskLabel')}:</span>
+                      <strong className="text-rose-400 font-mono">{chartPoints[hoveredSlot].high}</strong>
+                    </p>
+                    <p className="flex justify-between gap-4">
+                      <span className="text-slate-400">{t('analytics.medReminder')}:</span>
+                      <span className="text-slate-300 font-mono">{chartPoints[hoveredSlot].med + chartPoints[hoveredSlot].low}</span>
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* KHU VỰC 3B: PHÂN LOẠI VI PHẠM (PIE / BREAKDOWN) */}
+        <div className="flex-[1] bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-col">
+          <div className="flex justify-between items-center mb-6">
+            <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+              <PieChart className="w-4 h-4 text-rose-500" /> {t('analytics.classificationTitle')}
+            </h3>
+            <span className="text-[10px] bg-slate-100 text-slate-500 font-bold px-2 py-1 rounded">{stats.total} {t('analytics.casesCount')}</span>
+          </div>
+
+          <div className="flex-1 space-y-5">
+            {[
+              { label: t('analytics.typeDrowsy'), type: 'Nhắm mắt kéo dài', color: 'bg-rose-500' },
+              { label: t('analytics.typeYawn'), type: 'Ngáp liên tục', color: 'bg-amber-500' },
+              { label: t('analytics.typeDistracted'), type: 'Mất tập trung', color: 'bg-sky-500' },
+              { label: t('analytics.typeSpeeding'), type: 'Vượt tốc độ', color: 'bg-indigo-500' }
+            ].map((item, i) => {
+              const count = filteredEvents.filter(e => e.type === item.type).length;
+              const percentage = stats.total > 0 ? Math.round((count / stats.total) * 100) : 0;
+
+              return (
+                <div key={i}>
+                  <div className="flex justify-between text-[11px] font-bold mb-1.5 text-slate-600">
+                    <span className="flex items-center gap-1.5">
+                      <div className={`w-2 h-2 rounded-full ${item.color}`}></div>
+                      {item.label}
+                    </span>
+                    <span>{percentage}%</span>
+                  </div>
+                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div className={`${item.color} h-full transition-all duration-1000`} style={{ width: `${percentage}%` }}></div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* KHU VỰC 4: BẢNG DỮ LIỆU CHI TIẾT (DATA TABLE) */}
+      <div className="px-6 pb-6">
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+          <div className="p-4 border-b border-slate-100 bg-slate-50">
+            <h3 className="text-sm font-bold text-slate-800">{t('analytics.historyTableTitle')}</h3>
+            {/* Các điều khiển này cập nhật cùng tập sự kiện đang được hiển thị và xuất. */}
+            <div className="mt-3 flex flex-wrap gap-2">
+              <input aria-label={language === 'vi' ? 'Tìm biển số' : 'Search plate'} value={plateSearch} onChange={e => setPlateSearch(e.target.value)} placeholder={language === 'vi' ? 'Tìm biển số' : 'Search plate'} className="rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+              <select aria-label={language === 'vi' ? 'Loại cảnh báo' : 'Alert type'} value={typeFilter} onChange={e => setTypeFilter(e.target.value)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs">
+                <option value="ALL">{language === 'vi' ? 'Tất cả cảnh báo' : 'All alerts'}</option>
+                {['Nhắm mắt kéo dài', 'Ngáp liên tục', 'Mất tập trung', 'Vượt tốc độ'].map(type => <option key={type} value={type}>{getEventTypeName(type)}</option>)}
+              </select>
+              <select aria-label={language === 'vi' ? 'Trạng thái xử lý' : 'Resolution status'} value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs">
+                <option value="ALL">{language === 'vi' ? 'Tất cả trạng thái' : 'All statuses'}</option>
+                <option value="RESOLVED">{t('analytics.resolved')}</option>
+                <option value="UNRESOLVED">{t('analytics.unresolved')}</option>
+              </select>
+            </div>
+          </div>
+          <div className="flex-1 overflow-auto max-h-[400px]">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead className="bg-slate-50/80 text-[10px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-100 sticky top-0 backdrop-blur-sm">
+                <tr>
+                  <th className="p-4">{t('analytics.colTime')}</th>
+                  <th className="p-4">{t('analytics.colVehicle')}</th>
+                  <th className="p-4">{t('analytics.colDriver')}</th>
+                  <th className="p-4">{t('analytics.colType')}</th>
+                  <th className="p-4 text-center">{t('analytics.colStatus')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-50">
+                {filteredEvents.map(e => (
+                  <tr key={e.id} className="hover:bg-slate-50 transition-colors">
+                    <td className="p-4 text-slate-600 font-medium">
+                      {e.date} <span className="text-slate-400 ml-1">{e.time}</span>
+                    </td>
+                    <td className="p-4 font-bold text-slate-800">{e.vehicle}</td>
+                    <td className="p-4 text-slate-600">{e.driver}</td>
+                    <td className="p-4">
+                      <span className="font-bold text-slate-700">{getEventTypeName(e.type)}</span>
+                      <span className={`ml-2 text-[9px] px-1.5 py-0.5 rounded border font-bold ${e.severity === 'HIGH' ? 'border-rose-200 text-rose-600 bg-rose-50' :
+                        e.severity === 'MEDIUM' ? 'border-amber-200 text-amber-600 bg-amber-50' :
+                          'border-sky-200 text-sky-600 bg-sky-50'
+                        }`}>
+                        {e.severity}
+                      </span>
+                    </td>
+                    {/* chức năng " Chưa xử lý " */}
+                    <td className="p-4 text-center">
+                      {e.status === 'RESOLVED' ? <span className="inline-flex px-2 py-1 text-[10px] font-bold rounded-full bg-emerald-100 text-emerald-700">{t('analytics.resolved')}</span> : <button type="button" onClick={() => { setResolutionError(''); setPendingEvent(e); }} aria-label={`${t('analytics.unresolved')}: ${e.id}`} className="inline-flex px-2 py-1 text-[10px] font-bold rounded-full bg-amber-100 text-amber-700 hover:bg-amber-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600">{t('analytics.unresolved')}</button>}
+                    </td>
+                  </tr>
+                ))}
+
+                {/* Trạng thái rỗng (Empty State) khi bộ lọc không có kết quả */}
+                {filteredEvents.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="p-12 text-center">
+                      <FileText className="w-10 h-10 text-slate-200 mx-auto mb-3" />
+                      <p className="text-slate-500 text-sm font-medium">{t('analytics.emptyDate', { date: selectedDate || '---' })}</p>
+                      <p className="text-xs text-slate-400 mt-1">{t('analytics.emptyDatePrompt')}</p>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      {/* Hộp xác nhận xử lý */}
+      {pendingEvent && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onKeyDown={event => { if (event.key === 'Escape') { setPendingEvent(null); setResolutionError(''); } }}>
+        <section role="dialog" aria-modal="true" aria-labelledby="resolution-title" className="w-full max-w-sm rounded-xl bg-white p-6 shadow-xl">
+          <h3 id="resolution-title" className="text-lg font-semibold text-slate-900">Đã xử lý &amp; nhắc nhở tài xế</h3>
+          {resolutionError && <p role="alert" className="mt-3 text-sm text-red-700">{resolutionError}</p>}
+          <div className="mt-6 flex justify-end gap-3"><button type="button" onClick={() => { setPendingEvent(null); setResolutionError(''); }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancel</button><button type="button" onClick={confirmResolution} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">OK</button></div>
+        </section>
+      </div>}
+
+      {/* =========================================================================
+          MODAL XUẤT BÁO CÁO CHUYÊN NGHIỆP & IN / XUẤT PDF CHUẨN DOANH NGHIỆP
+          ========================================================================= */}
+      {isReportModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto animate-in fade-in duration-200">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
+            {/* Header thanh công cụ (Ẩn khi in ấn) */}
+            <div className="no-print p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-sky-50 text-sky-600 rounded-xl">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    {language === 'vi' ? 'Xem trước Báo cáo Vận hành & An toàn' : 'Fleet Safety & Operational Report Preview'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {language === 'vi' ? 'Định dạng chuẩn doanh nghiệp, hỗ trợ in ấn hoặc xuất file PDF' : 'Standard enterprise format, ready for print and PDF export'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportCSV}
+                  disabled={isExporting}
+                  className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold rounded-xl border border-slate-200 flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
+                >
+                  {isExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                  <span>{language === 'vi' ? 'Tải file CSV' : 'Export CSV'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrintReport}
+                  className="px-4 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-sm active:scale-95"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{language === 'vi' ? 'In / Lưu file PDF' : 'Print / Save PDF'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsReportModalOpen(false)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Khung nội dung Báo cáo (Hiển thị xem trước & In ấn trực tiếp) */}
+            <div className="flex-1 overflow-y-auto p-6 sm:p-10 bg-slate-100/50">
+              <div
+                id="report-print-area"
+                className="bg-white p-8 sm:p-12 rounded-xl border border-slate-200/80 shadow-sm max-w-3xl mx-auto space-y-6 text-slate-800 font-sans"
+              >
+                {/* 1. Header văn bản chuyên nghiệp */}
+                <div className="border-b-2 border-slate-800 pb-5">
+                  <div className="flex justify-between items-start mb-3">
+                    <div>
+                      <span className="text-[11px] font-black tracking-widest text-sky-700 uppercase">
+                        DRIVELINKER TELEMATICS PLATFORM
+                      </span>
+                      <h4 className="text-xs font-bold text-slate-600 uppercase mt-0.5">
+                        {tenantName}
+                      </h4>
+                    </div>
+                    <div className="text-right text-[10px] text-slate-500 font-mono">
+                      <p>MÃ BÁO CÁO: <strong>RP-{Date.now().toString().slice(-6)}</strong></p>
+                      <p>NGÀY XUẤT: {new Date().toLocaleDateString('vi-VN')}</p>
+                    </div>
+                  </div>
+
+                  <div className="text-center mt-6">
+                    <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight uppercase">
+                      BÁO CÁO GIÁM SÁT AN TOÀN VẬN HÀNH &amp; PHÂN TÍCH RỦI RO
+                    </h1>
+                    <p className="text-xs text-slate-500 mt-1 italic font-medium">
+                      (Ban hành theo quy chuẩn an toàn vận tải &amp; hệ thống giám sát hành vi tài xế AI)
+                    </p>
+                  </div>
+                </div>
+
+                {/* 2. Thông tin chung doanh nghiệp & Thời gian thống kê */}
+                <div className="grid grid-cols-2 gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                  <div className="space-y-1.5">
+                    <p><span className="text-slate-500 font-medium">Đơn vị vận hành:</span> <strong className="text-slate-900">{tenantName}</strong></p>
+                    <p><span className="text-slate-500 font-medium">Mã doanh nghiệp:</span> <span className="font-mono font-bold text-slate-700">{tenantId}</span></p>
+                    <p><span className="text-slate-500 font-medium">Người lập báo cáo:</span> <strong className="text-slate-900">{userName}</strong></p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <p><span className="text-slate-500 font-medium">Thời gian thống kê:</span> <strong className="text-slate-900">{selectedDate ? `Ngày ${selectedDate}` : 'Toàn bộ thời gian'}</strong></p>
+                    <p><span className="text-slate-500 font-medium">Tổng sự cố phát hiện:</span> <span className="font-bold text-rose-600">{stats.total} sự cố</span></p>
+                    <p><span className="text-slate-500 font-medium">Tỷ lệ triệt tiêu rủi ro:</span> <span className="font-bold text-emerald-600">{stats.resolveRate}%</span></p>
+                  </div>
+                </div>
+
+                {/* 3. Bảng chỉ số tổng quan quan trọng (KPI Summary) */}
+                <div>
+                  <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+                    <Activity className="w-3.5 h-3.5 text-sky-600" />
+                    I. CHỈ SỐ VẬN HÀNH TRỌNG YẾU (KEY PERFORMANCE INDICATORS)
+                  </h4>
+                  <div className="grid grid-cols-4 gap-3 text-center">
+                    <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
+                      <span className="text-[10px] text-slate-500 uppercase font-bold block mb-1">Tổng vi phạm</span>
+                      <span className="text-xl font-black text-slate-800">{stats.total}</span>
+                    </div>
+                    <div className="p-3 bg-rose-50 rounded-lg border border-rose-200">
+                      <span className="text-[10px] text-rose-600 uppercase font-bold block mb-1">Rủi ro cao (Ngủ gật)</span>
+                      <span className="text-xl font-black text-rose-600">{stats.highRiskCount}</span>
+                    </div>
+                    <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-200">
+                      <span className="text-[10px] text-emerald-700 uppercase font-bold block mb-1">Đã xử lý nhắc nhở</span>
+                      <span className="text-xl font-black text-emerald-700">{stats.resolved}</span>
+                    </div>
+                    <div className="p-3 bg-sky-50 rounded-lg border border-sky-200">
+                      <span className="text-[10px] text-sky-700 uppercase font-bold block mb-1">Điểm an toàn</span>
+                      <span className="text-xl font-black text-sky-700">{stats.safetyScore}/100</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4. Bảng chi tiết danh sách sự cố */}
+                <div>
+                  <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-sky-600" />
+                    II. BẢNG DỮ LIỆU CHI TIẾT SỰ CỐ VÀ CẢNH BÁO AN TOÀN
+                  </h4>
+                  <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead className="bg-slate-100 text-slate-700 text-[10px] uppercase font-bold border-b border-slate-200">
+                        <tr>
+                          <th className="py-2.5 px-3 border-r border-slate-200 text-center w-10">STT</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200">Mã sự cố</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200">Thời gian</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200">Biển số xe</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200">Tài xế</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200">Hành vi vi phạm</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200 text-center">Mức độ</th>
+                          <th className="py-2.5 px-3 text-center">Trạng thái</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {filteredEvents.length === 0 ? (
+                          <tr>
+                            <td colSpan={8} className="py-6 text-center text-slate-400 italic">
+                              Không có sự cố nào được ghi nhận trong khoảng thời gian này.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredEvents.map((evt, idx) => (
+                            <tr key={evt.id} className="hover:bg-slate-50">
+                              <td className="py-2 px-3 border-r border-slate-200 text-center font-mono text-[11px] text-slate-500">
+                                {idx + 1}
+                              </td>
+                              <td className="py-2 px-3 border-r border-slate-200 font-mono font-bold text-slate-700">
+                                {evt.id}
+                              </td>
+                              <td className="py-2 px-3 border-r border-slate-200 font-mono text-slate-600 text-[11px]">
+                                {evt.date} {evt.time}
+                              </td>
+                              <td className="py-2 px-3 border-r border-slate-200 font-mono font-bold text-slate-900">
+                                {evt.vehicle}
+                              </td>
+                              <td className="py-2 px-3 border-r border-slate-200 font-medium text-slate-800">
+                                {evt.driver}
+                              </td>
+                              <td className="py-2 px-3 border-r border-slate-200 font-semibold text-slate-800">
+                                {evt.type}
+                              </td>
+                              <td className="py-2 px-3 border-r border-slate-200 text-center">
+                                <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
+                                  evt.severity === 'HIGH'
+                                    ? 'bg-rose-100 text-rose-700'
+                                    : evt.severity === 'MEDIUM'
+                                      ? 'bg-amber-100 text-amber-700'
+                                      : 'bg-slate-100 text-slate-700'
+                                }`}>
+                                  {evt.severity === 'HIGH' ? 'Cao' : evt.severity === 'MEDIUM' ? 'Trung bình' : 'Thấp'}
+                                </span>
+                              </td>
+                              <td className="py-2 px-3 text-center">
+                                <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
+                                  evt.status === 'RESOLVED'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}>
+                                  {evt.status === 'RESOLVED' ? 'Đã xử lý' : 'Chưa xử lý'}
+                                </span>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* 5. Tóm tắt & Đánh giá an toàn */}
+                <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
+                  <h4 className="font-bold text-slate-900 uppercase text-[11px]">
+                    III. ĐÁNH GIÁ TỔNG KẾT &amp; KHUYẾN NGHỊ VẬN HÀNH
+                  </h4>
+                  <p className="text-slate-600 leading-relaxed">
+                    - Điểm an toàn chung toàn đội xe đạt <strong>{stats.safetyScore}/100</strong>. Đã xử lý và nhắc nhở thành công <strong>{stats.resolved}/{stats.total}</strong> vi phạm phát hiện ({stats.resolveRate}%).
+                  </p>
+                  <p className="text-slate-600 leading-relaxed">
+                    - <strong>Khuyến nghị an toàn:</strong> Đối với các tài xế phát hiện tình trạng ngáp liên tục hoặc nhắm mắt kéo dài, yêu cầu điều phối viên gọi điện nhắc nhở ngay lập tức hoặc điều hướng xe vào trạm dừng nghỉ gần nhất theo đúng quy chuẩn lái xe an toàn.
+                  </p>
+                </div>
+
+                {/* 6. Chữ ký xác nhận */}
+                <div className="pt-6 border-t border-slate-200 grid grid-cols-2 text-center text-xs">
+                  <div className="space-y-16">
+                    <p className="font-bold uppercase text-slate-800">NGƯỜI LẬP BÁO CÁO</p>
+                    <div>
+                      <p className="font-bold text-slate-900">{userName}</p>
+                      <p className="text-[10px] text-slate-400">Điều phối viên an toàn</p>
+                    </div>
+                  </div>
+                  <div className="space-y-16">
+                    <p className="font-bold uppercase text-slate-800">ĐẠI DIỆN DOANH NGHIỆP</p>
+                    <div>
+                      <p className="font-bold text-slate-900">{tenantName}</p>
+                      <p className="text-[10px] text-slate-400">Giám đốc điều hành / Quản lý đội xe</p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Footer văn bản */}
+                <div className="pt-4 border-t border-slate-100 text-[10px] text-slate-400 text-center font-mono">
+                  Bản quyền tài liệu thuộc về Hệ thống DriveLinker Telematics • Báo cáo có giá trị pháp lý nội bộ doanh nghiệp
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Style hỗ trợ in PDF riêng biệt, không vỡ khung */}
+      <style>{`
+        @media print {
+          body * {
+            visibility: hidden !important;
+          }
+          #report-print-area, #report-print-area * {
+            visibility: visible !important;
+          }
+          #report-print-area {
+            position: fixed !important;
+            left: 0 !important;
+            top: 0 !important;
+            width: 100% !important;
+            margin: 0 !important;
+            padding: 20px 30px !important;
+            border: none !important;
+            box-shadow: none !important;
+            background: white !important;
+            color: #0f172a !important;
+            z-index: 999999 !important;
+          }
+          .no-print {
+            display: none !important;
+          }
+        }
+      `}</style>
+    </div>
+  );
+}
