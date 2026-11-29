@@ -254,6 +254,14 @@ def _chup_anh_bang_chung(frame, reason_text, warning_level, timestamp_str, displ
 
 # 3. main
 if __name__ == "__main__":
+    # Khởi chạy lấy GPS tự động trong background (không làm chậm khởi động)
+    try:
+        from gps_locator import start_gps_background
+        gps_thread = start_gps_background()
+        print("📍 [GPS] Đang lấy định vị trong nền...")
+    except ImportError:
+        print("⚠️ [GPS] Không tìm thấy gps_locator.py, bỏ qua định vị tự động.")
+
     # khởi tạo âm thanh
     try:
         # pyrefly: ignore[missing-import]

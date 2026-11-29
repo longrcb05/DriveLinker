@@ -19,16 +19,7 @@ Ultralytics/
 canh_bao_log.json
 canh_bao_log.txt
 bang_chung/
-runs/*
-!runs/detect/
-runs/detect/*
-!runs/detect/train/
-runs/detect/train/*
-!runs/detect/train/weights/
-!runs/detect/train/args.yaml
-!runs/detect/train/*.png
-!runs/detect/train/*.csv
-!am_thanh_canh_bao.wav
+runs/
 
 # Editor & OS files
 .vscode/

@@ -19,7 +19,7 @@ class Config:
     MIN_FACE_CONFIDENCE = 0.70       # Chỉ chấp nhận khuôn mặt có độ tin cậy từ 70% trở lên
     MIN_LANDMARK_CONFIDENCE = 0.70   # Ngưỡng tin cậy tối thiểu 70% nếu mô hình landmarks hỗ trợ
     FACE_MISSING_TIME = 2.0          # Không thấy khuôn mặt liên tục 2 giây thì báo mất khuôn mặt
-    CAMERA_TIMEOUT = 3.0            # Camera không cung cấp hình ảnh hợp lệ trong 3 giây thì báo lỗi
+    CAMERA_TIMEOUT = 10.0           # Camera không cung cấp hình ảnh hợp lệ trong 10 giây thì mới báo lỗi (chống drop frame khi CPU cao)
 
 
     # ==========================================================
@@ -184,7 +184,7 @@ class Config:
     # ==========================================================
 
     BIEN_SO_XE    = "51F-123.45"     # Biển số xe (chỉnh theo xe thực tế)
-    DINH_VI       = "16.0649N, 108.2027E (Thanh Khe, Da Nang)"    # Vị trí định vị GPS thực tế máy tính
+    DINH_VI       = "Dang lay GPS..."  # Sẽ được gps_locator.py tự động cập nhật khi khởi chạy
     TOC_DO        = "0 km/h"         # Tốc độ hiện tại (cập nhật từ OBD hoặc GPS nếu có)
 
     # Thư mục con lưu ảnh phân loại theo mức cảnh báo
