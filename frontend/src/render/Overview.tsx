@@ -31,7 +31,7 @@ import {
   ChevronRight, ChevronLeft, Truck, AlertTriangle,
   MapPin, CheckCircle2, RefreshCw,
   Clock, Wallet, TrendingUp, ShieldAlert, BellRing, Wrench, X, Search, Lock,
-  ArrowUpRight, Navigation, Eye, Radio, Calendar
+  ArrowUpRight, Navigation, Eye, Radio, Calendar, FileText, Target
 } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
@@ -614,37 +614,42 @@ export default function Overview() {
         </div>
 
         {/* HÀNG 2: BẢN ĐỒ GOOGLE MAPS LIVE TRACKING & HIỆU SUẤT DOANH THU GỌN GÀNG */}
-        <div className="flex flex-col lg:flex-row gap-6 min-h-[460px] lg:h-[480px]">
+        <div className="flex flex-col lg:flex-row gap-6 min-h-[500px] lg:h-[530px]">
 
           {/* Bản đồ Live Tracking Tích Hợp Google Maps API */}
-          <div className="flex-[2] bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden flex flex-col relative z-0 min-h-[380px] sm:min-h-[420px] lg:min-h-0">
+          <div className="flex-[2] bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden flex flex-col relative z-0 min-h-[420px] lg:min-h-0">
 
-            {/* Header của Bản Đồ - Tự động tinh chỉnh kích thước frame phù hợp với mọi màn hình */}
-            <div className="p-2.5 sm:p-3 bg-white border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-2.5 shrink-0 z-10 transition-all">
-              <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-                <div className="p-1.5 sm:p-2 bg-sky-50 text-sky-600 rounded-lg shrink-0">
-                  <MapPin className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-[11px] sm:text-xs font-bold text-slate-800 uppercase tracking-wider truncate">
-                      {t('overview.mapTitle')}
-                    </h3>
+            {/* Header của Bản Đồ - Thiết kế 2 tầng chuẩn Telematics Enterprise, thoáng đãng, không bị chèn ép */}
+            <div className="p-3 sm:px-4 sm:py-3 bg-white border-b border-slate-100 flex flex-col gap-2.5 shrink-0 z-10">
+              {/* Tầng 1: Tiêu đề bản đồ & Bộ chuyển đổi Bản đồ / Vệ tinh */}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0 border border-sky-100/80 shadow-2xs">
+                    <MapPin className="w-4 h-4" />
                   </div>
-                  <p className="text-[9px] sm:text-[10px] text-slate-500 truncate">
-                    {t('overview.mapSubtitle')}
-                  </p>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-xs sm:text-sm font-extrabold text-slate-800 uppercase tracking-wider whitespace-nowrap">
+                        {language === 'vi' ? 'Bản Đồ Giám Sát Đội Xe' : 'Live Fleet Tracking Map'}
+                      </h3>
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80 shadow-2xs">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        Live
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-400 font-medium truncate">
+                      {language === 'vi' ? 'Tọa độ GPS & trạng thái an toàn AI cập nhật thời gian thực' : 'Real-time GPS telemetry & AI safety status'}
+                    </p>
+                  </div>
                 </div>
-              </div>
 
-              <div className="flex items-center flex-wrap sm:flex-nowrap gap-1.5 sm:gap-2 justify-between md:justify-end w-full md:w-auto">
                 {/* Bộ chuyển chế độ Bản đồ Google Maps */}
-                <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200/90 text-xs shrink-0">
+                <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200/90 text-xs shrink-0 shadow-2xs">
                   <button
                     type="button"
                     onClick={() => setMapType('m')}
-                    className={`px-2 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-[11px] font-bold rounded-md transition-all cursor-pointer ${mapType === 'm'
-                      ? 'bg-white text-sky-600 shadow-xs'
+                    className={`px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer ${mapType === 'm'
+                      ? 'bg-white text-sky-600 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
                       }`}
                   >
@@ -653,91 +658,114 @@ export default function Overview() {
                   <button
                     type="button"
                     onClick={() => setMapType('y')}
-                    className={`px-2 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-[11px] font-bold rounded-md transition-all cursor-pointer ${mapType === 'y'
-                      ? 'bg-white text-sky-600 shadow-xs'
+                    className={`px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer ${mapType === 'y'
+                      ? 'bg-white text-sky-600 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
                       }`}
                   >
                     {t('overview.mapSatellite')}
                   </button>
                 </div>
+              </div>
 
-                <div className="hidden sm:block h-4 w-px bg-slate-200 shrink-0" />
+              {/* Tầng 2: Thanh phân loại trạng thái an toàn hạm đội (Fleet Safety Bar) */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
+                <button
+                  type="button"
+                  onClick={() => setSafetyFilter('ALL')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer shrink-0 border ${
+                    safetyFilter === 'ALL'
+                      ? 'bg-slate-800 text-white border-slate-800 shadow-xs'
+                      : 'bg-slate-50 text-slate-600 border-slate-200/80 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>{language === 'vi' ? 'Tất cả xe' : 'All Fleet'}</span>
+                  <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${
+                    safetyFilter === 'ALL' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
+                  }`}>
+                    {vehicles.filter(v => v.status !== 'MAINTENANCE').length}
+                  </span>
+                </button>
 
-                {/* Cụm 4 Frame / Nút Cảnh báo: Đỏ, Cam, Vàng, An toàn - Tự động tinh chỉnh kích thước linh hoạt trên mọi thiết bị */}
-                <div className="flex items-center flex-wrap gap-1 sm:gap-1.5 shrink-0">
-                  {/* Cảnh báo đỏ */}
-                  <button
-                    type="button"
-                    onClick={() => setSafetyFilter(prev => prev === 'RED' ? 'ALL' : 'RED')}
-                    title={language === 'vi' ? 'Lọc xe Cảnh báo đỏ' : 'Filter Red Alert'}
-                    className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full border text-[10px] sm:text-[11px] font-semibold transition-all cursor-pointer active:scale-95 ${
-                      safetyFilter === 'RED'
-                        ? 'bg-rose-100/90 border-rose-400 text-rose-800 ring-2 ring-rose-300/60 shadow-xs'
-                        : 'bg-rose-50 hover:bg-rose-100/70 border-rose-200/80 text-rose-700 shadow-2xs'
-                    }`}
-                  >
-                    <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
-                    <span>{t('overview.statusRed')}</span>
-                    <span className="px-1.5 py-0.2 rounded-full bg-rose-200/70 font-mono text-[9px] sm:text-[10px] font-bold text-rose-800">
-                      {vehicles.filter((v) => v.safetyStatus === 'RED' || v.safetyStatus === 'ALERT').length}
-                    </span>
-                  </button>
+                {/* Cảnh báo đỏ */}
+                <button
+                  type="button"
+                  onClick={() => setSafetyFilter(prev => prev === 'RED' ? 'ALL' : 'RED')}
+                  title={language === 'vi' ? 'Lọc xe Cảnh báo đỏ' : 'Filter Red Alert'}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer shrink-0 ${
+                    safetyFilter === 'RED'
+                      ? 'bg-rose-600 border-rose-600 text-white shadow-xs ring-2 ring-rose-200'
+                      : 'bg-rose-50/80 hover:bg-rose-100/70 border-rose-200/80 text-rose-700'
+                  }`}
+                >
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${safetyFilter === 'RED' ? 'bg-white' : 'bg-rose-500 animate-pulse'}`} />
+                  <span>{t('overview.statusRed')}</span>
+                  <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${
+                    safetyFilter === 'RED' ? 'bg-white/20 text-white' : 'bg-rose-200/80 text-rose-800'
+                  }`}>
+                    {vehicles.filter((v) => v.safetyStatus === 'RED' || v.safetyStatus === 'ALERT').length}
+                  </span>
+                </button>
 
-                  {/* Cảnh báo cam */}
-                  <button
-                    type="button"
-                    onClick={() => setSafetyFilter(prev => prev === 'ORANGE' ? 'ALL' : 'ORANGE')}
-                    title={language === 'vi' ? 'Lọc xe Cảnh báo cam' : 'Filter Orange Alert'}
-                    className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full border text-[10px] sm:text-[11px] font-semibold transition-all cursor-pointer active:scale-95 ${
-                      safetyFilter === 'ORANGE'
-                        ? 'bg-orange-100/90 border-orange-400 text-orange-800 ring-2 ring-orange-300/60 shadow-xs'
-                        : 'bg-orange-50 hover:bg-orange-100/70 border-orange-200/80 text-orange-700 shadow-2xs'
-                    }`}
-                  >
-                    <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-orange-500 shrink-0" />
-                    <span>{t('overview.statusOrange')}</span>
-                    <span className="px-1.5 py-0.2 rounded-full bg-orange-200/70 font-mono text-[9px] sm:text-[10px] font-bold text-orange-800">
-                      {vehicles.filter((v) => v.safetyStatus === 'ORANGE').length}
-                    </span>
-                  </button>
+                {/* Cảnh báo cam */}
+                <button
+                  type="button"
+                  onClick={() => setSafetyFilter(prev => prev === 'ORANGE' ? 'ALL' : 'ORANGE')}
+                  title={language === 'vi' ? 'Lọc xe Cảnh báo cam' : 'Filter Orange Alert'}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer shrink-0 ${
+                    safetyFilter === 'ORANGE'
+                      ? 'bg-orange-500 border-orange-500 text-white shadow-xs ring-2 ring-orange-200'
+                      : 'bg-orange-50/80 hover:bg-orange-100/70 border-orange-200/80 text-orange-800'
+                  }`}
+                >
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${safetyFilter === 'ORANGE' ? 'bg-white' : 'bg-orange-500'}`} />
+                  <span>{t('overview.statusOrange')}</span>
+                  <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${
+                    safetyFilter === 'ORANGE' ? 'bg-white/20 text-white' : 'bg-orange-200/80 text-orange-900'
+                  }`}>
+                    {vehicles.filter((v) => v.safetyStatus === 'ORANGE').length}
+                  </span>
+                </button>
 
-                  {/* Cảnh báo vàng */}
-                  <button
-                    type="button"
-                    onClick={() => setSafetyFilter(prev => prev === 'YELLOW' ? 'ALL' : 'YELLOW')}
-                    title={language === 'vi' ? 'Lọc xe Cảnh báo vàng' : 'Filter Yellow Warning'}
-                    className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full border text-[10px] sm:text-[11px] font-semibold transition-all cursor-pointer active:scale-95 ${
-                      safetyFilter === 'YELLOW'
-                        ? 'bg-amber-100/90 border-amber-400 text-amber-800 ring-2 ring-amber-300/60 shadow-xs'
-                        : 'bg-amber-50 hover:bg-amber-100/70 border-amber-200/80 text-amber-700 shadow-2xs'
-                    }`}
-                  >
-                    <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-amber-500 shrink-0" />
-                    <span>{t('overview.statusYellow')}</span>
-                    <span className="px-1.5 py-0.2 rounded-full bg-amber-200/70 font-mono text-[9px] sm:text-[10px] font-bold text-amber-800">
-                      {vehicles.filter((v) => v.safetyStatus === 'YELLOW' || v.safetyStatus === 'WARNING').length}
-                    </span>
-                  </button>
+                {/* Cảnh báo vàng */}
+                <button
+                  type="button"
+                  onClick={() => setSafetyFilter(prev => prev === 'YELLOW' ? 'ALL' : 'YELLOW')}
+                  title={language === 'vi' ? 'Lọc xe Cảnh báo vàng' : 'Filter Yellow Warning'}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer shrink-0 ${
+                    safetyFilter === 'YELLOW'
+                      ? 'bg-amber-500 border-amber-500 text-white shadow-xs ring-2 ring-amber-200'
+                      : 'bg-amber-50/80 hover:bg-amber-100/70 border-amber-200/80 text-amber-800'
+                  }`}
+                >
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${safetyFilter === 'YELLOW' ? 'bg-white' : 'bg-amber-500'}`} />
+                  <span>{t('overview.statusYellow')}</span>
+                  <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${
+                    safetyFilter === 'YELLOW' ? 'bg-white/20 text-white' : 'bg-amber-200/80 text-amber-900'
+                  }`}>
+                    {vehicles.filter((v) => v.safetyStatus === 'YELLOW' || v.safetyStatus === 'WARNING').length}
+                  </span>
+                </button>
 
-                  {/* An toàn */}
-                  <button
-                    type="button"
-                    onClick={() => setSafetyFilter(prev => prev === 'GREEN' ? 'ALL' : 'GREEN')}
-                    title={language === 'vi' ? 'Lọc xe An toàn' : 'Filter Safe Vehicles'}
-                    className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full border text-[10px] sm:text-[11px] font-semibold transition-all cursor-pointer active:scale-95 ${
-                      safetyFilter === 'GREEN'
-                        ? 'bg-emerald-100/90 border-emerald-400 text-emerald-800 ring-2 ring-emerald-300/60 shadow-xs'
-                        : 'bg-emerald-50 hover:bg-emerald-100/70 border-emerald-200/80 text-emerald-700 shadow-2xs'
-                    }`}
-                  >
-                    <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-emerald-500 shrink-0" />
-                    <span>{t('overview.statusGreen')}</span>
-                    <span className="px-1.5 py-0.2 rounded-full bg-emerald-200/70 font-mono text-[9px] sm:text-[10px] font-bold text-emerald-800">
-                      {vehicles.filter((v) => v.safetyStatus === 'GREEN' || (!['RED', 'ALERT', 'ORANGE', 'YELLOW', 'WARNING'].includes(v.safetyStatus))).length}
-                    </span>
-                  </button>
-                </div>
+                {/* An toàn */}
+                <button
+                  type="button"
+                  onClick={() => setSafetyFilter(prev => prev === 'GREEN' ? 'ALL' : 'GREEN')}
+                  title={language === 'vi' ? 'Lọc xe An toàn' : 'Filter Safe Vehicles'}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer shrink-0 ${
+                    safetyFilter === 'GREEN'
+                      ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs ring-2 ring-emerald-200'
+                      : 'bg-emerald-50/80 hover:bg-emerald-100/70 border-emerald-200/80 text-emerald-800'
+                  }`}
+                >
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${safetyFilter === 'GREEN' ? 'bg-white' : 'bg-emerald-500'}`} />
+                  <span>{t('overview.statusGreen')}</span>
+                  <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${
+                    safetyFilter === 'GREEN' ? 'bg-white/20 text-white' : 'bg-emerald-200/80 text-emerald-900'
+                  }`}>
+                    {vehicles.filter((v) => v.safetyStatus === 'GREEN' || (!['RED', 'ALERT', 'ORANGE', 'YELLOW', 'WARNING'].includes(v.safetyStatus))).length}
+                  </span>
+                </button>
               </div>
             </div>
 
@@ -821,29 +849,30 @@ export default function Overview() {
             </div>
           </div>
 
-          {/* Module Phân quyền: Hiệu suất Doanh thu (Thiết kế Tinh tế & Cao cấp) */}
-          <div className="flex-[1] bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between overflow-hidden min-h-[360px] lg:min-h-0">
-            {/* Header Doanh Thu */}
-            <div className="px-5 py-3.5 border-b border-slate-100 bg-gradient-to-r from-slate-50/80 via-white to-slate-50/50 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-500/15 to-teal-500/10 text-emerald-600 flex items-center justify-center border border-emerald-500/20 shadow-2xs">
+          {/* Module Phân quyền: Hiệu suất Doanh thu (Thiết kế Tinh tế, Đầy đặn & Cao cấp) */}
+          <div className="flex-[1] bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between overflow-hidden min-h-[420px] lg:min-h-0">
+            {/* Header Doanh Thu - Tiêu đề 1 dòng duy nhất, không bao giờ bị vỡ dòng */}
+            <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-100 bg-gradient-to-r from-slate-50/90 via-white to-slate-50/50 flex items-center justify-between shrink-0 gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-500/15 to-teal-500/10 text-emerald-600 flex items-center justify-center border border-emerald-500/20 shadow-2xs shrink-0">
                   <Wallet className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                <div className="min-w-0">
+                  <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider whitespace-nowrap">
                     {t('overview.revPerformance')}
                   </h3>
-                  <p className="text-[10px] text-slate-400 font-medium">
+                  <p className="text-[10px] text-slate-400 font-medium truncate">
                     {t('overview.fleetFinancialMetrics')}
                   </p>
                 </div>
               </div>
+
               {!isManager ? (
-                <span className="inline-flex items-center gap-1.5 text-[10px] font-bold text-rose-600 bg-rose-50 border border-rose-200/80 px-2.5 py-1 rounded-lg">
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-bold text-rose-600 bg-rose-50 border border-rose-200/80 px-2.5 py-1 rounded-lg shrink-0 shadow-2xs">
                   <Lock className="w-3 h-3" /> {t('overview.restricted')}
                 </span>
               ) : (
-                <div className="flex items-center gap-1 bg-slate-100/90 border border-slate-200/70 p-0.5 rounded-lg shadow-2xs">
+                <div className="flex items-center gap-0.5 bg-slate-100/90 border border-slate-200/70 p-0.5 rounded-lg shadow-2xs shrink-0">
                   <button
                     type="button"
                     onClick={handlePrevMonth}
@@ -852,11 +881,11 @@ export default function Overview() {
                   >
                     <ChevronLeft className="w-3.5 h-3.5" />
                   </button>
-                  <div className="flex items-center gap-1 px-1.5 text-[11px] font-bold text-slate-700 min-w-[96px] justify-center select-none">
-                    <Calendar className="w-3 h-3 text-slate-400" />
+                  <div className="flex items-center gap-1 px-1.5 text-[11px] font-bold text-slate-700 min-w-[84px] justify-center select-none font-mono">
+                    <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
                     <span>
                       {language === 'vi'
-                        ? `Tháng ${currentViewDate.getMonth() + 1}/${currentViewDate.getFullYear()}`
+                        ? `T${currentViewDate.getMonth() + 1}/${currentViewDate.getFullYear()}`
                         : `${currentViewDate.toLocaleString('en-US', { month: 'short' })} ${currentViewDate.getFullYear()}`}
                     </span>
                   </div>
@@ -873,28 +902,28 @@ export default function Overview() {
               )}
             </div>
 
-            {/* Nội dung Doanh thu đẹp mắt, cân xứng & hiện đại */}
-            <div className="p-5 flex-1 flex flex-col justify-between space-y-3.5">
-              {/* Khối 1: Doanh thu tổng & Tăng trưởng */}
-              <div className="bg-gradient-to-br from-slate-50/80 via-white to-slate-50/40 rounded-xl p-3.5 border border-slate-100 shadow-2xs">
+            {/* Nội dung Doanh thu đẹp mắt, đầy đặn, không có khoảng trống rỗng */}
+            <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3">
+              {/* Khối 1: Doanh thu tổng & Tiến độ đạt chỉ tiêu tháng */}
+              <div className="bg-gradient-to-br from-slate-50/90 via-white to-slate-50/40 rounded-xl p-3.5 border border-slate-100 shadow-2xs">
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     {t('overview.revTotalEstimated')}
                   </span>
-                  <span className="text-[10px] font-semibold text-slate-400">
+                  <span className="text-[10px] font-bold text-slate-500 font-mono">
                     {t('overview.target150M')}
                   </span>
                 </div>
                 <div className="flex items-baseline justify-between gap-2">
                   <div className="flex items-baseline">
-                    <h3 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight font-sans">
+                    <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight font-sans">
                       {isManager ? (isLoading ? '...' : revenueData.amount) : '***'}
                     </h3>
-                    <span className="text-sm font-bold text-slate-400 ml-1.5">{t('overview.revMillion')}</span>
+                    <span className="text-xs font-bold text-slate-400 ml-1.5">{t('overview.revMillion')}</span>
                   </div>
                   {isManager && (
                     <div className="flex flex-col items-end">
-                      <span className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full shadow-2xs ${revenueData.growth?.includes('Tăng')
+                      <span className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full shadow-2xs ${revenueData.growth?.includes('Tăng')
                         ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
                         : 'bg-rose-50 text-rose-700 border border-rose-200/80'
                         }`}>
@@ -907,88 +936,124 @@ export default function Overview() {
                     </div>
                   )}
                 </div>
+
+                {/* Thanh tiến độ đạt chỉ tiêu tháng */}
+                {isManager && (
+                  <div className="mt-2.5 pt-2 border-t border-slate-100/80">
+                    <div className="flex justify-between items-center text-[10px] font-semibold text-slate-500 mb-1">
+                      <span className="flex items-center gap-1 text-slate-600">
+                        <Target className="w-3 h-3 text-sky-500" />
+                        {language === 'vi' ? 'Tiến độ hoàn thành chỉ tiêu' : 'Monthly Target Progress'}
+                      </span>
+                      <span className="font-bold text-slate-800 font-mono">
+                        {Math.min(100, Math.round(((parseFloat(revenueData.amount) || 0) / 150) * 100))}%
+                      </span>
+                    </div>
+                    <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                      <div
+                        className="bg-gradient-to-r from-sky-400 to-emerald-500 h-full rounded-full transition-all duration-700"
+                        style={{ width: `${Math.min(100, Math.round(((parseFloat(revenueData.amount) || 0) / 150) * 100))}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Khối 2: 2 Thẻ chi tiết nguồn thu với Gradient, Dot phát sáng và Mini Progress Bar */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="p-3.5 rounded-xl bg-gradient-to-br from-sky-50/70 via-white to-sky-50/20 border border-sky-100/90 hover:border-sky-200 transition-all shadow-2xs group">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="p-3 rounded-xl bg-gradient-to-br from-sky-50/70 via-white to-sky-50/20 border border-sky-100/90 hover:border-sky-200 transition-all shadow-2xs">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-sky-500 shadow-xs shadow-sky-500/50" />
                       {t('overview.contractRevenue')}
                     </span>
-                    <span className="text-[10px] font-bold text-sky-700 bg-sky-100/80 px-1.5 py-0.5 rounded-md font-mono">
+                    <span className="text-[9px] font-bold text-sky-700 bg-sky-100/80 px-1.5 py-0.2 rounded font-mono">
                       75%
                     </span>
                   </div>
-                  <div className="text-base font-black text-slate-900 tracking-tight font-sans">
+                  <div className="text-sm sm:text-base font-black text-slate-900 tracking-tight font-sans">
                     {isManager ? (revenueData.rentalRevenue || '96.4 Tr') : '***'}
                   </div>
-                  <div className="w-full bg-sky-100/70 h-1.5 rounded-full overflow-hidden mt-2">
+                  <div className="w-full bg-sky-100/70 h-1.5 rounded-full overflow-hidden mt-1.5">
                     <div className="bg-sky-500 h-full rounded-full transition-all duration-700" style={{ width: '75%' }} />
                   </div>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-gradient-to-br from-emerald-50/70 via-white to-emerald-50/20 border border-emerald-100/90 hover:border-emerald-200 transition-all shadow-2xs group">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                <div className="p-3 rounded-xl bg-gradient-to-br from-emerald-50/70 via-white to-emerald-50/20 border border-emerald-100/90 hover:border-emerald-200 transition-all shadow-2xs">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-emerald-500 shadow-xs shadow-emerald-500/50" />
                       {t('overview.serviceRevenue')}
                     </span>
-                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/80 px-1.5 py-0.5 rounded-md font-mono">
+                    <span className="text-[9px] font-bold text-emerald-700 bg-emerald-100/80 px-1.5 py-0.2 rounded font-mono">
                       25%
                     </span>
                   </div>
-                  <div className="text-base font-black text-slate-900 tracking-tight font-sans">
+                  <div className="text-sm sm:text-base font-black text-slate-900 tracking-tight font-sans">
                     {isManager ? (revenueData.serviceRevenue || '32.1 Tr') : '***'}
                   </div>
-                  <div className="w-full bg-emerald-100/70 h-1.5 rounded-full overflow-hidden mt-2">
+                  <div className="w-full bg-emerald-100/70 h-1.5 rounded-full overflow-hidden mt-1.5">
                     <div className="bg-emerald-500 h-full rounded-full transition-all duration-700" style={{ width: '25%' }} />
                   </div>
                 </div>
               </div>
 
-              {/* Khối 3: 2 Thanh chỉ số vận hành với nhãn giá trị Badge rõ ràng */}
-              <div className="space-y-3 pt-3.5 border-t border-slate-100">
+              {/* Khối 3: 2 Thanh chỉ số vận hành và thu hồi công nợ */}
+              <div className="space-y-2.5 pt-2.5 border-t border-slate-100">
                 <div>
-                  <div className="flex justify-between items-center text-xs mb-1.5">
-                    <span className="font-semibold text-slate-600 flex items-center gap-1.5">
+                  <div className="flex justify-between items-center text-xs mb-1">
+                    <span className="font-semibold text-slate-600 flex items-center gap-1.5 text-[11px]">
                       <Truck className="w-3.5 h-3.5 text-sky-500" />
                       {t('overview.revUtilization')}
                     </span>
-                    <span className="font-bold text-sky-700 bg-sky-50 border border-sky-200/70 px-2 py-0.5 rounded-md font-mono text-[11px] shadow-2xs">
+                    <span className="font-bold text-sky-700 bg-sky-50 border border-sky-200/70 px-1.5 py-0.2 rounded font-mono text-[10px] shadow-2xs">
                       {isManager ? revenueData.utilization : '***'}
                     </span>
                   </div>
-                  <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden p-0.5 border border-slate-200/40">
+                  <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden p-px border border-slate-200/40">
                     <div
-                      className="bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 h-full rounded-full transition-all duration-1000 shadow-xs"
+                      className="bg-gradient-to-r from-sky-400 to-blue-600 h-full rounded-full transition-all duration-1000 shadow-xs"
                       style={{ width: isLoading ? '0%' : (isManager ? revenueData.utilization : '0%') }}
                     />
                   </div>
                 </div>
 
                 <div>
-                  <div className="flex justify-between items-center text-xs mb-1.5">
-                    <span className="font-semibold text-slate-600 flex items-center gap-1.5">
+                  <div className="flex justify-between items-center text-xs mb-1">
+                    <span className="font-semibold text-slate-600 flex items-center gap-1.5 text-[11px]">
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                       {t('overview.revCollection')}
                     </span>
-                    <span className="font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2 py-0.5 rounded-md font-mono text-[11px] shadow-2xs">
+                    <span className="font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-1.5 py-0.2 rounded font-mono text-[10px] shadow-2xs">
                       {isManager ? revenueData.collection : '***'}
                     </span>
                   </div>
-                  <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden p-0.5 border border-slate-200/40">
+                  <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden p-px border border-slate-200/40">
                     <div
-                      className="bg-gradient-to-r from-emerald-400 via-emerald-500 to-teal-600 h-full rounded-full transition-all duration-1000 shadow-xs"
+                      className="bg-gradient-to-r from-emerald-400 to-teal-600 h-full rounded-full transition-all duration-1000 shadow-xs"
                       style={{ width: isLoading ? '0%' : (isManager ? revenueData.collection : '0%') }}
                     />
                   </div>
                 </div>
               </div>
 
+              {/* Khối 4: Thao tác nhanh & Điều hướng dòng tiền - Lấp đầy không gian cân bằng */}
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => navigate('/partners')}
+                  className="w-full py-2 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 hover:text-sky-600 border border-slate-200/80 text-xs font-bold flex items-center justify-between transition-all group cursor-pointer shadow-2xs active:scale-98"
+                >
+                  <span className="flex items-center gap-2">
+                    <FileText className="w-3.5 h-3.5 text-sky-500 group-hover:scale-110 transition-transform" />
+                    <span>{language === 'vi' ? 'Xem chi tiết hợp đồng & dòng tiền' : 'View contracts & cashflow'}</span>
+                  </span>
+                  <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-sky-600 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                </button>
+              </div>
+
               {!isManager && (
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/60 text-center">
+                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/60 text-center">
                   <p className="text-xs text-slate-500 font-medium flex items-center justify-center gap-1.5">
                     <Lock className="w-3.5 h-3.5 text-slate-400" />
                     {t('overview.revLocked')}

@@ -9,11 +9,47 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Truck, Search, Plus, RefreshCw, AlertTriangle, CheckCircle2,
   Clock, Wrench, ShieldAlert, Edit3, Trash2, Eye, X, Phone,
-  ChevronRight, Car, Cpu, Radio, Camera, Calendar, Hash, Sparkles, MapPin
+  ChevronRight, Car, Cpu, Radio, Camera, Calendar, Hash, MapPin
 } from 'lucide-react';
 import { vehicleService, matchesPlate, type Vehicle, type VehicleStatus } from '../services/vehicleService';
 import { useLanguage } from '../context/LanguageContext';
+import coreAdminService from '../api/coreAdminService';
 import { isManagerRole } from '../utils/roleUtils';
+
+interface AdminDevice {
+  id: string;
+  imei: string;
+  serial: string;
+  type: string;
+  status?: string;
+  tenantId?: string;
+  vehicle?: string;
+}
+
+const DEFAULT_ADMIN_DEVICES: AdminDevice[] = [
+  { id: 'demo-1', imei: '356938035643809', serial: 'CAM-DL-001', type: 'Camera', status: 'Tồn kho' },
+  { id: 'demo-2', imei: '356938035643817', serial: 'GPS-DL-002', type: 'DL GPS', status: 'Tồn kho' },
+  { id: 'demo-3', imei: '356938035643825', serial: 'CAM-DL-003', type: 'Camera', status: 'Tồn kho' },
+  { id: 'demo-4', imei: '123456789076899', serial: '1234567893788248', type: 'Camera', status: 'Tồn kho' }
+];
+
+const readAdminDevices = (): AdminDevice[] => {
+  try {
+    const raw = localStorage.getItem('sys_admin_inventory_demo_v1');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((d: any) => ({
+          ...d,
+          type: d.type === 'AI Camera' ? 'Camera' : d.type === 'GPS Tracker' ? 'DL GPS' : d.type
+        }));
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_ADMIN_DEVICES;
+};
 
 export default function FleetManagement() {
   const { t, language } = useLanguage();
@@ -57,6 +93,171 @@ export default function FleetManagement() {
     firstImageReceivedAt: '',
   });
   const [formError, setFormError] = useState<string>('');
+
+  // Danh sách thiết bị đồng bộ từ trang Quản trị Admin (AdminDevices)
+  const [adminDevices, setAdminDevices] = useState<AdminDevice[]>(() => readAdminDevices());
+
+  useEffect(() => {
+    const syncDevices = () => {
+      setAdminDevices(readAdminDevices());
+    };
+
+    const fetchRemoteDevices = async () => {
+      try {
+        const res = await coreAdminService.getDevices();
+        const fetched = res?.data || res;
+        if (Array.isArray(fetched) && fetched.length > 0) {
+          setAdminDevices(fetched);
+          localStorage.setItem('sys_admin_inventory_demo_v1', JSON.stringify(fetched));
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    fetchRemoteDevices();
+    window.addEventListener('sys_platform_sync_v1', syncDevices);
+    window.addEventListener('storage', syncDevices);
+    return () => {
+      window.removeEventListener('sys_platform_sync_v1', syncDevices);
+      window.removeEventListener('storage', syncDevices);
+    };
+  }, []);
+
+  // Danh sách thiết bị GPS từ Admin
+  const gpsDeviceOptions = useMemo(() => {
+    return adminDevices.filter(d =>
+      d.type === 'DL GPS' ||
+      d.type === 'GPS Tracker' ||
+      d.type.toUpperCase().includes('GPS') ||
+      (d.serial && d.serial.toUpperCase().startsWith('GPS'))
+    );
+  }, [adminDevices]);
+
+  // Danh sách thiết bị Camera AI từ Admin
+  const cameraDeviceOptions = useMemo(() => {
+    return adminDevices.filter(d =>
+      d.type === 'Camera' ||
+      d.type === 'AI Camera' ||
+      d.type.toUpperCase().includes('CAM') ||
+      (d.serial && d.serial.toUpperCase().startsWith('CAM')) ||
+      (d.type !== 'DL GPS' && !d.type.toUpperCase().includes('GPS'))
+    );
+  }, [adminDevices]);
+
+  // Tập hợp các Serial GPS đã được lắp đặt trên xe khác (để ẩn đi tránh trùng lặp)
+  const usedGpsSerials = useMemo(() => {
+    const used = new Set<string>();
+    vehicles.forEach(v => {
+      // Bỏ qua xe hiện tại đang được chỉnh sửa để xe này vẫn thấy và giữ lại serial của mình
+      if (editingVehicle && (v.id === editingVehicle.id || v.plate.toUpperCase() === editingVehicle.plate.toUpperCase())) {
+        return;
+      }
+      if (v.gpsSerial && v.gpsSerial.trim()) {
+        used.add(v.gpsSerial.trim().toUpperCase());
+      }
+    });
+
+    // Kiểm tra thêm nếu thiết bị trong kho Admin đã được liên kết với xe khác
+    adminDevices.forEach(d => {
+      if (d.vehicle && d.vehicle.trim()) {
+        if (editingVehicle && d.vehicle.trim().toUpperCase() === editingVehicle.plate.toUpperCase()) {
+          return;
+        }
+        if (d.serial && d.serial.trim()) {
+          used.add(d.serial.trim().toUpperCase());
+        }
+      }
+    });
+
+    return used;
+  }, [vehicles, editingVehicle, adminDevices]);
+
+  // Tập hợp các Serial Camera AI đã được lắp đặt trên xe khác (để ẩn đi tránh trùng lặp)
+  const usedCameraSerials = useMemo(() => {
+    const used = new Set<string>();
+    vehicles.forEach(v => {
+      if (editingVehicle && (v.id === editingVehicle.id || v.plate.toUpperCase() === editingVehicle.plate.toUpperCase())) {
+        return;
+      }
+      if (v.cameraSerial && v.cameraSerial.trim()) {
+        used.add(v.cameraSerial.trim().toUpperCase());
+      }
+    });
+
+    adminDevices.forEach(d => {
+      if (d.vehicle && d.vehicle.trim()) {
+        if (editingVehicle && d.vehicle.trim().toUpperCase() === editingVehicle.plate.toUpperCase()) {
+          return;
+        }
+        if (d.serial && d.serial.trim()) {
+          used.add(d.serial.trim().toUpperCase());
+        }
+      }
+    });
+
+    return used;
+  }, [vehicles, editingVehicle, adminDevices]);
+
+  // Danh sách các thiết bị GPS khả dụng: Lọc bỏ thiết bị đã lắp trên xe khác
+  const activeGpsOptions = useMemo(() => {
+    // Chỉ lấy các thiết bị chưa bị xe khác dùng
+    const list = gpsDeviceOptions.filter(d => !usedGpsSerials.has(d.serial.trim().toUpperCase()));
+
+    // Đảm bảo serial hiện tại của xe đang sửa luôn có trong danh sách
+    if (formData.gpsSerial && !list.some(d => d.serial.toUpperCase() === formData.gpsSerial.toUpperCase())) {
+      list.unshift({
+        id: `curr-gps-${formData.gpsSerial}`,
+        serial: formData.gpsSerial,
+        imei: formData.gpsImei || '',
+        type: 'DL GPS'
+      });
+    }
+    return list;
+  }, [gpsDeviceOptions, usedGpsSerials, formData.gpsSerial, formData.gpsImei]);
+
+  // Danh sách các thiết bị Camera AI khả dụng: Lọc bỏ thiết bị đã lắp trên xe khác
+  const activeCameraOptions = useMemo(() => {
+    const list = cameraDeviceOptions.filter(d => !usedCameraSerials.has(d.serial.trim().toUpperCase()));
+
+    if (formData.cameraSerial && !list.some(d => d.serial.toUpperCase() === formData.cameraSerial.toUpperCase())) {
+      list.unshift({
+        id: `curr-cam-${formData.cameraSerial}`,
+        serial: formData.cameraSerial,
+        imei: formData.cameraImei || '',
+        type: 'Camera'
+      });
+    }
+    return list;
+  }, [cameraDeviceOptions, usedCameraSerials, formData.cameraSerial, formData.cameraImei]);
+
+  // Tự động đồng bộ IMEI tương ứng khi chọn Serial định vị
+  const handleSelectGpsSerial = (selectedSerial: string) => {
+    if (!selectedSerial) {
+      setFormData(prev => ({ ...prev, gpsSerial: '', gpsImei: '' }));
+      return;
+    }
+    const matched = adminDevices.find(d => d.serial === selectedSerial);
+    setFormData(prev => ({
+      ...prev,
+      gpsSerial: selectedSerial,
+      gpsImei: matched ? matched.imei : (prev.gpsSerial === selectedSerial ? prev.gpsImei : '')
+    }));
+  };
+
+  // Tự động đồng bộ IMEI tương ứng khi chọn Serial Camera AI
+  const handleSelectCameraSerial = (selectedSerial: string) => {
+    if (!selectedSerial) {
+      setFormData(prev => ({ ...prev, cameraSerial: '', cameraImei: '' }));
+      return;
+    }
+    const matched = adminDevices.find(d => d.serial === selectedSerial);
+    setFormData(prev => ({
+      ...prev,
+      cameraSerial: selectedSerial,
+      cameraImei: matched ? matched.imei : (prev.cameraSerial === selectedSerial ? prev.cameraImei : '')
+    }));
+  };
 
   const loadVehicles = useCallback(async () => {
     if (pendingReload.current !== null) {
@@ -189,6 +390,20 @@ export default function FleetManagement() {
   // Mở modal sửa xe
   const handleOpenEditModal = (vehicle: Vehicle) => {
     setEditingVehicle(vehicle);
+
+    // Tự động tìm IMEI tương ứng từ Serial nếu IMEI trên xe chưa có
+    let initialGpsImei = vehicle.gpsImei || '';
+    if (!initialGpsImei && vehicle.gpsSerial) {
+      const foundGps = adminDevices.find(d => d.serial === vehicle.gpsSerial);
+      if (foundGps) initialGpsImei = foundGps.imei;
+    }
+
+    let initialCameraImei = vehicle.cameraImei || '';
+    if (!initialCameraImei && vehicle.cameraSerial) {
+      const foundCam = adminDevices.find(d => d.serial === vehicle.cameraSerial);
+      if (foundCam) initialCameraImei = foundCam.imei;
+    }
+
     setFormData({
       plate: vehicle.plate,
       brand: vehicle.brand,
@@ -200,50 +415,16 @@ export default function FleetManagement() {
       // Chuẩn hóa số điện thoại cũ trước khi đưa vào biểu mẫu chỉnh sửa.
       driverPhone: (vehicle.driverPhone || '').replace(/\D/g, ''),
       notes: vehicle.notes || '',
-      gpsImei: vehicle.gpsImei || '',
+      gpsImei: initialGpsImei,
       gpsSerial: vehicle.gpsSerial || '',
       gpsInstallDate: vehicle.gpsInstallDate || '',
-      cameraImei: vehicle.cameraImei || '',
+      cameraImei: initialCameraImei,
       cameraSerial: vehicle.cameraSerial || '',
       cameraInstallDate: vehicle.cameraInstallDate || '',
       firstImageReceivedAt: vehicle.firstImageReceivedAt || '',
     });
     setFormError('');
     setIsModalOpen(true);
-  };
-
-  // Tiện ích: Tự động tạo mã thiết bị mẫu (IMEI, Serial, Ngày lắp đặt, Active)
-  const handleAutoGenerateDevices = () => {
-    const randGps = Math.floor(100 + Math.random() * 900);
-    const randCam = Math.floor(100 + Math.random() * 900);
-    const now = new Date();
-    const today = now.toISOString().split('T')[0];
-    const hours = String(now.getHours()).padStart(2, '0');
-    const mins = String(now.getMinutes()).padStart(2, '0');
-    const nowDateTime = `${today}T${hours}:${mins}`;
-
-    setFormData(prev => ({
-      ...prev,
-      gpsImei: prev.gpsImei || `356938035643${randGps}`,
-      gpsSerial: prev.gpsSerial || `GPS-DL-${randGps}`,
-      gpsInstallDate: prev.gpsInstallDate || today,
-      cameraImei: prev.cameraImei || `356938035644${randCam}`,
-      cameraSerial: prev.cameraSerial || `CAM-DL-${randCam}`,
-      cameraInstallDate: prev.cameraInstallDate || today,
-      firstImageReceivedAt: prev.firstImageReceivedAt || nowDateTime,
-    }));
-  };
-
-  // Tiện ích: Lấy ngay mốc thời gian hiện tại cho hình ảnh đầu tiên
-  const handleSetFirstImageNow = () => {
-    const now = new Date();
-    const today = now.toISOString().split('T')[0];
-    const hours = String(now.getHours()).padStart(2, '0');
-    const mins = String(now.getMinutes()).padStart(2, '0');
-    setFormData(prev => ({
-      ...prev,
-      firstImageReceivedAt: `${today}T${hours}:${mins}`
-    }));
   };
 
   // Lưu Form Thêm / Sửa
@@ -263,7 +444,12 @@ export default function FleetManagement() {
 
     try {
       if (editingVehicle) {
-        await vehicleService.updateVehicle(tenantId, editingVehicle.id, formData);
+        // Bảo toàn tuyệt đối mốc thời gian nhận hình ảnh đầu tiên đã ghi nhận từ trước
+        const preservedFirstImage = editingVehicle.firstImageReceivedAt || formData.firstImageReceivedAt || '';
+        await vehicleService.updateVehicle(tenantId, editingVehicle.id, {
+          ...formData,
+          firstImageReceivedAt: preservedFirstImage
+        });
       } else {
         await vehicleService.createVehicle(tenantId, formData);
       }
@@ -412,144 +598,142 @@ export default function FleetManagement() {
 
       {/* 2. STATS KPI CARDS (6 Trạng thái) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
+        {/* KPI 1: TẤT CẢ */}
         <div
           onClick={() => setSelectedStatus('ALL')}
-          className={`p-4 rounded-xl border transition-all cursor-pointer ${
+          className={`p-4 rounded-xl border transition-all cursor-pointer select-none ${
             selectedStatus === 'ALL'
               ? 'bg-slate-900 text-white border-slate-900 shadow-md ring-2 ring-slate-400'
-              : 'bg-white hover:border-slate-300 text-slate-700'
+              : 'bg-white hover:border-slate-300 text-slate-700 hover:shadow-xs'
           }`}
         >
           <div className="flex justify-between items-center mb-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider opacity-80">{t('fleet.kpiTotal')}</span>
-            <Car className="w-4 h-4 opacity-70" />
+            <span className={`text-[10px] font-bold uppercase tracking-wider ${selectedStatus === 'ALL' ? 'text-slate-200' : 'text-slate-500'}`}>
+              {t('fleet.kpiTotal')}
+            </span>
+            <Car className={`w-4 h-4 ${selectedStatus === 'ALL' ? 'text-white' : 'text-slate-400'}`} />
           </div>
-          <h3 className="text-2xl font-black">{stats.total}</h3>
-          <p className="text-[10px] mt-1 opacity-70">{t('common.all')}</p>
+          <h3 className={`text-2xl font-black ${selectedStatus === 'ALL' ? 'text-white' : 'text-slate-900'}`}>
+            {stats.total}
+          </h3>
+          <p className={`text-[10px] mt-1 font-medium ${selectedStatus === 'ALL' ? 'text-slate-300' : 'text-slate-400'}`}>
+            {t('common.all')}
+          </p>
         </div>
 
+        {/* KPI 2: SẴN SÀNG CHO THUÊ */}
         <div
           onClick={() => setSelectedStatus('AVAILABLE')}
-          className={`p-4 rounded-xl border transition-all cursor-pointer ${
+          className={`p-4 rounded-xl border transition-all cursor-pointer select-none ${
             selectedStatus === 'AVAILABLE'
-              ? 'bg-emerald-600 text-white border-emerald-600 shadow-md ring-2 ring-emerald-300'
-              : 'bg-white hover:border-emerald-200 text-slate-700'
+              ? 'bg-emerald-600 text-white border-emerald-600 shadow-md shadow-emerald-600/20 ring-2 ring-emerald-300'
+              : 'bg-white hover:border-emerald-300 text-slate-700 hover:shadow-xs'
           }`}
         >
           <div className="flex justify-between items-center mb-1">
-            <span className={`text-[10px] font-bold uppercase tracking-wider ${
-              selectedStatus === 'AVAILABLE' ? 'text-emerald-100' : 'text-emerald-600 group-hover:text-emerald-700'
-            }`}>
+            <span className={`text-[10px] font-bold uppercase tracking-wider ${selectedStatus === 'AVAILABLE' ? 'text-white' : 'text-emerald-600'}`}>
               {t('fleet.kpiAvailable')}
             </span>
-            <CheckCircle2 className={`w-4 h-4 ${
-              selectedStatus === 'AVAILABLE' ? 'text-white' : 'text-emerald-500'
-            }`} />
+            <CheckCircle2 className={`w-4 h-4 ${selectedStatus === 'AVAILABLE' ? 'text-white' : 'text-emerald-500'}`} />
           </div>
-          <h3 className={`text-2xl font-black ${
-            selectedStatus === 'AVAILABLE' ? 'text-white' : 'text-emerald-600'
-          }`}>{stats.available}</h3>
-          <p className={`text-[10px] mt-1 ${
-            selectedStatus === 'AVAILABLE' ? 'text-emerald-100' : 'text-slate-400'
-          }`}>{t('fleet.subAvailable')}</p>
+          <h3 className={`text-2xl font-black ${selectedStatus === 'AVAILABLE' ? 'text-white' : 'text-emerald-600'}`}>
+            {stats.available}
+          </h3>
+          <p className={`text-[10px] mt-1 font-medium ${selectedStatus === 'AVAILABLE' ? 'text-emerald-100' : 'text-slate-400'}`}>
+            {t('fleet.subAvailable')}
+          </p>
         </div>
 
+        {/* KPI 3: ĐANG CHO THUÊ */}
         <div
           onClick={() => setSelectedStatus('RENTED')}
-          className={`p-4 rounded-xl border transition-all cursor-pointer ${
+          className={`p-4 rounded-xl border transition-all cursor-pointer select-none ${
             selectedStatus === 'RENTED'
-              ? 'bg-sky-600 text-white border-sky-600 shadow-md ring-2 ring-sky-300'
-              : 'bg-white hover:border-sky-200 text-slate-700'
+              ? 'bg-sky-600 text-white border-sky-600 shadow-md shadow-sky-600/20 ring-2 ring-sky-300'
+              : 'bg-white hover:border-sky-300 text-slate-700 hover:shadow-xs'
           }`}
         >
           <div className="flex justify-between items-center mb-1">
-            <span className={`text-[10px] font-bold uppercase tracking-wider ${
-              selectedStatus === 'RENTED' ? 'text-sky-100' : 'text-sky-600'
-            }`}>{t('fleet.kpiRented')}</span>
-            <Truck className={`w-4 h-4 ${
-              selectedStatus === 'RENTED' ? 'text-white' : 'text-sky-500'
-            }`} />
+            <span className={`text-[10px] font-bold uppercase tracking-wider ${selectedStatus === 'RENTED' ? 'text-white' : 'text-sky-600'}`}>
+              {t('fleet.kpiRented')}
+            </span>
+            <Truck className={`w-4 h-4 ${selectedStatus === 'RENTED' ? 'text-white' : 'text-sky-500'}`} />
           </div>
-          <h3 className={`text-2xl font-black ${
-            selectedStatus === 'RENTED' ? 'text-white' : 'text-sky-600'
-          }`}>{stats.rented}</h3>
-          <p className={`text-[10px] mt-1 ${
-            selectedStatus === 'RENTED' ? 'text-sky-100' : 'text-slate-400'
-          }`}>{t('fleet.subRented')}</p>
+          <h3 className={`text-2xl font-black ${selectedStatus === 'RENTED' ? 'text-white' : 'text-sky-600'}`}>
+            {stats.rented}
+          </h3>
+          <p className={`text-[10px] mt-1 font-medium ${selectedStatus === 'RENTED' ? 'text-sky-100' : 'text-slate-400'}`}>
+            {t('fleet.subRented')}
+          </p>
         </div>
 
+        {/* KPI 4: ĐÃ ĐẶT TRƯỚC */}
         <div
           onClick={() => setSelectedStatus('RESERVED')}
-          className={`p-4 rounded-xl border transition-all cursor-pointer ${
+          className={`p-4 rounded-xl border transition-all cursor-pointer select-none ${
             selectedStatus === 'RESERVED'
-              ? 'bg-indigo-600 text-white border-indigo-600 shadow-md ring-2 ring-indigo-300'
-              : 'bg-white hover:border-indigo-200 text-slate-700'
+              ? 'bg-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-600/20 ring-2 ring-indigo-300'
+              : 'bg-white hover:border-indigo-300 text-slate-700 hover:shadow-xs'
           }`}
         >
           <div className="flex justify-between items-center mb-1">
-            <span className={`text-[10px] font-bold uppercase tracking-wider ${
-              selectedStatus === 'RESERVED' ? 'text-indigo-100' : 'text-indigo-600'
-            }`}>{t('fleet.kpiReserved')}</span>
-            <Clock className={`w-4 h-4 ${
-              selectedStatus === 'RESERVED' ? 'text-white' : 'text-indigo-500'
-            }`} />
+            <span className={`text-[10px] font-bold uppercase tracking-wider ${selectedStatus === 'RESERVED' ? 'text-white' : 'text-indigo-600'}`}>
+              {t('fleet.kpiReserved')}
+            </span>
+            <Clock className={`w-4 h-4 ${selectedStatus === 'RESERVED' ? 'text-white' : 'text-indigo-500'}`} />
           </div>
-          <h3 className={`text-2xl font-black ${
-            selectedStatus === 'RESERVED' ? 'text-white' : 'text-indigo-600'
-          }`}>{stats.reserved}</h3>
-          <p className={`text-[10px] mt-1 ${
-            selectedStatus === 'RESERVED' ? 'text-indigo-100' : 'text-slate-400'
-          }`}>{t('fleet.subReserved')}</p>
+          <h3 className={`text-2xl font-black ${selectedStatus === 'RESERVED' ? 'text-white' : 'text-indigo-600'}`}>
+            {stats.reserved}
+          </h3>
+          <p className={`text-[10px] mt-1 font-medium ${selectedStatus === 'RESERVED' ? 'text-indigo-100' : 'text-slate-400'}`}>
+            {t('fleet.subReserved')}
+          </p>
         </div>
 
+        {/* KPI 5: ĐANG BẢO DƯỠNG */}
         <div
           onClick={() => setSelectedStatus('MAINTENANCE')}
-          className={`p-4 rounded-xl border transition-all cursor-pointer ${
+          className={`p-4 rounded-xl border transition-all cursor-pointer select-none ${
             selectedStatus === 'MAINTENANCE'
-              ? 'bg-amber-600 text-white border-amber-600 shadow-md ring-2 ring-amber-300'
-              : 'bg-white hover:border-amber-200 text-slate-700'
+              ? 'bg-amber-600 text-white border-amber-600 shadow-md shadow-amber-600/20 ring-2 ring-amber-300'
+              : 'bg-white hover:border-amber-300 text-slate-700 hover:shadow-xs'
           }`}
         >
           <div className="flex justify-between items-center mb-1">
-            <span className={`text-[10px] font-bold uppercase tracking-wider ${
-              selectedStatus === 'MAINTENANCE' ? 'text-amber-100' : 'text-amber-600'
-            }`}>{t('fleet.kpiMaintenance')}</span>
-            <Wrench className={`w-4 h-4 ${
-              selectedStatus === 'MAINTENANCE' ? 'text-white' : 'text-amber-500'
-            }`} />
+            <span className={`text-[10px] font-bold uppercase tracking-wider ${selectedStatus === 'MAINTENANCE' ? 'text-white' : 'text-amber-600'}`}>
+              {t('fleet.kpiMaintenance')}
+            </span>
+            <Wrench className={`w-4 h-4 ${selectedStatus === 'MAINTENANCE' ? 'text-white' : 'text-amber-500'}`} />
           </div>
-          <h3 className={`text-2xl font-black ${
-            selectedStatus === 'MAINTENANCE' ? 'text-white' : 'text-amber-600'
-          }`}>{stats.maintenance}</h3>
-          <p className={`text-[10px] mt-1 ${
-            selectedStatus === 'MAINTENANCE' ? 'text-amber-100' : 'text-slate-400'
-          }`}>{t('fleet.subMaintenance')}</p>
+          <h3 className={`text-2xl font-black ${selectedStatus === 'MAINTENANCE' ? 'text-white' : 'text-amber-600'}`}>
+            {stats.maintenance}
+          </h3>
+          <p className={`text-[10px] mt-1 font-medium ${selectedStatus === 'MAINTENANCE' ? 'text-amber-100' : 'text-slate-400'}`}>
+            {t('fleet.subMaintenance')}
+          </p>
         </div>
 
+        {/* KPI 6: CHỜ KIỂM TRA */}
         <div
           onClick={() => setSelectedStatus('PENDING_INSPECTION')}
-          className={`p-4 rounded-xl border transition-all cursor-pointer ${
+          className={`p-4 rounded-xl border transition-all cursor-pointer select-none ${
             selectedStatus === 'PENDING_INSPECTION'
-              ? 'bg-rose-600 text-white border-rose-600 shadow-md ring-2 ring-rose-300'
-              : 'bg-white hover:border-rose-200 text-slate-700'
+              ? 'bg-rose-600 text-white border-rose-600 shadow-md shadow-rose-600/20 ring-2 ring-rose-300'
+              : 'bg-white hover:border-rose-300 text-slate-700 hover:shadow-xs'
           }`}
         >
           <div className="flex justify-between items-center mb-1">
-            <span className={`text-[10px] font-bold uppercase tracking-wider ${
-              selectedStatus === 'PENDING_INSPECTION' ? 'text-rose-100' : 'text-rose-600'
-            }`}>
+            <span className={`text-[10px] font-bold uppercase tracking-wider ${selectedStatus === 'PENDING_INSPECTION' ? 'text-white' : 'text-rose-600'}`}>
               {t('fleet.kpiPendingInspection')}
             </span>
-            <AlertTriangle className={`w-4 h-4 ${
-              selectedStatus === 'PENDING_INSPECTION' ? 'text-white' : 'text-rose-500 animate-pulse'
-            }`} />
+            <AlertTriangle className={`w-4 h-4 ${selectedStatus === 'PENDING_INSPECTION' ? 'text-white' : 'text-rose-500 animate-pulse'}`} />
           </div>
-          <h3 className={`text-2xl font-black ${
-            selectedStatus === 'PENDING_INSPECTION' ? 'text-white' : 'text-rose-600'
-          }`}>{stats.pendingInspection}</h3>
-          <p className={`text-[10px] mt-1 ${
-            selectedStatus === 'PENDING_INSPECTION' ? 'text-rose-100' : 'text-slate-400'
-          }`}>{t('fleet.subPendingInspection')}</p>
+          <h3 className={`text-2xl font-black ${selectedStatus === 'PENDING_INSPECTION' ? 'text-white' : 'text-rose-600'}`}>
+            {stats.pendingInspection}
+          </h3>
+          <p className={`text-[10px] mt-1 font-medium ${selectedStatus === 'PENDING_INSPECTION' ? 'text-rose-100' : 'text-slate-400'}`}>
+            {t('fleet.subPendingInspection')}
+          </p>
         </div>
       </div>
 
@@ -924,185 +1108,171 @@ export default function FleetManagement() {
 
                 {/* KHỐI 2: THIẾT BỊ ĐỊNH VỊ GPS & CAMERA AI GẮN VỚI XE */}
                 <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
-                    <div className="flex items-center gap-2.5">
-                      <div className="p-1.5 bg-indigo-50 text-indigo-600 rounded-lg">
-                        <Cpu className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <h4 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">
-                          {t('fleet.deviceSectionTitle')}
-                        </h4>
-                        <p className="text-[11px] text-slate-400 mt-0.5">
-                          {t('fleet.deviceSectionDesc')}
-                        </p>
-                      </div>
+                  <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100">
+                    <div className="p-1.5 bg-indigo-50 text-indigo-600 rounded-lg">
+                      <Cpu className="w-4 h-4" />
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={handleAutoGenerateDevices}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer self-start sm:self-auto active:scale-95"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-                      <span>{t('fleet.autoGenDevices')}</span>
-                    </button>
+                    <div>
+                      <h4 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">
+                        {t('fleet.deviceSectionTitle')}
+                      </h4>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {t('fleet.deviceSectionDesc')}
+                      </p>
+                    </div>
                   </div>
 
                   {/* 2 Cột song song: Bên trái GPS, Bên phải Camera */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
 
                     {/* CỘT A: THIẾT BỊ ĐỊNH VỊ GPS */}
-                    <div className="p-4 bg-sky-50/50 border border-sky-200/80 rounded-xl space-y-3 flex flex-col justify-between">
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between pb-2 border-b border-sky-100">
-                          <div className="flex items-center gap-1.5">
-                            <Radio className="w-4 h-4 text-sky-600" />
-                            <span className="text-xs font-bold text-sky-900">
-                              {t('fleet.gpsDeviceTitle')}
-                            </span>
-                          </div>
-                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-100 text-sky-700 font-bold">
-                            IoT Telematics
-                          </span>
-                        </div>
-
-                        {/* IMEI Thiết bị định vị */}
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700 mb-1">
-                            {t('fleet.gpsImei')}
-                          </label>
-                          <input
-                            type="text"
-                            maxLength={15}
-                            value={formData.gpsImei}
-                            onChange={e => setFormData({ ...formData, gpsImei: e.target.value.replace(/\D/g, '') })}
-                            placeholder="VD: 356938035643817"
-                            className="w-full px-3 py-2 bg-white border border-sky-200 rounded-lg text-xs font-mono font-bold text-slate-800 outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-200"
-                          />
-                        </div>
-
-                        {/* Serial định vị */}
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700 mb-1">
-                            {t('fleet.gpsSerial')}
-                          </label>
-                          <input
-                            type="text"
-                            value={formData.gpsSerial}
-                            onChange={e => setFormData({ ...formData, gpsSerial: e.target.value.toUpperCase() })}
-                            placeholder="VD: GPS-DL-002"
-                            className="w-full px-3 py-2 bg-white border border-sky-200 rounded-lg text-xs font-mono font-bold uppercase text-slate-800 outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-200"
-                          />
-                        </div>
-
-                        {/* Ngày lắp đặt định vị */}
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700 mb-1">
-                            {t('fleet.gpsInstallDate')}
-                          </label>
-                          <input
-                            type="date"
-                            value={formData.gpsInstallDate}
-                            onChange={e => setFormData({ ...formData, gpsInstallDate: e.target.value })}
-                            className="w-full px-3 py-2 bg-white border border-sky-200 rounded-lg text-xs font-medium text-slate-800 outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-200"
-                          />
-                        </div>
+                    <div className="p-4 bg-sky-50/50 border border-sky-200/80 rounded-xl space-y-3">
+                      <div className="flex items-center gap-1.5 pb-2 border-b border-sky-100">
+                        <Radio className="w-4 h-4 text-sky-600" />
+                        <span className="text-xs font-bold text-sky-900">
+                          {t('fleet.gpsDeviceTitle')}
+                        </span>
                       </div>
 
-                      <div className="pt-2 text-[11px] text-sky-700 flex items-center gap-1.5 font-medium border-t border-sky-100">
-                        <span className="w-2 h-2 rounded-full bg-sky-500 animate-pulse" />
-                        <span>Sẵn sàng kết nối và truyền tọa độ vệ tinh</span>
+                      {/* Mã IMEI Thiết bị định vị (Tự động đồng bộ từ Admin) */}
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          {t('fleet.gpsImei')}
+                        </label>
+                        <input
+                          type="text"
+                          readOnly
+                          value={formData.gpsImei}
+                          placeholder={t('fleet.autoSyncedImei') || 'Tự động đồng bộ từ thiết bị Admin'}
+                          className="w-full px-3 py-2 bg-slate-100/90 border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-600 outline-none cursor-not-allowed select-all"
+                        />
+                      </div>
+
+                      {/* Số Serial định vị (Combobox lấy từ thiết bị Admin) */}
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          {t('fleet.gpsSerial')}
+                        </label>
+                        <select
+                          value={formData.gpsSerial}
+                          onChange={e => handleSelectGpsSerial(e.target.value)}
+                          className="w-full px-3 py-2 bg-white border border-sky-200 rounded-lg text-xs font-mono font-bold uppercase text-slate-800 outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-200 cursor-pointer"
+                        >
+                          <option value="">
+                            {activeGpsOptions.length > 0
+                              ? `-- ${t('fleet.selectGpsPlaceholder') || 'Chọn Serial định vị từ Admin...'} --`
+                              : `-- ${t('fleet.noGpsAvailable') || 'Không có thiết bị định vị khả dụng (đã gắn hết)'} --`}
+                          </option>
+                          {activeGpsOptions.map(dev => (
+                            <option key={dev.id || dev.serial} value={dev.serial}>
+                              {dev.serial} {dev.imei ? `(IMEI: ${dev.imei})` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Ngày lắp đặt định vị */}
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          {t('fleet.gpsInstallDate')}
+                        </label>
+                        <input
+                          type="date"
+                          value={formData.gpsInstallDate}
+                          onChange={e => setFormData({ ...formData, gpsInstallDate: e.target.value })}
+                          className="w-full px-3 py-2 bg-white border border-sky-200 rounded-lg text-xs font-medium text-slate-800 outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-200"
+                        />
                       </div>
                     </div>
 
                     {/* CỘT B: CAMERA AI DMS */}
-                    <div className="p-4 bg-indigo-50/50 border border-indigo-200/80 rounded-xl space-y-3 flex flex-col justify-between">
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between pb-2 border-b border-indigo-100">
-                          <div className="flex items-center gap-1.5">
-                            <Camera className="w-4 h-4 text-indigo-600" />
-                            <span className="text-xs font-bold text-indigo-900">
-                              {t('fleet.cameraDeviceTitle')}
-                            </span>
+                    <div className="p-4 bg-indigo-50/50 border border-indigo-200/80 rounded-xl space-y-3">
+                      <div className="flex items-center gap-1.5 pb-2 border-b border-indigo-100">
+                        <Camera className="w-4 h-4 text-indigo-600" />
+                        <span className="text-xs font-bold text-indigo-900">
+                          {t('fleet.cameraDeviceTitle')}
+                        </span>
+                      </div>
+
+                      {/* Mã IMEI Camera AI (Tự động đồng bộ từ Admin) */}
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          {t('fleet.cameraImei')}
+                        </label>
+                        <input
+                          type="text"
+                          readOnly
+                          value={formData.cameraImei}
+                          placeholder={t('fleet.autoSyncedImei') || 'Tự động đồng bộ từ thiết bị Admin'}
+                          className="w-full px-3 py-2 bg-slate-100/90 border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-600 outline-none cursor-not-allowed select-all"
+                        />
+                      </div>
+
+                      {/* Số Serial Camera AI (Combobox lấy từ thiết bị Admin) */}
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          {t('fleet.cameraSerial')}
+                        </label>
+                        <select
+                          value={formData.cameraSerial}
+                          onChange={e => handleSelectCameraSerial(e.target.value)}
+                          className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-lg text-xs font-mono font-bold uppercase text-slate-800 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-200 cursor-pointer"
+                        >
+                          <option value="">
+                            {activeCameraOptions.length > 0
+                              ? `-- ${t('fleet.selectCameraPlaceholder') || 'Chọn Serial Camera từ Admin...'} --`
+                              : `-- ${t('fleet.noCameraAvailable') || 'Không có Camera AI khả dụng (đã gắn hết)'} --`}
+                          </option>
+                          {activeCameraOptions.map(dev => (
+                            <option key={dev.id || dev.serial} value={dev.serial}>
+                              {dev.serial} {dev.imei ? `(IMEI: ${dev.imei})` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Ngày lắp đặt Camera */}
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          {t('fleet.cameraInstallDate')}
+                        </label>
+                        <input
+                          type="date"
+                          value={formData.cameraInstallDate}
+                          onChange={e => setFormData({ ...formData, cameraInstallDate: e.target.value })}
+                          className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-lg text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-200"
+                        />
+                      </div>
+
+                      {/* Thời gian nhận hình ảnh đầu tiên khi active thiết bị */}
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          {t('fleet.firstImageTime')}
+                        </label>
+                        {editingVehicle?.firstImageReceivedAt ? (
+                          <div className="space-y-1">
+                            <input
+                              type="datetime-local"
+                              readOnly
+                              value={formData.firstImageReceivedAt}
+                              className="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg text-xs font-mono font-medium text-slate-600 outline-none cursor-not-allowed select-all"
+                            />
+                            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600">
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                              <span>{t('fleet.firstImageRecorded') || 'Đã ghi nhận mốc kích hoạt ban đầu (Bảo toàn dữ liệu)'}</span>
+                            </div>
                           </div>
-                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 font-bold">
-                            AI DMS Vision
-                          </span>
-                        </div>
-
-                        {/* IMEI Camera AI */}
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700 mb-1">
-                            {t('fleet.cameraImei')}
-                          </label>
-                          <input
-                            type="text"
-                            maxLength={15}
-                            value={formData.cameraImei}
-                            onChange={e => setFormData({ ...formData, cameraImei: e.target.value.replace(/\D/g, '') })}
-                            placeholder="VD: 356938035643809"
-                            className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-lg text-xs font-mono font-bold text-slate-800 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-200"
-                          />
-                        </div>
-
-                        {/* Serial Camera AI */}
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700 mb-1">
-                            {t('fleet.cameraSerial')}
-                          </label>
-                          <input
-                            type="text"
-                            value={formData.cameraSerial}
-                            onChange={e => setFormData({ ...formData, cameraSerial: e.target.value.toUpperCase() })}
-                            placeholder="VD: CAM-DL-001"
-                            className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-lg text-xs font-mono font-bold uppercase text-slate-800 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-200"
-                          />
-                        </div>
-
-                        {/* Ngày lắp đặt Camera */}
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700 mb-1">
-                            {t('fleet.cameraInstallDate')}
-                          </label>
-                          <input
-                            type="date"
-                            value={formData.cameraInstallDate}
-                            onChange={e => setFormData({ ...formData, cameraInstallDate: e.target.value })}
-                            className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-lg text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-200"
-                          />
-                        </div>
-
-                        {/* Thời gian nhận hình ảnh đầu tiên khi active thiết bị */}
-                        <div>
-                          <div className="flex items-center justify-between mb-1">
-                            <label className="text-xs font-bold text-slate-700">
-                              {t('fleet.firstImageTime')}
-                            </label>
-                            <button
-                              type="button"
-                              onClick={handleSetFirstImageNow}
-                              className="text-[10px] font-bold text-indigo-600 hover:text-indigo-800 hover:underline flex items-center gap-0.5 cursor-pointer"
-                            >
-                              <Clock className="w-2.5 h-2.5" />
-                              <span>{t('fleet.nowBtn')}</span>
-                            </button>
-                          </div>
+                        ) : (
                           <input
                             type="datetime-local"
                             value={formData.firstImageReceivedAt}
                             onChange={e => setFormData({ ...formData, firstImageReceivedAt: e.target.value })}
                             className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-lg text-xs font-mono font-medium text-slate-800 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-200"
                           />
-                          <p className="text-[10px] text-slate-400 mt-1 leading-tight">
-                            {t('fleet.firstImageHint')}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="pt-2 text-[11px] text-indigo-700 flex items-center gap-1.5 font-medium border-t border-indigo-100">
-                        <span className="w-2 h-2 rounded-full bg-indigo-500" />
-                        <span>Kênh truyền ảnh trực tiếp DMS và lưu trữ bằng chứng</span>
+                        )}
+                        <p className="text-[10px] text-slate-400 mt-1 leading-tight">
+                          {t('fleet.firstImageHint')}
+                        </p>
                       </div>
                     </div>
 
