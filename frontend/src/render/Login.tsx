@@ -42,10 +42,15 @@ const DEMO_DB = {
     { id: 'CORE', name: 'Admin chuẩn bị bảo vệ đồ án', code: 'ADMIN' }
   ],
   users: [
+    // dữ liệu công ty A, B - chung 1 chủ nhưng sẽ có phân luồng ra 
     { username: 'owner.an', password: '123456', access: { 'COMPANY_A': 'TENANT_ADMIN', 'COMPANY_B': 'TENANT_ADMIN' } },
-    { username: 'adminan', password: '123456', access: { 'COMPANY_A': 'TENANT_ADMIN' } },
+    // owner.long chỉ được xem dữ liệu công ty A
+    { username: 'owner.long', password: '123456', access: { 'COMPANY_A': 'TENANT_ADMIN' } },
+    // staff công ty a
     { username: 'staff.a', password: '123456', access: { 'COMPANY_A': 'TENANT_STAFF' } },
+    //staff công ty b
     { username: 'staff.b', password: '123456', access: { 'COMPANY_B': 'TENANT_STAFF' } },
+    // dữ liệu công ty C
     { username: 'owner.c', password: '123456', access: { 'COMPANY_C': 'TENANT_ADMIN' } },
     { username: 'staff.c', password: '123456', access: { 'COMPANY_C': 'TENANT_STAFF' } },
   ]
@@ -418,10 +423,10 @@ export default function Login() {
             </div>}
           </div>
 
-        <footer className="mt-4 text-center text-sm leading-6 text-slate-600 [&_a]:font-semibold [&_a]:text-teal-800 [&_a:hover]:underline [&_a:focus-visible]:outline-2 [&_a:focus-visible]:outline-offset-2">
-          {language === 'vi' ? 'Bạn là Quản trị viên hệ thống? ' : 'Are you a System Administrator? '}
-          <Link to="/overview/admin/login">{language === 'vi' ? 'Truy cập Admin' : 'Super Admin Portal'}</Link>
-        </footer>
+          <footer className="mt-4 text-center text-sm leading-6 text-slate-600 [&_a]:font-semibold [&_a]:text-teal-800 [&_a:hover]:underline [&_a:focus-visible]:outline-2 [&_a:focus-visible]:outline-offset-2">
+            {language === 'vi' ? 'Bạn là Quản trị viên hệ thống? ' : 'Are you a System Administrator? '}
+            <Link to="/overview/admin/login">{language === 'vi' ? 'Truy cập Admin' : 'Super Admin Portal'}</Link>
+          </footer>
         </div>
       </main>
       <div className="relative hidden min-h-screen overflow-hidden lg:block" aria-hidden="true"><img src={fleetImage} alt="" className="absolute inset-0 h-full w-full object-cover" /></div>
