@@ -458,7 +458,24 @@ export default function FleetManagement() {
     setIsModalOpen(true);
   };
 
-  // Lưu Form Thêm / Sửa
+  /**
+   * Phương thức: handleSubmitForm
+   * Mục đích: Xử lý lưu dữ liệu Form cho cả 2 luồng: Thêm mới (Create) và Cập nhật (Edit) phương tiện.
+   * 
+   * Chi tiết luồng xử lý và các điều kiện ràng buộc:
+   * 1. Bước 1 - Kiểm tra Biển số xe: Biển số là trường định danh bắt buộc, không được để trống hoặc chỉ chứa khoảng trắng.
+   * 2. Bước 2 - Kiểm tra Số điện thoại tài xế (nếu có nhập): Phải tuân theo định dạng 10 chữ số và bắt đầu bằng số 0.
+   * 3. Bước 3 - Phân luồng nghiệp vụ:
+   *    - Trường hợp Cập nhật (editingVehicle !== null):
+   *      + Bảo toàn tuyệt đối giá trị `firstImageReceivedAt` đã ghi nhận ban đầu từ thiết bị, ngăn chặn việc bị ghi đè
+   *        khi người dùng chỉ muốn cập nhật thông tin biển số, tài xế hoặc ngày lắp đặt.
+   *      + Gọi `vehicleService.updateVehicle` để đồng bộ dữ liệu.
+   *    - Trường hợp Thêm mới (editingVehicle === null):
+   *      + Khởi tạo phương tiện với `firstImageReceivedAt = ''` (rỗng) vì xe mới tạo chưa lắp đặt xong thiết bị
+   *        và chưa chụp bức ảnh đầu tiên về hệ thống.
+   *      + Gọi `vehicleService.createVehicle` để lưu mới.
+   * 4. Bước 4 - Hoàn tất: Đóng modal, xóa thông báo lỗi và tải lại danh sách đội xe để cập nhật giao diện người dùng.
+   */
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.plate.trim()) {
@@ -1280,7 +1297,16 @@ export default function FleetManagement() {
                         />
                       </div>
 
-                      {/* Thời gian nhận hình ảnh đầu tiên khi active thiết bị (Chỉ hiển thị ở phần Cập nhật phương tiện) */}
+                      {/* 
+                        KHỐI HIỂN THỊ THỜI GIAN NHẬN HÌNH ẢNH ĐẦU TIÊN KHI ACTIVE:
+                        - Quy tắc hiển thị: Chỉ xuất hiện ở chế độ Cập nhật phương tiện (editingVehicle !== null).
+                          Ẩn hoàn toàn khi Thêm phương tiện mới vì xe mới chưa hoàn thành lắp đặt phần cứng.
+                        - Phân nhánh 1 - Đã có mốc ảnh: Hiển thị mốc thời gian dạng chỉ đọc (Read-only) và thông báo
+                          trạng thái "Camera hoạt động ổn định" với biểu tượng tích xanh.
+                        - Phân nhánh 2 - Chưa có mốc ảnh: Hiển thị khung cảnh báo màu vàng giải thích quy trình tự động:
+                          khi lắp đặt xong, bức ảnh đầu tiên chụp gửi về sẽ tự động ghi nhận làm mốc kích hoạt,
+                          kèm nút bấm thử nghiệm cho phép người dùng mô phỏng quá trình này nếu muốn.
+                      */}
                       {editingVehicle && (
                         <div>
                           <label className="block text-xs font-bold text-slate-700 mb-1">

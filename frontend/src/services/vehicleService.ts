@@ -615,8 +615,24 @@ class VehicleService {
   }
 
   /**
-   * Tự động ghi nhận mốc thời gian khi thiết bị Camera AI chụp bức ảnh đầu tiên gửi về sau khi hoàn tất lắp đặt.
-   * Nếu phương tiện đã có mốc này từ trước thì bảo toàn mốc cũ, không ghi đè.
+   * Phương thức: recordFirstImageIfCaptured
+   * Mục đích: Tự động ghi nhận mốc thời gian khi thiết bị Camera chụp bức ảnh đầu tiên gửi về hệ thống sau khi lắp đặt.
+   * 
+   * Thuật toán và luồng xử lý:
+   * 1. Bước 1 - Tìm kiếm phương tiện: Tra cứu phương tiện theo `tenantId` và `idOrPlate` trong kho lưu trữ dữ liệu.
+   *    Nếu không tìm thấy, trả về `null` để tránh lỗi ngoại lệ không mong muốn.
+   * 2. Bước 2 - Kiểm tra tính nguyên vẹn:
+   *    - Nếu phương tiện ĐÃ CÓ mốc `firstImageReceivedAt` từ trước: Lập tức trả về đối tượng hiện tại,
+   *      bảo toàn 100% mốc kích hoạt ban đầu và không bao giờ ghi đè dữ liệu lịch sử.
+   * 3. Bước 3 - Ghi nhận mốc kích hoạt:
+   *    - Nếu phương tiện CHƯA CÓ mốc: Gán thời gian theo tham số `capturedAt` (nếu thiết bị truyền lên)
+   *      hoặc tự động lấy thời điểm hiện tại (`new Date().toISOString().slice(0, 16)`).
+   * 4. Bước 4 - Cập nhật và lưu trữ: Cập nhật trường `updatedAt` và lưu lại vào Storage.
+   * 
+   * @param tenantId Mã định danh doanh nghiệp thuê xe
+   * @param idOrPlate ID phương tiện hoặc Biển số xe
+   * @param capturedAt Thời điểm chụp ảnh từ thiết bị (tùy chọn)
+   * @returns Phương tiện đã cập nhật hoặc null nếu không tìm thấy
    */
   async recordFirstImageIfCaptured(
     tenantId: string,
