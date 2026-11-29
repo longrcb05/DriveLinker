@@ -1,7 +1,8 @@
 import { NextRequest } from 'next/server';
 import AuthService from '@/auth/service/AuthService';
 import ApiResponse from '@/common/response/ApiResponse';
-import JwtService from '@/common/security/JwtService';
+import RoleGuard from '@/common/security/RoleGuard';
+import { handleApiError } from '@/common/errors/ApiErrorHandler';
 
 /**
  * Controller xử lý các API liên quan đến xác thực (Authentication).
@@ -14,7 +15,16 @@ export class AuthController {
   static async login(request: NextRequest) {
     try {
       const body = await request.json();
-      const responseData = await AuthService.login(body);
+      const ipAddress =
+        request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+        request.headers.get('x-real-ip') ||
+        '127.0.0.1';
+      const userAgent = request.headers.get('user-agent') || 'Unknown';
+      const responseData = await AuthService.login(body, {
+        ipAddress,
+        userAgent,
+        deviceFingerprint: body?.deviceFingerprint,
+      });
       return ApiResponse.success(responseData);
     } catch (error: any) {
       return ApiResponse.error(error.message || 'Đăng nhập thất bại.', 400);
@@ -26,22 +36,11 @@ export class AuthController {
    */
   static async getMe(request: NextRequest) {
     try {
-      const authHeader = request.headers.get('authorization');
-      const token = JwtService.getTokenFromHeader(authHeader);
-
-      if (!token) {
-        return ApiResponse.forbidden('Chưa xác thực người dùng.');
-      }
-
-      const user = await JwtService.extractUser(token);
-      if (!user) {
-        return ApiResponse.forbidden('Token không hợp lệ hoặc đã hết hạn.');
-      }
-
-      const responseData = await AuthService.getMe(user.userId);
+      const user = await RoleGuard.requireAuth(request);
+      const responseData = await AuthService.getMe(user.userId, user.organizationId, user.role);
       return ApiResponse.success(responseData);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi xử lý yêu cầu.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi xử lý yêu cầu.');
     }
   }
 }

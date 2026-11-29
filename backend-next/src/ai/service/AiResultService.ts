@@ -1,6 +1,7 @@
 import prisma from '@/lib/prisma';
 import { AiResultRequest } from '@/ai/dto/AiResultRequest';
-import { MonitoringStatus } from '@/monitoring/enums/MonitoringStatus';
+import { resolveOrCreateMonitoringSession } from '@/monitoring/service/MonitoringSessionHelper';
+import { aiResultPayloadSchema } from '@/common/validation/ZodSchemas';
 
 /**
  * Service lưu trữ kết quả phân tích AI hành vi tài xế.
@@ -8,13 +9,7 @@ import { MonitoringStatus } from '@/monitoring/enums/MonitoringStatus';
  */
 export class AiResultService {
   public static async saveAiResult(request: AiResultRequest, deviceId: number): Promise<void> {
-    if (
-      request.drowsinessScore !== undefined &&
-      request.drowsinessScore !== null &&
-      request.drowsinessScore > 100
-    ) {
-      throw new Error('Drowsiness score không được vượt quá 100');
-    }
+    aiResultPayloadSchema.parse(request);
 
     // Idempotency check
     const existing = await prisma.aiResult.findUnique({
@@ -31,43 +26,17 @@ export class AiResultService {
       },
     });
 
-    if (!device || !device.vehicle) {
-      throw new Error('Thiết bị không tồn tại hoặc chưa được gán vào xe');
+    if (!device || !device.vehicle || !device.organizationId) {
+      throw new Error('Thiết bị không tồn tại hoặc chưa được gán vào doanh nghiệp/xe');
     }
 
     const vehicle = device.vehicle;
 
-    let activeSession = await prisma.monitoringSession.findFirst({
-      where: {
-        vehicleId: vehicle.id,
-        status: MonitoringStatus.ACTIVE,
-      },
-    });
-
-    // Tự động kích hoạt phiên giám sát nếu chưa có
-    if (!activeSession) {
-      const contract =
-        (await prisma.rentalContract.findFirst({
-          where: { vehicleId: vehicle.id },
-          orderBy: { id: 'desc' },
-        })) ||
-        (await prisma.rentalContract.findFirst({
-          orderBy: { id: 'desc' },
-        }));
-
-      if (contract) {
-        activeSession = await prisma.monitoringSession.create({
-          data: {
-            contractId: contract.id,
-            vehicleId: vehicle.id,
-            startedAt: new Date(),
-            status: MonitoringStatus.ACTIVE,
-          },
-        });
-      } else {
-        throw new Error('Xe chưa có hợp đồng nào để khởi tạo phiên giám sát AI.');
-      }
-    }
+    const activeSession = await resolveOrCreateMonitoringSession(
+      vehicle.id,
+      device.organizationId,
+      'AI'
+    );
 
     const occurredAtDate = new Date(request.occurredAt);
 

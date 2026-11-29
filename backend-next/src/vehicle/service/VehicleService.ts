@@ -66,27 +66,65 @@ export class VehicleService {
     }
   }
 
+  private static readonly VALID_STATUSES = [
+    'AVAILABLE',
+    'RENTED',
+    'RESERVED',
+    'MAINTENANCE',
+    'PENDING_INSPECTION',
+    'INACTIVE',
+  ];
+
+  private static validateOptionalSpecs(data: {
+    year?: number | null;
+    seats?: number | null;
+    driverPhone?: string | null;
+  }): void {
+    if (data.year !== undefined && data.year !== null) {
+      const currentYear = new Date().getFullYear();
+      if (!Number.isInteger(data.year) || data.year < 1980 || data.year > currentYear + 1) {
+        throw new Error(`Năm sản xuất phải từ 1980 đến ${currentYear + 1}.`);
+      }
+    }
+
+    if (data.seats !== undefined && data.seats !== null) {
+      if (!Number.isInteger(data.seats) || data.seats < 2 || data.seats > 60) {
+        throw new Error('Số chỗ ngồi phải từ 2 đến 60.');
+      }
+    }
+
+    if (data.driverPhone && !/^0\d{9}$/.test(data.driverPhone.trim())) {
+      throw new Error('Số điện thoại tài xế phải gồm 10 chữ số và bắt đầu bằng số 0.');
+    }
+  }
+
   public static async createVehicle(
-    request: VehicleRequest,
+    request: VehicleRequest & { year?: number; seats?: number; driverPhone?: string },
     organizationId: number
   ): Promise<VehicleResponse> {
-    if (!request.licensePlate || request.licensePlate.trim() === '') {
+    const normalizedPlate = (request.licensePlate || '').trim().toUpperCase();
+    const normalizedType = (request.vehicleType || '').trim().toUpperCase();
+    const normalizedBrand = (request.brand || '').trim();
+    const normalizedModel = (request.model || '').trim();
+
+    if (!normalizedPlate) {
       throw new Error('Biển số xe không được để trống');
     }
-    if (!request.vehicleType || request.vehicleType.trim() === '') {
+    if (!normalizedType) {
       throw new Error('Loại xe không được để trống');
     }
-    if (!request.brand || request.brand.trim() === '') {
-      throw new Error('Hãng xe không được để trống');
+    if (!normalizedBrand || normalizedBrand.length > 50) {
+      throw new Error('Hãng xe không được để trống và tối đa 50 ký tự');
     }
-    if (!request.model || request.model.trim() === '') {
-      throw new Error('Dòng xe không được để trống');
+    if (!normalizedModel || normalizedModel.length > 50) {
+      throw new Error('Dòng xe không được để trống và tối đa 50 ký tự');
     }
 
-    this.validateLicensePlate(request.licensePlate, request.vehicleType);
+    this.validateLicensePlate(normalizedPlate, normalizedType);
+    this.validateOptionalSpecs(request);
 
     const existingVehicle = await prisma.vehicle.findUnique({
-      where: { licensePlate: request.licensePlate },
+      where: { licensePlate: normalizedPlate },
     });
     if (existingVehicle) {
       throw new Error('Biển số xe này đã tồn tại trong hệ thống!');
@@ -94,10 +132,13 @@ export class VehicleService {
 
     const newVehicle = await prisma.vehicle.create({
       data: {
-        licensePlate: request.licensePlate,
-        vehicleType: request.vehicleType,
-        brand: request.brand,
-        model: request.model,
+        licensePlate: normalizedPlate,
+        vehicleType: normalizedType,
+        brand: normalizedBrand,
+        model: normalizedModel,
+        year: request.year ?? null,
+        seats: request.seats ?? null,
+        driverPhone: request.driverPhone?.trim() || null,
         organizationId: organizationId,
         status: 'AVAILABLE',
       },
@@ -110,9 +151,10 @@ export class VehicleService {
     const listFromDB = await prisma.vehicle.findMany({
       where: { organizationId: orgId },
       orderBy: { createdAt: 'desc' },
+      take: 500,
     });
 
-    return listFromDB.map((v) => new VehicleResponse(v));
+    return listFromDB.map((v: any) => new VehicleResponse(v));
   }
 
   public static async getVehicleById(vehicleId: number, orgId: number): Promise<VehicleResponse> {
@@ -128,6 +170,112 @@ export class VehicleService {
     }
 
     return new VehicleResponse(vehicle);
+  }
+
+  public static async updateVehicle(
+    vehicleId: number,
+    orgId: number,
+    data: {
+      licensePlate?: string;
+      vehicleType?: string;
+      brand?: string;
+      model?: string;
+      year?: number;
+      seats?: number;
+      driverPhone?: string | null;
+      status?: string;
+    }
+  ): Promise<VehicleResponse> {
+    const existing = await prisma.vehicle.findFirst({
+      where: { id: vehicleId, organizationId: orgId },
+    });
+    if (!existing) {
+      throw new Error('Không tìm thấy phương tiện hoặc bạn không có quyền truy cập.');
+    }
+
+    this.validateOptionalSpecs(data);
+
+    if (data.status && !this.VALID_STATUSES.includes(data.status)) {
+      throw new Error('Trạng thái phương tiện không hợp lệ.');
+    }
+
+    if (data.licensePlate && data.licensePlate.trim().toUpperCase() !== existing.licensePlate) {
+      const normalizedPlate = data.licensePlate.trim().toUpperCase();
+      this.validateLicensePlate(normalizedPlate, data.vehicleType || existing.vehicleType || 'CAR');
+      const dup = await prisma.vehicle.findUnique({ where: { licensePlate: normalizedPlate } });
+      if (dup && dup.id !== vehicleId) {
+        throw new Error('Biển số xe này đã tồn tại trong hệ thống!');
+      }
+    }
+
+    if (data.status && data.status !== existing.status) {
+      if (data.status === 'INACTIVE' || data.status === 'MAINTENANCE') {
+        const activeContract = await prisma.rentalContract.findFirst({
+          where: { vehicleId, status: { in: ['ACTIVE', 'CONFIRMED'] } },
+        });
+        if (activeContract) {
+          throw new Error('Không thể chuyển trạng thái khi xe đang có hợp đồng ACTIVE hoặc CONFIRMED.');
+        }
+      }
+    }
+
+    const updated = await prisma.vehicle.update({
+      where: { id: vehicleId },
+      data: {
+        licensePlate: data.licensePlate ? data.licensePlate.trim().toUpperCase() : undefined,
+        vehicleType: data.vehicleType,
+        brand: data.brand?.trim(),
+        model: data.model?.trim(),
+        year: data.year,
+        seats: data.seats,
+        driverPhone: data.driverPhone === null ? null : data.driverPhone?.trim(),
+        status: data.status,
+      },
+    });
+
+    return new VehicleResponse(updated);
+  }
+
+  public static async deleteVehicle(vehicleId: number, orgId: number): Promise<void> {
+    const existing = await prisma.vehicle.findFirst({
+      where: { id: vehicleId, organizationId: orgId },
+    });
+    if (!existing) {
+      throw new Error('Không tìm thấy phương tiện hoặc bạn không có quyền truy cập.');
+    }
+
+    const blockingContract = await prisma.rentalContract.findFirst({
+      where: { vehicleId, status: { in: ['ACTIVE', 'CONFIRMED'] } },
+    });
+    if (blockingContract) {
+      throw new Error('Không thể xóa phương tiện đang có hợp đồng ACTIVE hoặc CONFIRMED.');
+    }
+
+    await prisma.vehicle.delete({ where: { id: vehicleId } });
+  }
+
+  public static async inspectVehicle(
+    vehicleId: number,
+    orgId: number,
+    passed: boolean
+  ): Promise<VehicleResponse> {
+    const existing = await prisma.vehicle.findFirst({
+      where: { id: vehicleId, organizationId: orgId },
+    });
+    if (!existing) {
+      throw new Error('Không tìm thấy phương tiện hoặc bạn không có quyền truy cập.');
+    }
+
+    if (existing.status !== 'PENDING_INSPECTION' && existing.status !== 'MAINTENANCE') {
+      throw new Error('Chỉ có thể nghiệm thu xe ở trạng thái PENDING_INSPECTION hoặc MAINTENANCE.');
+    }
+
+    const updated = await prisma.vehicle.update({
+      where: { id: vehicleId },
+      data: { status: passed ? 'AVAILABLE' : 'MAINTENANCE' },
+    });
+
+    return new VehicleResponse(updated);
   }
 }
 

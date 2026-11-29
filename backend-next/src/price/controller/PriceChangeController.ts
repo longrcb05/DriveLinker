@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
-import JwtService from '@/common/security/JwtService';
+import RoleGuard from '@/common/security/RoleGuard';
+import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import PriceChangeService from '@/price/service/PriceChangeService';
 
 /**
@@ -12,22 +13,14 @@ export class PriceChangeController {
    */
   static async createRequest(request: NextRequest, contractId: number) {
     try {
-      const authHeader = request.headers.get('authorization');
-      const token = JwtService.getTokenFromHeader(authHeader);
-      if (!token) {
-        return ApiResponse.unauthorized('Chưa xác thực người dùng.');
-      }
-
-      const userPayload = await JwtService.extractUser(token);
-      if (!userPayload) {
-        return ApiResponse.unauthorized('Token không hợp lệ hoặc đã hết hạn.');
-      }
+      const userPayload = await RoleGuard.requireAuth(request);
+      RoleGuard.requireWriteAccess(userPayload);
 
       const body = await request.json();
       const response = await PriceChangeService.createRequest(contractId, userPayload.userId, body);
       return ApiResponse.success(response, 'Đã gửi yêu cầu thay đổi giá thành công.');
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi gửi yêu cầu đổi giá.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi gửi yêu cầu đổi giá.');
     }
   }
 
@@ -36,24 +29,15 @@ export class PriceChangeController {
    */
   static async getRequests(request: NextRequest) {
     try {
-      const authHeader = request.headers.get('authorization');
-      const token = JwtService.getTokenFromHeader(authHeader);
-      if (!token) {
-        return ApiResponse.unauthorized('Chưa xác thực người dùng.');
-      }
-
-      const userPayload = await JwtService.extractUser(token);
-      if (!userPayload) {
-        return ApiResponse.unauthorized('Token không hợp lệ hoặc đã hết hạn.');
-      }
+      const userPayload = await RoleGuard.requireAuth(request);
 
       const { searchParams } = new URL(request.url);
       const status = searchParams.get('status') || undefined;
 
       const list = await PriceChangeService.getRequests(userPayload.organizationId, status);
       return ApiResponse.success(list);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi lấy danh sách yêu cầu đổi giá.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi lấy danh sách yêu cầu đổi giá.');
     }
   }
 
@@ -62,16 +46,8 @@ export class PriceChangeController {
    */
   static async approveRequest(request: NextRequest, requestId: number) {
     try {
-      const authHeader = request.headers.get('authorization');
-      const token = JwtService.getTokenFromHeader(authHeader);
-      if (!token) {
-        return ApiResponse.unauthorized('Chưa xác thực người dùng.');
-      }
-
-      const userPayload = await JwtService.extractUser(token);
-      if (!userPayload) {
-        return ApiResponse.unauthorized('Token không hợp lệ hoặc đã hết hạn.');
-      }
+      const userPayload = await RoleGuard.requireAuth(request);
+      RoleGuard.requireTenantAdmin(userPayload);
 
       let managerNote: string | undefined;
       try {
@@ -84,11 +60,12 @@ export class PriceChangeController {
       const response = await PriceChangeService.approveRequest(
         requestId,
         userPayload.userId,
+        userPayload.organizationId,
         managerNote
       );
       return ApiResponse.success(response, 'Đã phê duyệt thay đổi giá thành công.');
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi phê duyệt yêu cầu đổi giá.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi phê duyệt yêu cầu đổi giá.');
     }
   }
 
@@ -97,16 +74,8 @@ export class PriceChangeController {
    */
   static async rejectRequest(request: NextRequest, requestId: number) {
     try {
-      const authHeader = request.headers.get('authorization');
-      const token = JwtService.getTokenFromHeader(authHeader);
-      if (!token) {
-        return ApiResponse.unauthorized('Chưa xác thực người dùng.');
-      }
-
-      const userPayload = await JwtService.extractUser(token);
-      if (!userPayload) {
-        return ApiResponse.unauthorized('Token không hợp lệ hoặc đã hết hạn.');
-      }
+      const userPayload = await RoleGuard.requireAuth(request);
+      RoleGuard.requireTenantAdmin(userPayload);
 
       let managerNote: string | undefined;
       try {
@@ -119,11 +88,12 @@ export class PriceChangeController {
       const response = await PriceChangeService.rejectRequest(
         requestId,
         userPayload.userId,
+        userPayload.organizationId,
         managerNote
       );
       return ApiResponse.success(response, 'Đã từ chối yêu cầu thay đổi giá.');
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi từ chối yêu cầu đổi giá.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi từ chối yêu cầu đổi giá.');
     }
   }
 }

@@ -9,6 +9,8 @@ export interface JwtUserPayload {
   role: string;
   organizationId: number;
   companyCode: string;
+  isImpersonating?: boolean;
+  coreAdminId?: number;
 }
 
 /**
@@ -26,6 +28,8 @@ export class JwtService {
       role: user.role,
       organizationId: user.organizationId,
       companyCode: user.companyCode,
+      isImpersonating: user.isImpersonating ?? false,
+      coreAdminId: user.coreAdminId,
       sub: user.userId.toString(),
     })
       .setProtectedHeader({ alg: 'HS256' })
@@ -46,6 +50,8 @@ export class JwtService {
         role: String(payload.role),
         organizationId: Number(payload.organizationId),
         companyCode: String(payload.companyCode),
+        isImpersonating: Boolean(payload.isImpersonating),
+        coreAdminId: payload.coreAdminId ? Number(payload.coreAdminId) : undefined,
       };
     } catch (error) {
       return null;

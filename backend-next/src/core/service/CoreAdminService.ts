@@ -11,19 +11,21 @@ export class CoreAdminService {
       throw new Error('Vui lòng cung cấp đầy đủ tên đăng nhập và mật khẩu.');
     }
 
-    // Tự động khởi tạo tài khoản Super Admin mặc định nếu DB chưa có
-    const adminCount = await prisma.coreAdmin.count();
-    if (adminCount === 0) {
-      const defaultHash = bcrypt.hashSync('Password@123', 10);
-      await prisma.coreAdmin.create({
-        data: {
-          username: 'superadmin',
-          passwordHash: defaultHash,
-          fullName: 'DriveLinker Root Administrator',
-          email: 'admin@drivelinker.vn',
-          status: 'ACTIVE',
-        },
-      });
+    // Tự động khởi tạo tài khoản Super Admin mặc định nếu DB chưa có (chỉ ở môi trường dev/test)
+    if (process.env.NODE_ENV !== 'production') {
+      const adminCount = await prisma.coreAdmin.count();
+      if (adminCount === 0) {
+        const defaultHash = bcrypt.hashSync('Password@123', 10);
+        await prisma.coreAdmin.create({
+          data: {
+            username: 'superadmin',
+            passwordHash: defaultHash,
+            fullName: 'DriveLinker Root Administrator',
+            email: 'admin@drivelinker.vn',
+            status: 'ACTIVE',
+          },
+        });
+      }
     }
 
     const admin = await prisma.coreAdmin.findUnique({
@@ -39,11 +41,12 @@ export class CoreAdminService {
       throw new Error('Mật khẩu không chính xác.');
     }
 
-    // Sinh JWT với quyền Super Admin
+    // Sinh JWT với quyền Core Admin thực tế (SUPER_ADMIN / SUPPORT_ADMIN / BILLING_ADMIN)
+    const adminRole = admin.role || 'SUPER_ADMIN';
     const token = await JwtService.generateToken({
       userId: admin.id,
       username: admin.username,
-      role: 'SUPER_ADMIN',
+      role: adminRole,
       organizationId: 0,
       companyCode: 'ROOT',
     });
@@ -55,7 +58,7 @@ export class CoreAdminService {
         username: admin.username,
         fullName: admin.fullName,
         email: admin.email,
-        role: 'SUPER_ADMIN',
+        role: adminRole,
       },
     };
   }
@@ -129,7 +132,7 @@ export class CoreAdminService {
       // Tạo tài khoản admin mặc định cho công ty nếu có thông tin
       if (data.adminUsername && data.adminPassword) {
         const adminRole = await tx.role.findFirst({
-          where: { name: 'TENANT_ADMIN' },
+          where: { name: { in: ['ADMIN', 'TENANT_ADMIN'] } },
         });
 
         const hash = bcrypt.hashSync(data.adminPassword, 10);
@@ -169,6 +172,8 @@ export class CoreAdminService {
       role: 'SUPER_ADMIN_VIEW',
       organizationId: org.id,
       companyCode: org.companyCode,
+      isImpersonating: true,
+      coreAdminId: adminId,
     });
 
     return {
@@ -190,18 +195,28 @@ export class CoreAdminService {
       take: 50,
     });
 
-    return patches.map((p) => ({
-      id: Number(p.id),
-      patchCode: p.patchCode,
-      module: p.module,
-      description: p.description,
-      configData: p.configData ? JSON.parse(p.configData) : null,
-      targetTenantId: p.targetTenantId,
-      status: p.status,
-      authorAdminId: p.authorAdminId,
-      createdAt: p.createdAt.toISOString(),
-      appliedAt: p.appliedAt ? p.appliedAt.toISOString() : null,
-    }));
+    return patches.map((p) => {
+      let parsedConfig: unknown = null;
+      if (p.configData) {
+        try {
+          parsedConfig = JSON.parse(p.configData);
+        } catch {
+          parsedConfig = p.configData;
+        }
+      }
+      return {
+        id: Number(p.id),
+        patchCode: p.patchCode,
+        module: p.module,
+        description: p.description,
+        configData: parsedConfig,
+        targetTenantId: p.targetTenantId,
+        status: p.status,
+        authorAdminId: p.authorAdminId,
+        createdAt: p.createdAt.toISOString(),
+        appliedAt: p.appliedAt ? p.appliedAt.toISOString() : null,
+      };
+    });
   }
 
   /**

@@ -1,4 +1,17 @@
 import prisma from '@/lib/prisma';
+import { clampLimit, escapeCsvCell } from '@/common/validation/InputValidator';
+
+function buildDayRange(dateStr: string): { gte: Date; lte: Date } {
+  const parsed = new Date(dateStr);
+  if (isNaN(parsed.getTime())) {
+    throw new Error('Định dạng ngày không hợp lệ (YYYY-MM-DD).');
+  }
+  const gte = new Date(parsed);
+  gte.setHours(0, 0, 0, 0);
+  const lte = new Date(parsed);
+  lte.setHours(23, 59, 59, 999);
+  return { gte, lte };
+}
 
 export class AnalyticsService {
   /**
@@ -11,24 +24,17 @@ export class AnalyticsService {
       status?: string;
       severity?: string;
       limit?: number;
+      maxLimit?: number;
     } = {}
   ) {
-    const { date, status, severity, limit = 100 } = options;
+    const { date, status, severity, limit = 100, maxLimit = 200 } = options;
 
     const whereClause: any = {
       organizationId,
     };
 
     if (date) {
-      const startOfDay = new Date(date);
-      startOfDay.setHours(0, 0, 0, 0);
-      const endOfDay = new Date(date);
-      endOfDay.setHours(23, 59, 59, 999);
-
-      whereClause.occurredAt = {
-        gte: startOfDay,
-        lte: endOfDay,
-      };
+      whereClause.occurredAt = buildDayRange(date);
     }
 
     if (status && status !== 'ALL') {
@@ -59,7 +65,7 @@ export class AnalyticsService {
         },
       },
       orderBy: { occurredAt: 'desc' },
-      take: limit,
+      take: clampLimit(limit, 100, maxLimit),
     });
 
     return alerts.map((alert) => ({
@@ -81,8 +87,8 @@ export class AnalyticsService {
       resolvedBy: alert.resolver
         ? alert.resolver.fullName
         : alert.resolvedBy
-        ? `User #${alert.resolvedBy}`
-        : null,
+          ? `User #${alert.resolvedBy}`
+          : null,
       resolutionNote: alert.resolutionNote,
     }));
   }
@@ -94,15 +100,7 @@ export class AnalyticsService {
     const whereClause: any = { organizationId };
 
     if (date) {
-      const startOfDay = new Date(date);
-      startOfDay.setHours(0, 0, 0, 0);
-      const endOfDay = new Date(date);
-      endOfDay.setHours(23, 59, 59, 999);
-
-      whereClause.occurredAt = {
-        gte: startOfDay,
-        lte: endOfDay,
-      };
+      whereClause.occurredAt = buildDayRange(date);
     }
 
     const alerts = await prisma.alert.findMany({
@@ -116,19 +114,19 @@ export class AnalyticsService {
     });
 
     const totalViolations = alerts.length;
-    const resolvedCount = alerts.filter((a) => a.resolutionStatus === 'RESOLVED').length;
+    const resolvedCount = alerts.filter((a: { resolutionStatus: string; }) => a.resolutionStatus === 'RESOLVED').length;
     const pendingCount = totalViolations - resolvedCount;
     const resolutionRate =
       totalViolations > 0 ? Math.round((resolvedCount / totalViolations) * 100) : 100;
 
-    const criticalCount = alerts.filter((a) => a.severityLevel === 'CRITICAL').length;
-    const highCount = alerts.filter((a) => a.severityLevel === 'HIGH').length;
-    const mediumCount = alerts.filter((a) => a.severityLevel === 'MEDIUM').length;
-    const lowCount = alerts.filter((a) => a.severityLevel === 'LOW').length;
+    const criticalCount = alerts.filter((a: { severityLevel: string; }) => a.severityLevel === 'CRITICAL').length;
+    const dangerCount = alerts.filter((a: { severityLevel: string; }) => a.severityLevel === 'DANGER' || a.severityLevel === 'HIGH').length;
+    const warningCount = alerts.filter((a: { severityLevel: string; }) => a.severityLevel === 'WARNING' || a.severityLevel === 'MEDIUM').length;
+    const lowCount = alerts.filter((a: { severityLevel: string; }) => a.severityLevel === 'LOW').length;
 
     // Tính điểm số an toàn (Safety Score) trên thang 100
     const scoreDeduction =
-      criticalCount * 15 + highCount * 10 + mediumCount * 5 + lowCount * 2;
+      criticalCount * 15 + dangerCount * 10 + warningCount * 5 + lowCount * 2;
     const safetyScore = Math.max(0, 100 - scoreDeduction);
 
     // Phân bố loại vi phạm
@@ -145,8 +143,8 @@ export class AnalyticsService {
       resolutionRate,
       severityBreakdown: {
         critical: criticalCount,
-        high: highCount,
-        medium: mediumCount,
+        danger: dangerCount,
+        warning: warningCount,
         low: lowCount,
       },
       typeBreakdown: typeCounts,
@@ -157,7 +155,7 @@ export class AnalyticsService {
    * Xuất danh sách sự kiện ra định dạng CSV UTF-8.
    */
   static async exportEventsCsv(organizationId: number, date?: string) {
-    const events = await this.getEvents(organizationId, { date, limit: 1000 });
+    const events = await this.getEvents(organizationId, { date, limit: 1000, maxLimit: 2000 });
 
     const headers = [
       'ID',
@@ -173,22 +171,22 @@ export class AnalyticsService {
       'Ghi chú',
     ];
 
-    const rows = events.map((e) => [
+    const rows = events.map((e: { id: any; eventId: unknown; plateNumber: unknown; vehicleModel: unknown; alertType: unknown; severity: unknown; status: unknown; timestamp: unknown; resolvedAt: any; resolvedBy: any; resolutionNote: any; }) => [
       e.id,
-      `"${e.eventId}"`,
-      `"${e.plateNumber}"`,
-      `"${e.vehicleModel}"`,
-      `"${e.alertType}"`,
-      `"${e.severity}"`,
-      `"${e.status}"`,
-      `"${e.timestamp}"`,
-      `"${e.resolvedAt || ''}"`,
-      `"${e.resolvedBy || ''}"`,
-      `"${(e.resolutionNote || '').replace(/"/g, '""')}"`,
+      escapeCsvCell(e.eventId),
+      escapeCsvCell(e.plateNumber),
+      escapeCsvCell(e.vehicleModel),
+      escapeCsvCell(e.alertType),
+      escapeCsvCell(e.severity),
+      escapeCsvCell(e.status),
+      escapeCsvCell(e.timestamp),
+      escapeCsvCell(e.resolvedAt || ''),
+      escapeCsvCell(e.resolvedBy || ''),
+      escapeCsvCell(e.resolutionNote || ''),
     ]);
 
     const csvContent =
-      '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
+      '\uFEFF' + [headers.join(','), ...rows.map((r: any[]) => r.join(','))].join('\r\n');
     return csvContent;
   }
 }

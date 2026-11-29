@@ -1,8 +1,8 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
-import JwtService from '@/common/security/JwtService';
+import RoleGuard from '@/common/security/RoleGuard';
+import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import CustomerService from '@/customer/service/CustomerService';
-import prisma from '@/lib/prisma';
 
 /**
  * Controller xử lý các API quản lý thông tin Khách hàng.
@@ -14,31 +14,14 @@ export class CustomerController {
    */
   static async createCustomer(request: NextRequest) {
     try {
-      const authHeader = request.headers.get('authorization');
-      const token = JwtService.getTokenFromHeader(authHeader);
-      if (!token) {
-        return ApiResponse.unauthorized('Chưa xác thực người dùng.');
-      }
-
-      const userPayload = await JwtService.extractUser(token);
-      if (!userPayload) {
-        return ApiResponse.unauthorized('Token không hợp lệ hoặc đã hết hạn.');
-      }
-
-      const currentUser = await prisma.user.findUnique({
-        where: { id: userPayload.userId },
-        include: { organization: true },
-      });
-
-      if (!currentUser) {
-        return ApiResponse.notFound('Không tìm thấy User');
-      }
+      const userPayload = await RoleGuard.requireAuth(request);
+      RoleGuard.requireWriteAccess(userPayload);
 
       const body = await request.json();
-      const response = await CustomerService.createCustomer(body, currentUser.organizationId);
+      const response = await CustomerService.createCustomer(body, userPayload.organizationId);
       return ApiResponse.success(response);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi tạo khách hàng.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi tạo khách hàng.');
     }
   }
 
@@ -47,21 +30,11 @@ export class CustomerController {
    */
   static async getAllCustomer(request: NextRequest) {
     try {
-      const authHeader = request.headers.get('authorization');
-      const token = JwtService.getTokenFromHeader(authHeader);
-      if (!token) {
-        return ApiResponse.unauthorized('Chưa xác thực người dùng.');
-      }
-
-      const userPayload = await JwtService.extractUser(token);
-      if (!userPayload) {
-        return ApiResponse.unauthorized('Token không hợp lệ hoặc đã hết hạn.');
-      }
-
+      const userPayload = await RoleGuard.requireAuth(request);
       const list = await CustomerService.getAllCustomer(userPayload.organizationId);
       return ApiResponse.success(list);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi tải danh sách khách hàng.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi tải danh sách khách hàng.');
     }
   }
 
@@ -70,21 +43,42 @@ export class CustomerController {
    */
   static async getCustomerById(request: NextRequest, id: number) {
     try {
-      const authHeader = request.headers.get('authorization');
-      const token = JwtService.getTokenFromHeader(authHeader);
-      if (!token) {
-        return ApiResponse.unauthorized('Chưa xác thực người dùng.');
-      }
-
-      const userPayload = await JwtService.extractUser(token);
-      if (!userPayload) {
-        return ApiResponse.unauthorized('Token không hợp lệ hoặc đã hết hạn.');
-      }
-
+      const userPayload = await RoleGuard.requireAuth(request);
       const customer = await CustomerService.getCustomerById(id, userPayload.organizationId);
       return ApiResponse.success(customer);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi tải chi tiết khách hàng.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi tải chi tiết khách hàng.');
+    }
+  }
+
+  /**
+   * PUT /api/customers/[id]
+   */
+  static async updateCustomer(request: NextRequest, id: number) {
+    try {
+      const userPayload = await RoleGuard.requireAuth(request);
+      RoleGuard.requireWriteAccess(userPayload);
+
+      const body = await request.json();
+      const updated = await CustomerService.updateCustomer(id, userPayload.organizationId, body);
+      return ApiResponse.success(updated, 'Cập nhật khách hàng thành công.');
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi cập nhật khách hàng.');
+    }
+  }
+
+  /**
+   * DELETE /api/customers/[id]
+   */
+  static async deleteCustomer(request: NextRequest, id: number) {
+    try {
+      const userPayload = await RoleGuard.requireAuth(request);
+      RoleGuard.requireTenantAdmin(userPayload);
+
+      await CustomerService.deleteCustomer(id, userPayload.organizationId);
+      return ApiResponse.success(null, 'Đã xóa khách hàng thành công.');
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi xóa khách hàng.');
     }
   }
 }

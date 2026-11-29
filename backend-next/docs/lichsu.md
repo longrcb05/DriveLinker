@@ -337,3 +337,40 @@ Dựa trên tài liệu kiểm toán `DriveLinker_BE_Source_Audit_and_Backlog.md
   - `GET /api/tracking/contracts/[contractId]/export-dossier` (kết xuất biên bản đối soát PDF).
 - **Trạng thái:** Kế hoạch và bản thiết kế giao diện đã sẵn sàng 100%. Đang chờ lệnh phê duyệt từ người dùng trước khi tiến hành code vào hệ thống.
 
+
+---
+
+## 📌 PHẦN 13: RÀ SOÁT TOÀN DỰ ÁN, VÁ BẢO MẬT, MỞ RỘNG API `backend-next` & TÍCH HỢP AI
+> **Thời gian thực hiện:** Ngày 29/11/2026  
+> **Phạm vi thực hiện:** Chỉ sửa/bổ sung trên `backend-next/` và `DriverLinkerAI/` (giữ nguyên `frontend/`, đồng thời ghi chú lỗi FE tại [`FE_ISSUES_FOR_TEAM.md`](./FE_ISSUES_FOR_TEAM.md)).  
+> **Kế hoạch tổng thể:** [`DriveLinker_Master_Fix_And_Completion_Plan.md`](./DriveLinker_Master_Fix_And_Completion_Plan.md)
+
+### 1. Phase 0 — Chuẩn hóa Role & Vá lỗ hổng Cross-Tenant IDOR / RBAC
+- Tạo [`RoleGuard.ts`](../src/common/security/RoleGuard.ts) chuẩn hóa Role (`ADMIN`, `STAFF`, `SUPER_ADMIN_VIEW`, `SUPER_ADMIN`, `SUPPORT_ADMIN`, `BILLING_ADMIN`) và HTTP status (`401` / `403`).
+- Vá lỗ hổng thiếu check `organizationId` (Cross-Tenant IDOR) & thiếu check quyền `ADMIN` tại:
+  - `POST /api/contracts/[id]/confirm`, `handover`, `return`
+  - `POST /api/price-requests/[id]/approve`, `reject`
+  - `POST /api/alerts/[id]/resolve`
+  - `GET /api/dashboard/vehicles/[id]/journey`
+  - `GET /api/tenant/devices`, `GET /api/tenant/logs`
+- Tạo [`MonitoringSessionHelper.ts`](../src/monitoring/service/MonitoringSessionHelper.ts) loại bỏ fallback `rentalContract.findFirst` không lọc theo `vehicleId`/`organizationId` ở 3 API IoT (`/api/iot/alerts`, `/api/iot/ai-results`, `/api/iot/telemetry`), thêm idempotency theo `eventId` cho GPS telemetry.
+
+### 2. Phase 1 — Sửa Bug Logic trong `backend-next`
+- Sửa lệch `severityLevel` (`CRITICAL` / `DANGER` / `WARNING` / `LOW`) và helper `buildDayRange` chống `Invalid Date` trong [`AnalyticsService.ts`](../src/analytics/service/AnalyticsService.ts).
+- Sửa JWT Impersonate (`SUPER_ADMIN_VIEW`) trong [`JwtService.ts`](../src/common/security/JwtService.ts), [`CoreAdminService.ts`](../src/core/service/CoreAdminService.ts), và [`AuthService.ts`](../src/auth/service/AuthService.ts) (`GET /api/auth/me`).
+- Tạo [`InputValidator.ts`](../src/common/validation/InputValidator.ts) (`parsePositiveIntId` chuẩn Int32, `clampLimit`, `escapeCsvCell`) áp dụng cho các dynamic route `[id]`.
+
+### 3. Phase 2 — Mở rộng Prisma Schema & Bổ sung API Còn Thiếu
+- Mở rộng [`schema.prisma`](../prisma/schema.prisma) & [`seed.ts`](../prisma/seed.ts): thêm `Organization.plan`, `planExpiresAt`, `coreServicesJson`; `Vehicle.year`, `seats`, `driverPhone`; `RentalContract.recallStatus`, `recallNote`, `recalledAt`, `receivedAt`; `Device.imei`, `serialNumber`, `inventoryStatus`; `DeviceLinkHistory`; `BillingInvoice`; `Alert.evidenceImageUrl`; `CoreAdmin.role`.
+- Bổ sung CRUD `Vehicles` (`PUT/DELETE /api/vehicles/[id]`, `POST /api/vehicles/[id]/inspect`), `Customers` (`PUT/DELETE /api/customers/[id]`), `Contracts` (`cancel`, thu hồi 3 bước `recall`, `recall-receive`, `recall-complete`).
+- Bổ sung quản lý nhân sự Tenant (`GET/POST /api/tenant/users`, `PATCH /api/tenant/users/[id]/status`) và ghi nhận `UserAccessDevice` + `AuditLog` khi đăng nhập tại `AuthService.login`.
+- Tạo [`CorePlatformService.ts`](../src/core/service/CorePlatformService.ts) & [`CorePlatformController.ts`](../src/core/controller/CorePlatformController.ts) với 8 endpoint Core Admin (`/api/core/accounts`, `/api/core/accounts/[id]/status`, `/api/core/devices`, `/api/core/devices/[id]`, `/api/core/devices/[id]/assign`, `/api/core/tenants/[id]`, `/api/core/billing/invoices`, `/api/core/audit-logs`).
+
+### 4. Phase 6 — Evidence Tracking API (`backend-next`) & `DriverLinkerAI`
+- Tạo [`EvidenceService.ts`](../src/tracking/service/EvidenceService.ts) & [`EvidenceController.ts`](../src/tracking/controller/EvidenceController.ts): `POST /api/iot/evidence` (giới hạn 3MB, JPEG/PNG/WEBP), `GET /api/tracking/contracts/[contractId]/evidence`, `GET /api/tracking/contracts/[contractId]/export-dossier`.
+- Bổ sung `DriverLinkerAI/requirements.txt`, `DriverLinkerAI/.env.example` và `DriverLinkerAI/iot_client.py` (background worker với `Queue(maxsize=100)` chống tràn RAM khi mất mạng).
+
+### 5. Phase 7 & Phase 8 — Kiểm soát Biên dữ liệu, Race Condition & Test tự động
+- Tạo [`ApiErrorHandler.ts`](../src/common/errors/ApiErrorHandler.ts) (`ConflictError` 409, `ZodError` 400, Prisma `P2002` → 409, `P2025` → 404, ẩn SQL stack trace) và [`ZodSchemas.ts`](../src/common/validation/ZodSchemas.ts).
+- Áp dụng `updateMany` atomic chống Race Condition (`409 Conflict`) cho `PriceChangeService`, `RentalContractService`, `AlertService`.
+- Tạo và chạy bộ test tự động [`tests/security_and_validation.test.ts`](../tests/security_and_validation.test.ts): **5/5 test PASS**, `tsc --noEmit`: **0 lỗi**.
