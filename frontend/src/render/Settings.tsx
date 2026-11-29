@@ -1292,8 +1292,8 @@ export default function Settings() {
                       </td>
                     </tr>
                   ) : (
-                    filteredAccounts.map((acc) => (
-                      <tr key={acc.id} className="hover:bg-slate-50/80 transition-colors">
+                    filteredAccounts.map((acc, idx) => (
+                      <tr key={`acc-${acc.id}-${idx}`} className="hover:bg-slate-50/80 transition-colors">
                         <td className="p-4 font-bold text-slate-800">{acc.fullName}</td>
                         <td className="p-4 font-mono text-xs font-semibold text-slate-600">
                           {acc.username}
@@ -1409,10 +1409,10 @@ export default function Settings() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {deviceList.map((d) => {
+                  {deviceList.map((d, idx) => {
                     const isAnomaly = anomalyIpSet.has(d.ip);
                     return (
-                      <tr key={d.id} className="hover:bg-slate-50/80 transition-colors">
+                      <tr key={`dev-${d.id}-${idx}`} className="hover:bg-slate-50/80 transition-colors">
                         <td className="p-4">
                           <div className="flex items-center gap-3">
                             <div className="p-2 bg-slate-100 rounded-lg">{getDeviceIcon(d.type)}</div>
@@ -1560,8 +1560,8 @@ export default function Settings() {
                       </td>
                     </tr>
                   ) : (
-                    filteredLogs.map((log) => (
-                      <tr key={log.id} className="hover:bg-slate-50/70">
+                    filteredLogs.map((log, idx) => (
+                      <tr key={`log-${log.id}-${idx}`} className="hover:bg-slate-50/70">
                         <td className="p-3.5 pl-5 whitespace-nowrap text-slate-500 font-mono">
                           <span className="inline-flex items-center gap-1.5">
                             <Clock className="w-3.5 h-3.5 text-slate-400" />
@@ -1623,9 +1623,9 @@ export default function Settings() {
                   <p className="text-xs mt-1">{t('settings.deviceEmptyDesc')}</p>
                 </div>
               ) : (
-                pendingDevices.map((d) => (
+                pendingDevices.map((d, idx) => (
                   <div
-                    key={d.id}
+                    key={`pending-dev-${d.id}-${idx}`}
                     className="bg-white border border-amber-200 rounded-xl p-4 shadow-sm relative overflow-hidden"
                   >
                     <div className="absolute top-0 left-0 w-1 h-full bg-amber-400" />

@@ -1794,7 +1794,7 @@ export default function AdminTenantList() {
 
               {viewMode === 'cards' ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {filteredTenants.map((t) => {
+                  {filteredTenants.map((t, idx) => {
                     const registeredCount = vehicleCountMap[t.id] || 0;
                     const linkedCount = (devicesByTenant[t.id] || []).length;
                     const evidenceCount = (t.evidenceHistory || []).length;
@@ -1802,7 +1802,7 @@ export default function AdminTenantList() {
 
                     return (
                       <div
-                        key={t.id}
+                        key={`adm-card-${t.id}-${idx}`}
                         className="bg-white rounded-xl border border-slate-200/90 overflow-hidden flex flex-col justify-between shadow-2xs"
                       >
                         <div className="p-5 space-y-3">
@@ -1898,7 +1898,7 @@ export default function AdminTenantList() {
                             </td>
                           </tr>
                         ) : (
-                          filteredTenants.map((tenant) => {
+                          filteredTenants.map((tenant, idx) => {
                             const displayPrice =
                               tenant.packagePrice ||
                               getTierPlanPrice(tenant.tier || 'PRO', tenant.plan);
@@ -1910,7 +1910,7 @@ export default function AdminTenantList() {
 
                             return (
                               <tr
-                                key={tenant.id}
+                                key={`adm-row-${tenant.id}-${idx}`}
                                 className="hover:bg-slate-50/70 transition-colors align-middle"
                               >
                                 <td className="py-4 px-5 max-w-[260px]">
@@ -2209,8 +2209,8 @@ export default function AdminTenantList() {
                 <tbody className="divide-y divide-slate-100">
                   {filteredAuditLogs.length === 0 ? (
                     <tr><td colSpan={4} className="px-6 py-12 text-center text-slate-500 text-xs">{tr('common.noData')}</td></tr>
-                  ) : filteredAuditLogs.map(log => (
-                    <React.Fragment key={log.id}>
+                  ) : filteredAuditLogs.map((log, idx) => (
+                    <React.Fragment key={`audit-${log.id}-${idx}`}>
                       <tr className="hover:bg-slate-50">
                         <td className="px-6 py-3.5 text-xs text-slate-500 whitespace-nowrap">{formatAuditTime(log)}</td>
                         <td className="px-5 py-3.5 text-xs font-bold text-slate-800">{formatAuditAdminLabel(log)}</td>

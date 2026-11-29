@@ -43,6 +43,7 @@ const DEMO_DB = {
   ],
   users: [
     { username: 'owner.an', password: '123456', access: { 'COMPANY_A': 'TENANT_ADMIN', 'COMPANY_B': 'TENANT_ADMIN' } },
+    { username: 'adminan', password: '123456', access: { 'COMPANY_A': 'TENANT_ADMIN' } },
     { username: 'staff.a', password: '123456', access: { 'COMPANY_A': 'TENANT_STAFF' } },
     { username: 'staff.b', password: '123456', access: { 'COMPANY_B': 'TENANT_STAFF' } },
     { username: 'owner.c', password: '123456', access: { 'COMPANY_C': 'TENANT_ADMIN' } },
@@ -329,7 +330,7 @@ export default function Login() {
             {showDemoHints && <div className="rounded-lg border border-slate-200 bg-white p-4 text-xs leading-5 text-slate-600">
               <p>{language === 'vi' ? 'Bạn có thể tự nhập một trong các thông tin mẫu sau (mật khẩu chung: 123456):' : 'You can manually enter either of the following demo credentials (password: 123456):'}</p>
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                <div className="min-w-0 [&_strong]:font-semibold [&_strong]:text-slate-800"><strong>Doanh nghiệp A</strong><div>Mã: <strong>CTA2026</strong></div><div>User: owner.an</div><button type="button" onClick={() => handleCopyHint('CTA2026', 'cta')} className="mt-2 inline-flex min-h-9 items-center gap-1.5 font-medium text-teal-800 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700">{copiedKey === 'cta' ? <Check size={13} /> : <Copy size={13} />}{copiedKey === 'cta' ? 'Đã sao chép mã' : 'Sao chép mã'}</button></div>
+                <div className="min-w-0 [&_strong]:font-semibold [&_strong]:text-slate-800"><strong>Doanh nghiệp A</strong><div>Mã: <strong>CTA2026</strong></div><div>User: <strong>owner.an</strong> (hoặc <strong>adminan</strong>)</div><button type="button" onClick={() => handleCopyHint('CTA2026', 'cta')} className="mt-2 inline-flex min-h-9 items-center gap-1.5 font-medium text-teal-800 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700">{copiedKey === 'cta' ? <Check size={13} /> : <Copy size={13} />}{copiedKey === 'cta' ? 'Đã sao chép mã' : 'Sao chép mã'}</button></div>
                 <div className="min-w-0 [&_strong]:font-semibold [&_strong]:text-slate-800"><strong>Doanh nghiệp B</strong><div>Mã: <strong>CTB2026</strong></div><div>User: owner.an</div><button type="button" onClick={() => handleCopyHint('CTB2026', 'ctb')} className="mt-2 inline-flex min-h-9 items-center gap-1.5 font-medium text-teal-800 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700">{copiedKey === 'ctb' ? <Check size={13} /> : <Copy size={13} />}{copiedKey === 'ctb' ? 'Đã sao chép mã' : 'Sao chép mã'}</button></div>
               </div>
             </div>}
