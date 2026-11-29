@@ -10,6 +10,7 @@ import type { AdminAccount, AdminRole } from './adminAccounts';
 import { ArrowLeft, Search, ShieldCheck, Users, Globe } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useLanguage } from '../../context/LanguageContext';
+import coreAdminService from '../../api/coreAdminService';
 
 type ExtendedAdminAccount = AdminAccount & {
   phone?: string;
@@ -80,6 +81,22 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
       }
     };
 
+    const loadRemoteAccounts = async () => {
+      try {
+        const res = await coreAdminService.getAccounts();
+        const fetched = res?.data || res;
+        if (Array.isArray(fetched) && fetched.length > 0) {
+          setAccounts(fetched);
+          saveAdminAccounts(fetched as AdminAccount[]);
+        }
+      } catch {
+        // fallback to local
+      }
+    };
+
+    syncAccounts();
+    loadRemoteAccounts();
+
     window.addEventListener(PLATFORM_SYNC_EVENT_NAME, syncAccounts);
     window.addEventListener('storage', syncAccounts);
     return () => {
@@ -123,7 +140,7 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
     }
   };
 // Kiểm tra thông tin và thêm tài khoản admin mới.
-  const addAccount = (event: FormEvent<HTMLFormElement>) => {
+  const addAccount = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const username = form.username.trim().toLowerCase();
     if (!form.fullName.trim() || !username || !form.email.trim() || !form.phone.trim()) {
@@ -156,6 +173,18 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
       lastLogin: 'Chưa đăng nhập'
     };
 
+    try {
+      await coreAdminService.createAccount({
+        username,
+        password: form.password,
+        fullName: form.fullName.trim(),
+        email: form.email.trim(),
+        role: form.role
+      });
+    } catch {
+      // fallback
+    }
+
     if (commit([...accounts, account], 'Đã thêm tài khoản ' + username + '.')) {
       recordAdminAction('THÊM MỚI', `Tạo tài khoản ${username} • ${form.role}`);
       emitPlatformSync();
@@ -164,7 +193,7 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
     }
   };
 // Cho phép Super Admin khóa hoặc mở khóa tài khoản dưới quyền.
-  const toggleLock = (account: ExtendedAdminAccount) => {
+  const toggleLock = async (account: ExtendedAdminAccount) => {
     if (sessionStorage.getItem('sys_core_role') !== 'SUPER_ADMIN') {
       setError('Chỉ Super Admin có quyền khóa hoặc mở khóa tài khoản.');
       return;
@@ -181,6 +210,12 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
     const currentlyLocked = isAccountLocked(account);
     const nextLocked = !currentlyLocked;
     if (!window.confirm(`${nextLocked ? 'Khóa' : 'Mở khóa'} tài khoản ${account.username}?`)) return;
+
+    try {
+      await coreAdminService.toggleAccountLock(account.id || account.username);
+    } catch {
+      // fallback
+    }
 
     const nextAccounts = accounts.map((item) =>
       item.username === account.username

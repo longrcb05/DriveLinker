@@ -27,6 +27,7 @@ import {
 import { recordAdminAction } from './adminAudit';
 import { vi } from '../../locales/vi';
 import { en } from '../../locales/en';
+import coreAdminService from '../../api/coreAdminService';
 
 // ==========================================
 // 1. SHARED TYPES & CONSTANTS (DÙNG CHUNG CHO CÁC TRANG)
@@ -1261,6 +1262,14 @@ export const settleTenantRemainingBalance = (tenantId: string): boolean => {
       };
     });
 
+    if (latestInv) {
+      coreAdminService.settleInvoice({
+        invoiceId: latestInv.id,
+        amount: Math.max(0, (latestInv.totalAmount || 0) - (latestInv.paidAmount || 0)),
+        paymentNote: `Quyết toán công nợ cho doanh nghiệp ${targetTenant.name}`
+      }).catch(() => {});
+    }
+
     commitUnifiedPlatformData(nextTenants, nextInvoices);
     return true;
   } catch {
@@ -2139,6 +2148,24 @@ export const AdminBillingManagement: React.FC = () => {
       setInvoices(synced.invoices);
       setTenantList(synced.tenants);
     };
+
+    const loadRemoteInvoices = async () => {
+      try {
+        const res = await coreAdminService.getBillingInvoices();
+        const fetched = res?.data || res;
+        if (Array.isArray(fetched) && fetched.length > 0) {
+          localStorage.setItem(BILLING_STORAGE_KEY, JSON.stringify(fetched));
+          const synced = syncUnifiedPlatformData();
+          setInvoices(synced.invoices);
+          setTenantList(synced.tenants);
+        }
+      } catch {
+        // fallback
+      }
+    };
+
+    loadRemoteInvoices();
+
     window.addEventListener(PLATFORM_SYNC_EVENT, handleSync);
     window.addEventListener(LEGACY_PLATFORM_SYNC_EVENT, handleSync);
     window.addEventListener('storage', handleSync);
@@ -2530,6 +2557,15 @@ export const AdminBillingManagement: React.FC = () => {
     });
 
     persistAll(nextInvoices, nextTenants);
+    try {
+      coreAdminService.settleInvoice({
+        invoiceId: inv.id,
+        amount: Math.max(0, (inv.totalAmount || 0) - (inv.paidAmount || 0)),
+        paymentNote: `Xác nhận thu đủ ${inv.invoiceCode} từ ${inv.tenantName}`
+      }).catch(() => {});
+    } catch {
+      // ignore
+    }
     logBillingAction(
       adminLang === 'en' ? 'COLLECT' : 'THU TIỀN',
       `Xác nhận thu đủ ${formatVND(pkgPrice)} (${inv.invoiceCode}) từ ${inv.tenantName}`
@@ -2650,6 +2686,15 @@ export const AdminBillingManagement: React.FC = () => {
     });
 
     persistAll(nextInvoices, nextTenants);
+    try {
+      coreAdminService.settleInvoice({
+        invoiceId: partialTopUpInv.id,
+        amount: addPaid,
+        paymentNote: `Thu thêm ${formatVND(addPaid)} cho ${partialTopUpInv.tenantName} (${partialTopUpInv.invoiceCode})`
+      }).catch(() => {});
+    } catch {
+      // ignore
+    }
     logBillingAction(
       adminLang === 'en' ? 'COLLECT' : 'THU TIỀN',
       `Thu thêm ${formatVND(addPaid)} cho ${partialTopUpInv.tenantName} (${partialTopUpInv.invoiceCode})`

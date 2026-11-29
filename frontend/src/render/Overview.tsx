@@ -25,7 +25,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
 import { vehicleService } from '../services/vehicleService';
-import { dashboardService } from '../api/dashboardService';
+import { dashboardService, alertService } from '../api/dashboardService';
 import {
   ChevronRight, ChevronLeft, Truck, AlertTriangle,
   MapPin, CheckCircle2, RefreshCw,
@@ -214,6 +214,7 @@ export default function Overview() {
   const [vehicles, setVehicles] = useState<OverviewVehicle[]>(defaultTenantData.vehicles);
   const [alerts, setAlerts] = useState<OverviewAlert[]>(defaultTenantData.alerts);
   const [mapType, setMapType] = useState<'m' | 'y'>('m');
+  const [backendSummary, setBackendSummary] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [refreshToast, setRefreshToast] = useState<{ show: boolean; msg: string; type: 'success' | 'error' } | null>(null);
@@ -222,7 +223,7 @@ export default function Overview() {
   const fetchDashboardData = useCallback(async () => {
     setIsLoading(true);
     try {
-      // 1. Truy xuất danh sách xe thực tế từ vehicleService
+      // 1. Truy xuất danh sách xe thực tế từ vehicleService (kèm sync backend nếu có token)
       const fleet = await vehicleService.getFleetList(tenantId);
       const baseData = MOCK_DATA_BY_TENANT[tenantId] || DEFAULT_DATA;
       setMapCenter(baseData.center);
@@ -271,14 +272,36 @@ export default function Overview() {
         setVehicles(baseData.vehicles);
       }
 
-      // 2. Đồng bộ với backend dashboard summary nếu backend đang chạy
+      // 2. Đồng bộ số liệu KPI và Alerts từ backend API nếu có token xác thực
       try {
         const token = localStorage.getItem('token');
         if (token) {
-          await dashboardService.getSummary();
+          const [summaryRes, alertsRes] = await Promise.allSettled([
+            dashboardService.getSummary(),
+            alertService.getAlerts('NEW')
+          ]);
+
+          if (summaryRes.status === 'fulfilled' && summaryRes.value) {
+            const data = summaryRes.value.data || summaryRes.value;
+            setBackendSummary(data);
+          }
+
+          if (alertsRes.status === 'fulfilled' && alertsRes.value) {
+            const list = alertsRes.value.data || alertsRes.value;
+            if (Array.isArray(list) && list.length > 0) {
+              const mappedAlerts: OverviewAlert[] = list.map((a: any) => ({
+                id: String(a.id || a.eventId || Math.random()),
+                type: a.alertType === 'DROWSINESS' ? 'Cảnh báo Ngủ gật' : (a.alertType || 'Cảnh báo an toàn'),
+                vehicle: a.vehiclePlate || (a.vehicle ? a.vehicle.licensePlate : 'Xe hệ thống'),
+                time: a.occurredAt ? new Date(a.occurredAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : 'Vừa xong',
+                message: a.message || a.alertMessage || a.description || 'Phát hiện dấu hiệu rủi ro an toàn từ camera AI'
+              }));
+              setAlerts(mappedAlerts);
+            }
+          }
         }
-      } catch {
-        // Backend offline thì sử dụng dữ liệu cục bộ mượt mà
+      } catch (beErr) {
+        console.warn('Backend overview sync fallback to local storage:', beErr);
       }
 
       setRefreshKey(k => k + 1);
@@ -319,13 +342,24 @@ export default function Overview() {
     };
   }, [fetchDashboardData]);
 
-  const kpiStats = useMemo(() => ({
-    totalVehicles: vehicles.length,
-    renting: vehicles.filter((v) => v.status === 'RENTING' || v.status === 'RENTED').length,
-    available: vehicles.filter((v) => v.status === 'AVAILABLE').length,
-    maintenance: vehicles.filter((v) => v.status === 'MAINTENANCE' || v.status === 'PENDING_INSPECTION').length,
-    aiAlerts: alerts.length
-  }), [vehicles, alerts]);
+  const kpiStats = useMemo(() => {
+    if (backendSummary) {
+      return {
+        totalVehicles: backendSummary.totalVehicles ?? vehicles.length,
+        renting: backendSummary.rentedVehicles ?? vehicles.filter((v) => v.status === 'RENTING' || v.status === 'RENTED').length,
+        available: backendSummary.availableVehicles ?? vehicles.filter((v) => v.status === 'AVAILABLE').length,
+        maintenance: backendSummary.maintenanceVehicles ?? vehicles.filter((v) => v.status === 'MAINTENANCE' || v.status === 'PENDING_INSPECTION').length,
+        aiAlerts: backendSummary.activeAlerts ?? alerts.length
+      };
+    }
+    return {
+      totalVehicles: vehicles.length,
+      renting: vehicles.filter((v) => v.status === 'RENTING' || v.status === 'RENTED').length,
+      available: vehicles.filter((v) => v.status === 'AVAILABLE').length,
+      maintenance: vehicles.filter((v) => v.status === 'MAINTENANCE' || v.status === 'PENDING_INSPECTION').length,
+      aiAlerts: alerts.length
+    };
+  }, [vehicles, alerts, backendSummary]);
 
   // Tính toán số liệu Hiệu suất Doanh thu dựa trên tháng được chọn (currentViewDate) và dữ liệu thực tế
   const revenueData = useMemo(() => {

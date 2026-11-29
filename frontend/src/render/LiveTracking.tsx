@@ -28,6 +28,8 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
 import { matchesPlate } from '../services/vehicleService';
+import { trackingService, type LiveVehiclePosition } from '../api/trackingService';
+import { alertService } from '../api/dashboardService';
 import {
   ChevronRight, Search, Camera,
   AlertTriangle, CheckCircle2, Clock, X,
@@ -59,6 +61,7 @@ export interface AiEvidenceItem {
 // === KIỂU DỮ LIỆU PHƯƠNG TIỆN LIVE TRACKING ===
 export interface LiveVehicle {
   id: string;
+  tenantId?: string;
   plate: string;
   model: string;
   driver: string;
@@ -296,6 +299,7 @@ const SAMPLE_HISTORY_EVIDENCES: AiEvidenceItem[] = [
 const MOCK_LIVE_FLEET: LiveVehicle[] = [
   {
     id: 'V01',
+    tenantId: 'COMPANY_A',
     plate: '43A-112.22',
     model: 'Hyundai Solati 16 Chỗ',
     driver: 'Trần Văn Bình',
@@ -328,6 +332,7 @@ const MOCK_LIVE_FLEET: LiveVehicle[] = [
   },
   {
     id: 'V02',
+    tenantId: 'COMPANY_A',
     plate: '29C-123.45',
     model: 'Isuzu Forward N-Series 5T',
     driver: 'Nguyễn Văn A',
@@ -360,6 +365,7 @@ const MOCK_LIVE_FLEET: LiveVehicle[] = [
   },
   {
     id: 'V03',
+    tenantId: 'COMPANY_A',
     plate: '51D-987.65',
     model: 'Hino 500 Series FL 8T',
     driver: 'Trần Thị B',
@@ -392,6 +398,7 @@ const MOCK_LIVE_FLEET: LiveVehicle[] = [
   },
   {
     id: 'V04',
+    tenantId: 'COMPANY_A',
     plate: '15C-456.78',
     model: 'Hyundai Mighty EX8 GTL 7T',
     driver: 'Lê Văn C',
@@ -424,9 +431,10 @@ const MOCK_LIVE_FLEET: LiveVehicle[] = [
   },
   {
     id: 'V05',
-    plate: '29A-111.11',
+    tenantId: 'COMPANY_A',
+    plate: '43B-789.01',
     model: 'Ford Transit Limousine 10 Chỗ',
-    driver: 'Hoàng Văn D',
+    driver: 'Lê Hoàng D',
     driverPhone: '0977.111.222',
     speed: 60,
     status: 'NORMAL',
@@ -451,6 +459,105 @@ const MOCK_LIVE_FLEET: LiveVehicle[] = [
       location: 'Cảng Tiên Sa, Đà Nẵng',
       duration: '0s',
       actionTaken: 'Hệ thống AI DMS giám sát an toàn tiêu chuẩn • Không có vi phạm'
+    },
+    historyEvidences: SAMPLE_HISTORY_EVIDENCES
+  },
+  {
+    id: 'V06',
+    tenantId: 'COMPANY_B',
+    plate: '51F-888.11',
+    model: 'Volvo FH16 750',
+    driver: 'Phạm Văn D',
+    driverPhone: '0978.111.222',
+    speed: 50,
+    status: 'NORMAL',
+    statusLabel: 'Lái xe an toàn / Tỉnh táo',
+    lat: 10.762622,
+    lng: 106.660172,
+    currentEar: 0.30,
+    currentMar: 0.16,
+    lastSeen: 'Vừa xong',
+    recentEvidence: {
+      id: 'EV-06',
+      image: '/bang_chung/CHOP_MAT_CHAM_(0.60s)_20261024_201540.jpg',
+      time: '10:15:00',
+      date: 'Hôm nay',
+      type: 'SLOW_BLINK',
+      typeName: 'Lái xe an toàn / Tỉnh táo',
+      severity: 'LOW',
+      alertLevel: 'SAFE',
+      ear: 0.30,
+      mar: 0.16,
+      speed: '50 km/h',
+      location: 'Quận 1, TP. Hồ Chí Minh',
+      duration: '0s',
+      actionTaken: 'Hệ thống AI DMS giám sát an toàn tiêu chuẩn'
+    },
+    historyEvidences: SAMPLE_HISTORY_EVIDENCES
+  },
+  {
+    id: 'V07',
+    tenantId: 'COMPANY_B',
+    plate: '51G-999.22',
+    model: 'Thaco Mobihome 36',
+    driver: 'Hoàng Thị E',
+    driverPhone: '0988.222.333',
+    speed: 0,
+    status: 'NORMAL',
+    statusLabel: 'Sẵn sàng vận hành',
+    lat: 10.775000,
+    lng: 106.700000,
+    currentEar: 0.33,
+    currentMar: 0.14,
+    lastSeen: 'Vừa xong',
+    recentEvidence: {
+      id: 'EV-07',
+      image: '/bang_chung/CHOP_MAT_CHAM_(0.60s)_20261024_201540.jpg',
+      time: '10:10:00',
+      date: 'Hôm nay',
+      type: 'SLOW_BLINK',
+      typeName: 'Lái xe an toàn / Tỉnh táo',
+      severity: 'LOW',
+      alertLevel: 'SAFE',
+      ear: 0.33,
+      mar: 0.14,
+      speed: '0 km/h',
+      location: 'Bến xe Miền Đông, TP. Hồ Chí Minh',
+      duration: '0s',
+      actionTaken: 'Hệ thống AI DMS giám sát an toàn tiêu chuẩn'
+    },
+    historyEvidences: SAMPLE_HISTORY_EVIDENCES
+  },
+  {
+    id: 'V08',
+    tenantId: 'COMPANY_C',
+    plate: '29A-111.11',
+    model: 'Ford Ranger Raptor',
+    driver: 'Vũ Thị H',
+    driverPhone: '0911.333.444',
+    speed: 0,
+    status: 'NORMAL',
+    statusLabel: 'Sẵn sàng vận hành',
+    lat: 21.028511,
+    lng: 105.804817,
+    currentEar: 0.32,
+    currentMar: 0.15,
+    lastSeen: 'Vừa xong',
+    recentEvidence: {
+      id: 'EV-08',
+      image: '/bang_chung/CHOP_MAT_CHAM_(0.60s)_20261024_201540.jpg',
+      time: '10:05:00',
+      date: 'Hôm nay',
+      type: 'SLOW_BLINK',
+      typeName: 'Lái xe an toàn / Tỉnh táo',
+      severity: 'LOW',
+      alertLevel: 'SAFE',
+      ear: 0.32,
+      mar: 0.15,
+      speed: '0 km/h',
+      location: 'Ba Đình, Hà Nội',
+      duration: '0s',
+      actionTaken: 'Hệ thống AI DMS giám sát an toàn tiêu chuẩn'
     },
     historyEvidences: SAMPLE_HISTORY_EVIDENCES
   }
@@ -503,10 +610,65 @@ export default function LiveTracking() {
     return action;
   };
 
-  const [vehicles] = useState<LiveVehicle[]>(MOCK_LIVE_FLEET);
-  const [selectedVehicleId, setSelectedVehicleId] = useState<string>('V01');
+  const tenantId = localStorage.getItem('tenantId') || 'COMPANY_A';
+
+  const tenantFleet = useMemo(() => {
+    const list = MOCK_LIVE_FLEET.filter(v => !v.tenantId || v.tenantId === tenantId);
+    return list.length > 0 ? list : MOCK_LIVE_FLEET;
+  }, [tenantId]);
+
+  const [vehicles, setVehicles] = useState<LiveVehicle[]>(tenantFleet);
+  const [selectedVehicleId, setSelectedVehicleId] = useState<string>(tenantFleet[0]?.id || 'V01');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'RED' | 'ORANGE' | 'YELLOW' | 'NORMAL'>('ALL');
+
+  // Cập nhật danh sách xe khi chuyển đổi tenant
+  useEffect(() => {
+    setVehicles(tenantFleet);
+    if (tenantFleet.length > 0 && !tenantFleet.some(v => v.id === selectedVehicleId)) {
+      setSelectedVehicleId(tenantFleet[0].id);
+    }
+  }, [tenantFleet]);
+
+  // Đồng bộ vị trí thực tế và telemetry từ Backend API
+  useEffect(() => {
+    const fetchLiveTelemetry = async () => {
+      try {
+        const token = localStorage.getItem('token');
+        if (token) {
+          const [posRes] = await Promise.allSettled([
+            trackingService.getPositions(),
+            trackingService.getKpi(),
+            alertService.getAlerts('NEW')
+          ]);
+
+          if (posRes.status === 'fulfilled' && posRes.value) {
+            const list = posRes.value.data || posRes.value;
+            if (Array.isArray(list) && list.length > 0) {
+              setVehicles(prev => {
+                return prev.map(v => {
+                  const found = list.find((p: any) => p.plateNumber === v.plate || String(p.id) === v.id);
+                  if (found) {
+                    return {
+                      ...v,
+                      lat: typeof found.latitude === 'number' ? found.latitude : v.lat,
+                      lng: typeof found.longitude === 'number' ? found.longitude : v.lng,
+                      speed: typeof found.speed === 'number' ? found.speed : v.speed,
+                    };
+                  }
+                  return v;
+                });
+              });
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Live tracking backend sync fallback:', err);
+      }
+    };
+
+    fetchLiveTelemetry();
+  }, [tenantId]);
 
   // Lọc lịch sử ảnh theo 3 Folder: VÀNG, CAM, ĐỎ (hoặc TẤT CẢ)
   const [evidenceFolder, setEvidenceFolder] = useState<'YELLOW' | 'ORANGE' | 'RED' | 'ALL'>('ALL');
@@ -647,8 +809,16 @@ export default function LiveTracking() {
   }, [vehicles]);
 
   // Hàm kích hoạt còi cabin khẩn cấp
-  const handleTriggerCabinAlarm = () => {
+  const handleTriggerCabinAlarm = async () => {
     setCabinAlarmAlert(`${t('tracking.alarmSent')} ${activeVehicle.plate}!`);
+    try {
+      const token = localStorage.getItem('token');
+      if (token) {
+        await alertService.resolveAlert(activeVehicle.id, 'CABIN_ALARM', 'Kích hoạt còi báo động cabin taplo từ giao diện');
+      }
+    } catch {
+      // Offline fallback
+    }
     setTimeout(() => {
       setCabinAlarmAlert(null);
     }, 4500);

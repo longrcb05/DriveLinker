@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { vehicleService } from '../services/vehicleService';
 import { useLanguage } from '../context/LanguageContext';
+import contractService from '../api/contractService';
 
 export interface VehicleRecallRecord {
   id: string;
@@ -224,6 +225,16 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
 
     // Đóng hợp đồng thành COMPLETED (hoặc RECALLED)
     updateContractStatus('COMPLETED', 'RECALLED');
+
+    // Đồng bộ hoàn tất hợp đồng lên Backend nếu có backendId
+    try {
+      const token = localStorage.getItem('token');
+      if (token && contract.backendId) {
+        await contractService.returnVehicle(contract.backendId);
+      }
+    } catch (beErr) {
+      console.warn('Đồng bộ hoàn tất hợp đồng lên Backend fallback:', beErr);
+    }
 
     // Chuyển trạng thái xe: nếu ĐẠT -> AVAILABLE, nếu HỎNG -> MAINTENANCE
     const targetVehicleStatus = inspectionResult === 'PASS' ? 'AVAILABLE' : 'MAINTENANCE';

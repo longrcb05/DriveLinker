@@ -6,9 +6,12 @@
  * Dữ liệu được cách ly theo định danh doanh nghiệp (tenantId).
  */
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { matchesPlate } from '../services/vehicleService';
+import { analyticsService } from '../api/analyticsService';
+import { alertService } from '../api/dashboardService';
+import axiosClient from '../api/axiosClient';
 import {
   Download, ChevronRight, AlertTriangle, ShieldCheck,
   Activity, BarChart3, PieChart, FileText, Loader2,
@@ -17,31 +20,50 @@ import {
 
 const todayStr = new Date().toISOString().split('T')[0];
 
-const RAW_EVENTS = [
-  // --- Dữ liệu ngày hiện tại (Hôm nay) ---
-  { id: 'EVT-017', date: todayStr, time: '21:15:00', vehicle: '15C-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'UNRESOLVED' },
-  { id: 'EVT-016', date: todayStr, time: '19:40:00', vehicle: '51D-987.65', driver: 'Trần Thị B', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
-  { id: 'EVT-015', date: todayStr, time: '17:20:00', vehicle: '43A-112.22', driver: 'Hoàng Văn D', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
-  { id: 'EVT-014', date: todayStr, time: '15:10:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'RESOLVED' },
-  { id: 'EVT-013', date: todayStr, time: '14:35:00', vehicle: '51D-987.65', driver: 'Trần Thị B', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'UNRESOLVED' },
-  { id: 'EVT-012', date: todayStr, time: '14:05:00', vehicle: '15C-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
-  { id: 'EVT-011', date: todayStr, time: '11:20:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
-  { id: 'EVT-010', date: todayStr, time: '09:15:00', vehicle: '43A-112.22', driver: 'Hoàng Văn D', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
-  { id: 'EVT-009', date: todayStr, time: '07:50:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
+interface RawEventItem {
+  id: string;
+  tenantId?: string;
+  date: string;
+  time: string;
+  vehicle: string;
+  driver: string;
+  type: string;
+  severity: 'HIGH' | 'MEDIUM' | 'LOW';
+  status: 'UNRESOLVED' | 'RESOLVED';
+}
+
+const RAW_EVENTS: RawEventItem[] = [
+  // --- Dữ liệu ngày hiện tại (Hôm nay - COMPANY_A) ---
+  { id: 'EVT-017', tenantId: 'COMPANY_A', date: todayStr, time: '21:15:00', vehicle: '15C-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'UNRESOLVED' },
+  { id: 'EVT-016', tenantId: 'COMPANY_A', date: todayStr, time: '19:40:00', vehicle: '51D-987.65', driver: 'Trần Thị B', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-015', tenantId: 'COMPANY_A', date: todayStr, time: '17:20:00', vehicle: '43A-112.22', driver: 'Hoàng Văn D', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-014', tenantId: 'COMPANY_A', date: todayStr, time: '15:10:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'RESOLVED' },
+  { id: 'EVT-013', tenantId: 'COMPANY_A', date: todayStr, time: '14:35:00', vehicle: '51D-987.65', driver: 'Trần Thị B', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'UNRESOLVED' },
+  { id: 'EVT-012', tenantId: 'COMPANY_A', date: todayStr, time: '14:05:00', vehicle: '15C-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
+  { id: 'EVT-011', tenantId: 'COMPANY_A', date: todayStr, time: '11:20:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-010', tenantId: 'COMPANY_A', date: todayStr, time: '09:15:00', vehicle: '43A-112.22', driver: 'Hoàng Văn D', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-009', tenantId: 'COMPANY_A', date: todayStr, time: '07:50:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
 
   // --- Dữ liệu test ngày 30/10 ---
-  { id: 'EVT-008', date: '2026-10-30', time: '16:45:00', vehicle: '15C-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'UNRESOLVED' },
-  { id: 'EVT-007', date: '2026-10-30', time: '11:20:00', vehicle: '51D-987.65', driver: 'Trần Thị B', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
-  { id: 'EVT-006', date: '2026-10-30', time: '08:15:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-008', tenantId: 'COMPANY_A', date: '2026-10-30', time: '16:45:00', vehicle: '15C-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'UNRESOLVED' },
+  { id: 'EVT-007', tenantId: 'COMPANY_A', date: '2026-10-30', time: '11:20:00', vehicle: '51D-987.65', driver: 'Trần Thị B', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-006', tenantId: 'COMPANY_A', date: '2026-10-30', time: '08:15:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
 
   // --- Dữ liệu test ngày 29/10 ---
-  { id: 'EVT-005', date: '2026-10-29', time: '14:30:00', vehicle: '43A-112.22', driver: 'Hoàng Văn D', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'UNRESOLVED' },
-  { id: 'EVT-004', date: '2026-10-29', time: '09:10:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-005', tenantId: 'COMPANY_A', date: '2026-10-29', time: '14:30:00', vehicle: '43A-112.22', driver: 'Hoàng Văn D', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'UNRESOLVED' },
+  { id: 'EVT-004', tenantId: 'COMPANY_A', date: '2026-10-29', time: '09:10:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
 
   // --- Dữ liệu cũ ---
-  { id: 'EVT-001', date: '2026-10-28', time: '10:15:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'UNRESOLVED' },
-  { id: 'EVT-002', date: '2026-10-28', time: '09:30:00', vehicle: '51D-987.65', driver: 'Trần Thị B', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
-  { id: 'EVT-003', date: '2026-10-27', time: '14:20:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
+  { id: 'EVT-001', tenantId: 'COMPANY_A', date: '2026-10-28', time: '10:15:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'UNRESOLVED' },
+  { id: 'EVT-002', tenantId: 'COMPANY_A', date: '2026-10-28', time: '09:30:00', vehicle: '51D-987.65', driver: 'Trần Thị B', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-003', tenantId: 'COMPANY_A', date: '2026-10-27', time: '14:20:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
+
+  // --- COMPANY_B ---
+  { id: 'EVT-101', tenantId: 'COMPANY_B', date: todayStr, time: '14:20:00', vehicle: '51F-888.11', driver: 'Phạm Văn D', type: 'Ngáp liên tục', severity: 'LOW', status: 'UNRESOLVED' },
+  { id: 'EVT-102', tenantId: 'COMPANY_B', date: todayStr, time: '11:15:00', vehicle: '51G-999.22', driver: 'Hoàng Thị E', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
+
+  // --- COMPANY_C ---
+  { id: 'EVT-201', tenantId: 'COMPANY_C', date: todayStr, time: '09:45:00', vehicle: '29A-111.11', driver: 'Vũ Thị H', type: 'Chớp mắt chậm', severity: 'LOW', status: 'UNRESOLVED' },
 ];
 
 export default function Analytics() {
@@ -63,6 +85,39 @@ export default function Analytics() {
   const tenantName = localStorage.getItem('tenantName') || 'Công ty TNHH Vận tải DriveLinker';
   const tenantId = localStorage.getItem('tenantId') || 'COMPANY_A';
   const userName = localStorage.getItem('userName') || 'Quản trị viên vận hành';
+
+  const [backendEvents, setBackendEvents] = useState<RawEventItem[] | null>(null);
+
+  // Đồng bộ sự kiện vi phạm và KPI từ Backend API
+  useEffect(() => {
+    const fetchAnalytics = async () => {
+      try {
+        const token = localStorage.getItem('token');
+        if (token) {
+          const res = await analyticsService.getEvents({ date: selectedDate });
+          const list = res?.data || res;
+          if (Array.isArray(list) && list.length > 0) {
+            const mapped: RawEventItem[] = list.map((item: any) => ({
+              id: item.eventId || String(item.id),
+              tenantId,
+              date: item.timestamp ? item.timestamp.split('T')[0] : selectedDate,
+              time: item.timestamp ? new Date(item.timestamp).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '12:00:00',
+              vehicle: item.plateNumber || (item.vehicle ? item.vehicle.licensePlate : 'Xe hệ thống'),
+              driver: item.driver || 'Tài xế vận hành',
+              type: item.alertType === 'DROWSINESS' ? 'Ngủ gật / Nhắm mắt' : item.alertType === 'YAWN' ? 'Ngáp liên tục' : (item.alertType || 'Cảnh báo an toàn'),
+              severity: (item.severity === 'CRITICAL' || item.severity === 'HIGH' ? 'HIGH' : item.severity === 'MEDIUM' ? 'MEDIUM' : 'LOW') as 'HIGH' | 'MEDIUM' | 'LOW',
+              status: item.status === 'RESOLVED' ? 'RESOLVED' : 'UNRESOLVED'
+            }));
+            setBackendEvents(mapped);
+          }
+        }
+      } catch (err) {
+        console.warn('Backend analytics sync fallback:', err);
+      }
+    };
+
+    fetchAnalytics();
+  }, [selectedDate, tenantId]);
 
   const handlePrintReport = () => {
     const originalTitle = document.title;
@@ -91,12 +146,16 @@ export default function Analytics() {
   const [chartMode, setChartMode] = useState<'burn' | 'bar'>('burn');
   const [hoveredSlot, setHoveredSlot] = useState<number | null>(null);
 
-  // Áp dụng cùng bộ lọc cho bảng, thống kê, biểu đồ và CSV(Lọc sự kiện theo ngày, biển số, loại cảnh báo và trạng thái xử lý.)
+  // Áp dụng cùng bộ lọc cho bảng, thống kê, biểu đồ và CSV (Lọc sự kiện theo ngày, biển số, loại cảnh báo và trạng thái xử lý)
   const filteredEvents = useMemo(() => {
+    const sourceEvents = backendEvents && backendEvents.length > 0
+      ? backendEvents
+      : RAW_EVENTS.filter(e => !e.tenantId || e.tenantId === tenantId);
+
     // Ghép trạng thái đã lưu trước khi lọc để bảng, thống kê và CSV dùng cùng kết quả.
-    return RAW_EVENTS
+    return sourceEvents
       .map(event => resolvedEvents.includes(`${event.date}:${event.id}`)
-        ? { ...event, status: 'RESOLVED' }
+        ? { ...event, status: 'RESOLVED' as const }
         : event)
       .filter(event =>
         (!selectedDate || event.date === selectedDate) &&
@@ -104,16 +163,27 @@ export default function Analytics() {
         (typeFilter === 'ALL' || event.type === typeFilter) &&
         (statusFilter === 'ALL' || event.status === statusFilter)
       );
-  }, [selectedDate, plateSearch, typeFilter, statusFilter, resolvedEvents]);
+  }, [selectedDate, plateSearch, typeFilter, statusFilter, resolvedEvents, backendEvents, tenantId]);
 
   // Chỉ lưu khi người dùng chọn OK; hộp thoại này không gửi thông báo tới tài xế.
-  const confirmResolution = () => {
+  const confirmResolution = async () => {
     if (!pendingEvent) return;
     const key = `${pendingEvent.date}:${pendingEvent.id}`;
     const next = resolvedEvents.includes(key) ? resolvedEvents : [...resolvedEvents, key];
     try {
       localStorage.setItem(resolutionKey, JSON.stringify(next));
       setResolvedEvents(next);
+
+      // Đồng bộ giải quyết sự cố lên Backend API nếu có token
+      try {
+        const token = localStorage.getItem('token');
+        if (token) {
+          await alertService.resolveAlert(pendingEvent.id, 'RESOLVED', 'Nhân viên giám sát xác nhận xử lý vi phạm qua màn hình phân tích');
+        }
+      } catch (apiErr) {
+        console.warn('Backend alert resolution sync error:', apiErr);
+      }
+
       setResolutionError('');
       setPendingEvent(null);
     } catch {
@@ -209,8 +279,29 @@ export default function Analytics() {
   /**
    * Kết xuất báo cáo CSV
    */
-  const handleExportCSV = () => {
+  const handleExportCSV = async () => {
     setIsExporting(true);
+
+    try {
+      const token = localStorage.getItem('token');
+      if (token) {
+        const downloadUrl = analyticsService.getExportCsvUrl(selectedDate);
+        const res = await axiosClient.get(downloadUrl, { responseType: 'blob' });
+        const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' });
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.setAttribute("download", `BaoCao_VanHanh_${selectedDate || 'ALL'}_${Date.now()}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(url);
+        setIsExporting(false);
+        return;
+      }
+    } catch (apiErr) {
+      console.warn('API Export CSV không khả dụng, sử dụng bộ xuất CSV cục bộ:', apiErr);
+    }
 
     setTimeout(() => {
       const headers = [t('analytics.colId'), 'Date', t('analytics.colTime'), t('analytics.colVehicle'), t('analytics.colDriver'), t('analytics.colType'), t('analytics.colSeverity'), t('analytics.colStatus')];

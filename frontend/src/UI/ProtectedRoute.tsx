@@ -1,20 +1,30 @@
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { hasAllowedRole } from '../utils/roleUtils';
 
 interface ProtectedRouteProps {
-    allowedRoles: string[];
+  allowedRoles?: string[];
+  children?: React.ReactNode;
 }
 
-export default function ProtectedRoute({ allowedRoles }: ProtectedRouteProps) {
-    // Lấy quyền của người dùng hiện tại
-    const userRole = localStorage.getItem('userRole');
+export default function ProtectedRoute({ allowedRoles, children }: ProtectedRouteProps) {
+  const location = useLocation();
+  const token = localStorage.getItem('token');
+  const userRole = localStorage.getItem('userRole');
 
-    // Nếu không có quyền hoặc quyền không nằm trong danh sách được phép truy cập
-    if (!userRole || !allowedRoles.includes(userRole)) {
-        console.warn(`Truy cập bị từ chối. Quyền hiện tại: ${userRole}`);
-        // Đá người dùng về trang mặc định an toàn nhất
-        return <Navigate to="/overview" replace />;
+  // 1. Kiểm tra Token xác thực (Bắt buộc phải đăng nhập)
+  if (!token) {
+    console.warn('[Bảo mật] Chưa đăng nhập, điều hướng về /portal/login');
+    return <Navigate to="/portal/login" state={{ from: location }} replace />;
+  }
+
+  // 2. Kiểm tra Phân quyền RBAC (Role-based Access Control)
+  if (allowedRoles && allowedRoles.length > 0) {
+    if (!hasAllowedRole(userRole, allowedRoles)) {
+      console.warn(`[Bảo mật] Quyền hạn không hợp lệ (${userRole}). Điều hướng về /overview`);
+      return <Navigate to="/overview" replace />;
     }
+  }
 
-    // Nếu hợp lệ, cho phép render các trang con bên trong
-    return <Outlet />;
+  // Cho phép render route con hoặc children
+  return children ? <>{children}</> : <Outlet />;
 }

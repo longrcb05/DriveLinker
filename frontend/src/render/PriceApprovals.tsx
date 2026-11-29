@@ -22,6 +22,8 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useLanguage } from '../context/LanguageContext';
+import { isManagerRole } from '../utils/roleUtils';
+import priceService from '../api/priceService';
 import {
     ChevronRight,
     Edit3,
@@ -30,13 +32,15 @@ import {
     AlertCircle,
     ArrowRight,
     RotateCcw,
-    FileText
+    FileText,
+    ShieldAlert
 } from 'lucide-react';
 
 type RequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
 interface PriceRequest {
     id: string;
+    tenantId?: string;
     contractId: string;
     staff: string;
     reason: string;
@@ -85,13 +89,19 @@ const safeParseStorage = <T,>(key: string, fallback: T): T => {
 
 export default function PriceApprovals() {
     const { t } = useLanguage();
+    const userRole = localStorage.getItem('userRole');
+    const isManager = isManagerRole(userRole);
 
-    const [requests, setRequests] = useState<PriceRequest[]>(() =>
-        safeParseStorage<PriceRequest[]>('sys_price_requests', [])
-    );
-    const [contracts, setContracts] = useState<EContract[]>(() =>
-        safeParseStorage<EContract[]>('sys_e_contracts', [])
-    );
+    const tenantId = localStorage.getItem('tenantId') || 'COMPANY_A';
+
+    const [requests, setRequests] = useState<PriceRequest[]>(() => {
+        const all = safeParseStorage<PriceRequest[]>('sys_price_requests', []);
+        return all.filter(r => !r.tenantId || r.tenantId === tenantId);
+    });
+    const [contracts, setContracts] = useState<EContract[]>(() => {
+        const all = safeParseStorage<EContract[]>('sys_e_contracts', []);
+        return all.filter(c => (c as any).tenantId === tenantId || !(c as any).tenantId);
+    });
     const [activeTab, setActiveTab] = useState<'PENDING' | 'HISTORY'>('PENDING');
 
     // State Modal & Feedback không chặn luồng
@@ -115,15 +125,54 @@ export default function PriceApprovals() {
         return () => window.clearTimeout(timer);
     }, [toast]);
 
-    // Chỉ đọc lại từ storage khi thay đổi đến từ component/tab khác
-    const loadData = useCallback(() => {
+    // Chỉ đọc lại từ storage/backend khi thay đổi đến từ component/tab khác
+    const loadData = useCallback(async () => {
         if (isInternalSyncRef.current) {
             isInternalSyncRef.current = false;
             return;
         }
-        setRequests(safeParseStorage<PriceRequest[]>('sys_price_requests', []));
-        setContracts(safeParseStorage<EContract[]>('sys_e_contracts', []));
-    }, []);
+
+        let allRequests = safeParseStorage<PriceRequest[]>('sys_price_requests', []);
+
+        // Đồng bộ từ Backend API nếu có token
+        try {
+            const token = localStorage.getItem('token');
+            if (token) {
+                const res = await priceService.getRequests();
+                const beList = res?.data || res;
+                if (Array.isArray(beList) && beList.length > 0) {
+                    let hasNew = false;
+                    beList.forEach((beReq: any) => {
+                        const exists = allRequests.some((r) => r.id === String(beReq.id) || r.id === `REQ-${beReq.id}`);
+                        if (!exists) {
+                            hasNew = true;
+                            allRequests.unshift({
+                                id: String(beReq.id),
+                                tenantId,
+                                contractId: `HD-${beReq.contractId}`,
+                                staff: beReq.requester?.fullName || beReq.requester?.username || 'Nhân viên',
+                                reason: beReq.reason || 'Đổi giá hợp đồng',
+                                suggestedPrice: beReq.proposedPrice || 0,
+                                status: beReq.status === 'PENDING' ? 'PENDING' : beReq.status === 'APPROVED' ? 'APPROVED' : 'REJECTED',
+                                managerNote: beReq.managerNote || '',
+                                processedAt: beReq.processedAt
+                            });
+                        }
+                    });
+                    if (hasNew) {
+                        localStorage.setItem('sys_price_requests', JSON.stringify(allRequests));
+                    }
+                }
+            }
+        } catch (err) {
+            console.warn('Backend price requests sync fallback:', err);
+        }
+
+        const filteredReqs = allRequests.filter(r => !r.tenantId || r.tenantId === tenantId);
+        const filteredContracts = safeParseStorage<EContract[]>('sys_e_contracts', []).filter(c => (c as any).tenantId === tenantId || !(c as any).tenantId);
+        setRequests(filteredReqs);
+        setContracts(filteredContracts);
+    }, [tenantId]);
 
     useEffect(() => {
         window.addEventListener('storage', loadData);
@@ -249,6 +298,21 @@ export default function PriceApprovals() {
             localStorage.setItem('sys_e_contracts', JSON.stringify(updatedContracts));
             window.dispatchEvent(new Event('storage'));
 
+            // 5. Đồng bộ phê duyệt/từ chối lên Backend API
+            const token = localStorage.getItem('token');
+            if (token && processingReq.id) {
+                try {
+                    const cleanId = processingReq.id.replace(/^REQ-/, '');
+                    if (action === 'APPROVED') {
+                        priceService.approve(cleanId, managerNote.trim()).catch(() => {});
+                    } else {
+                        priceService.reject(cleanId, managerNote.trim()).catch(() => {});
+                    }
+                } catch (beErr) {
+                    console.warn('Gửi phê duyệt giá lên backend fallback:', beErr);
+                }
+            }
+
             showToast(
                 'success',
                 action === 'APPROVED'
@@ -258,6 +322,28 @@ export default function PriceApprovals() {
         },
         [processingReq, newPrice, managerNote, requests, contracts, t, showToast]
     );
+
+    if (!isManager) {
+        return (
+            <div className="flex-1 flex items-center justify-center p-6 bg-[#F8FAFC] min-h-[500px]">
+                <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200/90 shadow-sm p-8 text-center space-y-4">
+                    <div className="w-14 h-14 bg-rose-50 text-rose-600 rounded-2xl flex items-center justify-center mx-auto shadow-inner">
+                        <ShieldAlert className="w-8 h-8" />
+                    </div>
+                    <h3 className="text-lg font-bold text-slate-800">Truy cập bị từ chối</h3>
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                        Chức năng Phê duyệt đơn giá chỉ dành riêng cho tài khoản Quản lý (Manager / Admin). Nhân viên (Staff) không có quyền truy cập khu vực này.
+                    </p>
+                    <button
+                        onClick={() => window.location.href = '/overview'}
+                        className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition cursor-pointer"
+                    >
+                        Quay về Trang Tổng quan
+                    </button>
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className="flex-1 overflow-auto bg-[#F8FAFC] p-6 relative">
