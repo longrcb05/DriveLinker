@@ -43,6 +43,7 @@ export default function App() {
               Phải đặt bên ngoài DashboardLayout để không dính Sidebar
               ========================================================= */}
           <Route path="/overview/admin/login" element={<AdminLogin />} />
+          <Route path="/admin/login" element={<Navigate to="/overview/admin/login" replace />} />
           <Route path="/overview/admin/accounts" element={<RequireAdminAuth><AdminAccountList /></RequireAdminAuth>} />
           <Route path="/overview/admin/devices" element={<RequireAdminAuth><AdminDevices /></RequireAdminAuth>} />
           <Route
