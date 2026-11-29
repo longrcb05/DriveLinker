@@ -184,7 +184,7 @@ class Config:
     # ==========================================================
 
     BIEN_SO_XE    = "51F-123.45"     # Biển số xe (chỉnh theo xe thực tế)
-    DINH_VI       = "Chưa có GPS"    # Vị trí định vị (cập nhật thủ công hoặc từ module GPS)
+    DINH_VI       = "Dang lay GPS..."  # Sẽ được gps_locator.py tự động cập nhật khi khởi chạy
     TOC_DO        = "0 km/h"         # Tốc độ hiện tại (cập nhật từ OBD hoặc GPS nếu có)
 
     # Thư mục con lưu ảnh phân loại theo mức cảnh báo
