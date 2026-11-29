@@ -385,3 +385,5 @@
 [29/11/2026 21:22:20] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
 [29/11/2026 21:22:20] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.51s)
 [29/11/2026 21:23:09] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.44s)
+[29/11/2026 21:38:07] [CANH BAO DO] Diem: 100/100 | Ly do: GUC DAU (NHAM MAT) (0.7s)
+[29/11/2026 21:38:12] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.

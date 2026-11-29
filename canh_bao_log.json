@@ -2349,7 +2349,7 @@
     "type": "YELLOW",
     "score": 60,
     "reason": "CHOP MAT CHAM (0.51s)",
-    "consumed": false
+    "consumed": true
   },
   {
     "timestamp": 1795962189.32,
@@ -2357,6 +2357,14 @@
     "type": "YELLOW",
     "score": 60,
     "reason": "CHOP MAT CHAM (0.44s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795963087.391,
+    "datetime": "29/11/2026 21:38:07",
+    "type": "RED",
+    "score": 100,
+    "reason": "GUC DAU (NHAM MAT) (0.7s)",
     "consumed": false
   }
 ]
