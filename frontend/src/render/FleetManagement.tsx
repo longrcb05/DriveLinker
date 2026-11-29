@@ -1257,7 +1257,7 @@ export default function FleetManagement() {
                           <option value="">
                             {activeCameraOptions.length > 0
                               ? `-- ${t('fleet.selectCameraPlaceholder') || 'Chọn Serial Camera từ Admin...'} --`
-                              : `-- ${t('fleet.noCameraAvailable') || 'Không có Camera AI khả dụng (đã gắn hết)'} --`}
+                              : `-- ${t('fleet.noCameraAvailable') || 'Không có Camera khả dụng (đã gắn hết)'} --`}
                           </option>
                           {activeCameraOptions.map(dev => (
                             <option key={dev.id || dev.serial} value={dev.serial}>
@@ -1305,7 +1305,7 @@ export default function FleetManagement() {
                               <div className="text-[11px] text-amber-900 leading-relaxed">
                                 <span className="font-bold block">{t('fleet.firstImagePending') || 'Chưa nhận hình ảnh đầu tiên'}</span>
                                 <span className="text-amber-700">
-                                  {t('fleet.firstImagePendingDesc') || 'Khi lắp đặt xong, hình ảnh đầu tiên Camera AI chụp gửi về sẽ tự động được tính làm mốc kích hoạt ban đầu.'}
+                                  {t('fleet.firstImagePendingDesc') || 'Khi lắp đặt xong, hình ảnh đầu tiên Camera chụp gửi về sẽ tự động được tính làm mốc kích hoạt ban đầu.'}
                                 </span>
                                 <button
                                   type="button"
