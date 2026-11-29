@@ -615,6 +615,32 @@ class VehicleService {
   }
 
   /**
+   * Tự động ghi nhận mốc thời gian khi thiết bị Camera AI chụp bức ảnh đầu tiên gửi về sau khi hoàn tất lắp đặt.
+   * Nếu phương tiện đã có mốc này từ trước thì bảo toàn mốc cũ, không ghi đè.
+   */
+  async recordFirstImageIfCaptured(
+    tenantId: string,
+    idOrPlate: string,
+    capturedAt?: string
+  ): Promise<Vehicle | null> {
+    const all = this.initStorage();
+    const index = all.findIndex(v => v.tenantId === tenantId && (v.id === idOrPlate || v.plate === idOrPlate));
+    if (index === -1) return null;
+
+    const existing = all[index];
+    if (existing.firstImageReceivedAt) {
+      return existing; // Đã có mốc trước đó, bảo toàn
+    }
+
+    const recordedTime = capturedAt || new Date().toISOString().slice(0, 16);
+    existing.firstImageReceivedAt = recordedTime;
+    existing.updatedAt = Date.now();
+    all[index] = existing;
+    this.saveStorage(all);
+    return existing;
+  }
+
+  /**
    * Cập nhật trạng thái xe theo Máy trạng thái hữu hạn 6 cấp độ.
    * Ngăn chặn việc chuyển trực tiếp từ RENTED sang AVAILABLE mà chưa qua PENDING_INSPECTION.
    */
