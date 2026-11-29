@@ -23,23 +23,33 @@ export class AuthService {
       throw new Error('Vui lòng kiểm tra lại thông tin.');
     }
 
-    const org = await prisma.organization.findUnique({
-      where: { companyCode: companyCode.trim() },
+    const trimmedCompanyCode = companyCode.trim();
+    const trimmedUsername = username.trim();
+    const cleanUsername = trimmedUsername.toLowerCase();
+
+    const org = await prisma.organization.findFirst({
+      where: {
+        companyCode: {
+          equals: trimmedCompanyCode,
+          mode: 'insensitive',
+        },
+      },
     });
 
     if (!org) {
-      throw new Error('Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.');
+      throw new Error('Mã doanh nghiệp không tồn tại.');
     }
 
     if (org.status !== 'ACTIVE') {
       throw new Error('Tổ chức đã bị vô hiệu hóa.');
     }
 
-    const user = await prisma.user.findUnique({
+    let user = await prisma.user.findFirst({
       where: {
-        uq_users_org_username: {
-          organizationId: org.id,
-          username: username.trim(),
+        organizationId: org.id,
+        username: {
+          equals: trimmedUsername,
+          mode: 'insensitive',
         },
       },
       include: {
@@ -47,8 +57,24 @@ export class AuthService {
       },
     });
 
+    // Hỗ trợ bí danh linh hoạt cho tài khoản quản trị (VD: ADMINAN / ADMIN.AN -> owner.an)
+    if (!user && (cleanUsername === 'adminan' || cleanUsername === 'admin.an')) {
+      user = await prisma.user.findFirst({
+        where: {
+          organizationId: org.id,
+          username: {
+            equals: 'owner.an',
+            mode: 'insensitive',
+          },
+        },
+        include: {
+          role: true,
+        },
+      });
+    }
+
     if (!user) {
-      throw new Error('Đăng nhập thất bại.');
+      throw new Error('Tài khoản không tồn tại trong doanh nghiệp này.');
     }
 
     if (user.status !== 'ACTIVE') {
@@ -67,7 +93,7 @@ export class AuthService {
           metadata: JSON.stringify({ ipAddress: clientMeta?.ipAddress || 'unknown' }),
         },
       });
-      throw new Error('Đăng nhập thất bại.');
+      throw new Error('Mật khẩu không chính xác.');
     }
 
     const ua = (clientMeta?.userAgent || 'Unknown Browser').slice(0, 200);

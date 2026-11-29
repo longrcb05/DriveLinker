@@ -134,6 +134,18 @@ export default function PriceApprovals() {
 
         let allRequests = safeParseStorage<PriceRequest[]>('sys_price_requests', []);
 
+        // Chuẩn hóa và làm sạch trùng lặp ID trong localStorage
+        const seenIds = new Set<string>();
+        const uniqueRequests: PriceRequest[] = [];
+        allRequests.forEach(r => {
+            const normalizedId = String(r.id);
+            if (!seenIds.has(normalizedId)) {
+                seenIds.add(normalizedId);
+                uniqueRequests.push({ ...r, id: normalizedId });
+            }
+        });
+        allRequests = uniqueRequests;
+
         // Đồng bộ từ Backend API nếu có token
         try {
             const token = localStorage.getItem('token');
@@ -143,13 +155,19 @@ export default function PriceApprovals() {
                 if (Array.isArray(beList) && beList.length > 0) {
                     let hasNew = false;
                     beList.forEach((beReq: any) => {
-                        const exists = allRequests.some((r) => r.id === String(beReq.id) || r.id === `REQ-${beReq.id}`);
+                        const beIdStr = String(beReq.id);
+                        const cIdStr = `HD-${beReq.contractId}`;
+                        const exists = allRequests.some((r) => 
+                            String(r.id) === beIdStr || 
+                            String(r.id) === `REQ-${beIdStr}` ||
+                            String(r.contractId) === cIdStr
+                        );
                         if (!exists) {
                             hasNew = true;
                             allRequests.unshift({
-                                id: String(beReq.id),
+                                id: beIdStr,
                                 tenantId,
-                                contractId: `HD-${beReq.contractId}`,
+                                contractId: cIdStr,
                                 staff: beReq.requester?.fullName || beReq.requester?.username || 'Nhân viên',
                                 reason: beReq.reason || 'Đổi giá hợp đồng',
                                 suggestedPrice: beReq.proposedPrice || 0,
@@ -157,6 +175,7 @@ export default function PriceApprovals() {
                                 managerNote: beReq.managerNote || '',
                                 processedAt: beReq.processedAt
                             });
+                            seenIds.add(beIdStr);
                         }
                     });
                     if (hasNew) {
@@ -430,7 +449,7 @@ export default function PriceApprovals() {
                                     </td>
                                 </tr>
                             ) : (
-                                filteredData.map((req) => {
+                                filteredData.map((req, idx) => {
                                     const contract = contractMap.get(req.contractId);
                                     const displayOldPrice =
                                         req.status === 'PENDING'
@@ -442,7 +461,7 @@ export default function PriceApprovals() {
                                             : req.suggestedPrice;
 
                                     return (
-                                        <tr key={req.id} className="hover:bg-slate-50/80 transition-colors">
+                                        <tr key={`price-req-${req.id}-${req.contractId}-${idx}`} className="hover:bg-slate-50/80 transition-colors">
                                             <td className="p-4 font-mono font-bold text-sky-600">
                                                 {req.contractId}
                                             </td>

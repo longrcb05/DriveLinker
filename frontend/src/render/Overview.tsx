@@ -221,7 +221,7 @@ export default function Overview() {
   const [refreshToast, setRefreshToast] = useState<{ show: boolean; msg: string; type: 'success' | 'error' } | null>(null);
   const [safetyFilter, setSafetyFilter] = useState<'ALL' | 'RED' | 'ORANGE' | 'YELLOW' | 'GREEN'>('ALL');
 
-  const fetchDashboardData = useCallback(async () => {
+  const fetchDashboardData = useCallback(async (isManual: boolean = false) => {
     setIsLoading(true);
     try {
       // 1. Truy xuất danh sách xe thực tế từ vehicleService (kèm sync backend nếu có token)
@@ -305,21 +305,25 @@ export default function Overview() {
         console.warn('Backend overview sync fallback to local storage:', beErr);
       }
 
-      setRefreshKey(k => k + 1);
-      setRefreshToast({
-        show: true,
-        msg: language === 'vi' ? 'Đã làm mới dữ liệu hệ thống thành công' : 'System data refreshed successfully',
-        type: 'success'
-      });
-      setTimeout(() => setRefreshToast(null), 3000);
+      if (isManual) {
+        setRefreshKey(k => k + 1);
+        setRefreshToast({
+          show: true,
+          msg: language === 'vi' ? 'Đã làm mới dữ liệu hệ thống thành công' : 'System data refreshed successfully',
+          type: 'success'
+        });
+        setTimeout(() => setRefreshToast(null), 3000);
+      }
     } catch (err) {
       console.error('Lỗi khi tải lại dữ liệu Overview:', err);
-      setRefreshToast({
-        show: true,
-        msg: language === 'vi' ? 'Lỗi khi làm mới dữ liệu' : 'Error refreshing data',
-        type: 'error'
-      });
-      setTimeout(() => setRefreshToast(null), 3000);
+      if (isManual) {
+        setRefreshToast({
+          show: true,
+          msg: language === 'vi' ? 'Lỗi khi làm mới dữ liệu' : 'Error refreshing data',
+          type: 'error'
+        });
+        setTimeout(() => setRefreshToast(null), 3000);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -327,17 +331,20 @@ export default function Overview() {
 
   // Tải dữ liệu ban đầu và lắng nghe sự kiện đồng bộ
   useEffect(() => {
-    fetchDashboardData();
+    void fetchDashboardData(false);
 
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     const handleDataUpdate = () => {
-      fetchDashboardData();
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void fetchDashboardData(false);
+      }, 500);
     };
 
-    window.addEventListener('storage', handleDataUpdate);
     window.addEventListener('dl_vehicles_updated', handleDataUpdate);
     window.addEventListener('drivelinker:platform-sync', handleDataUpdate);
     return () => {
-      window.removeEventListener('storage', handleDataUpdate);
+      if (debounceTimer) clearTimeout(debounceTimer);
       window.removeEventListener('dl_vehicles_updated', handleDataUpdate);
       window.removeEventListener('drivelinker:platform-sync', handleDataUpdate);
     };
@@ -525,7 +532,7 @@ export default function Overview() {
 
           <div className="flex items-center gap-2.5">
             <button
-              onClick={fetchDashboardData}
+              onClick={() => fetchDashboardData(true)}
               disabled={isLoading}
               className="bg-white hover:bg-slate-50 border border-slate-200/80 text-slate-700 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 shadow-xs transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer group"
             >
@@ -1056,8 +1063,8 @@ export default function Overview() {
                   </p>
                 </div>
               ) : (
-                alerts.filter(a => a.vehicle.toLowerCase().includes(searchTerm.toLowerCase()) || a.type.toLowerCase().includes(searchTerm.toLowerCase())).map(a => (
-                  <div key={a.id} className="p-4 border border-rose-100 bg-white rounded-xl shadow-xs hover:border-rose-300 hover:shadow-sm transition-all">
+                alerts.filter(a => a.vehicle.toLowerCase().includes(searchTerm.toLowerCase()) || a.type.toLowerCase().includes(searchTerm.toLowerCase())).map((a, idx) => (
+                  <div key={`alert-${a.id}-${idx}`} className="p-4 border border-rose-100 bg-white rounded-xl shadow-xs hover:border-rose-300 hover:shadow-sm transition-all">
                     <div className="flex justify-between items-start mb-2">
                       <span className="font-bold text-rose-600 text-sm flex items-center gap-1.5">
                         <AlertTriangle className="w-3.5 h-3.5" /> {a.type}
@@ -1076,8 +1083,8 @@ export default function Overview() {
                 ))
               )
             ) : (
-              panelData.map((v) => (
-                <div key={v.id} className="p-4 border border-slate-200/80 rounded-xl bg-white hover:border-sky-300 hover:shadow-xs transition-all cursor-pointer group">
+              panelData.map((v, idx) => (
+                <div key={`panel-v-${v.id}-${idx}`} className="p-4 border border-slate-200/80 rounded-xl bg-white hover:border-sky-300 hover:shadow-xs transition-all cursor-pointer group">
                   <div className="flex justify-between items-start mb-2">
                     <span className="font-mono font-bold text-slate-800 text-base group-hover:text-sky-600 transition-colors">{v.id}</span>
                     <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${v.status === 'RENTING' ? 'bg-emerald-100 text-emerald-700' :

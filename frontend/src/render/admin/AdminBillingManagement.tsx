@@ -2969,7 +2969,7 @@ export const AdminBillingManagement: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                filteredInvoices.map((inv) => {
+                filteredInvoices.map((inv, idx) => {
                   const invState = getInvoicePaymentState(inv, todayStr);
                   const remaining = getReceivableAmountForInvoice(inv, todayStr);
                   const isUnpaid = remaining > 0;
@@ -2987,7 +2987,7 @@ export const AdminBillingManagement: React.FC = () => {
                     calculateExactEndDate(inv.startDate, inv.duration) || inv.endDate;
 
                   return (
-                    <tr key={inv.id} className="hover:bg-slate-50/70 transition-colors">
+                    <tr key={`inv-${inv.id}-${idx}`} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-3.5 px-5 font-mono text-xs font-semibold text-slate-700">
                         {inv.invoiceCode}
                       </td>
