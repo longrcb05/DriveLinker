@@ -39,8 +39,8 @@ export class DeviceAuthenticationFilter {
       throw new Error('Token thiết bị không hợp lệ');
     }
 
-    if (!device.vehicleId) {
-      throw new Error('Thiết bị chưa được gắn vào phương tiện nào');
+    if (!device.vehicleId || !device.organizationId) {
+      throw new Error('Thiết bị chưa được gắn vào doanh nghiệp hoặc phương tiện nào');
     }
 
     return {

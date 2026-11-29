@@ -1174,7 +1174,7 @@ export default function CreateContract() {
             if (token) {
                 try {
                     // 1. Phân giải hoặc tự động tạo thông tin khách hàng trên Backend
-                    let resolvedCustomerId = 1;
+                    let resolvedCustomerId: number | null = null;
                     try {
                         const custRes = await customerService.getAll();
                         const custList = custRes?.data || custRes || [];
@@ -1186,19 +1186,19 @@ export default function CreateContract() {
                         } else if (formData.renterName.trim()) {
                             const newCust = await customerService.create({
                                 fullName: formData.renterName.trim(),
-                                phone: formData.renterPhone.trim() || '0900000000',
-                                idCardNumber: formData.cccdNumber?.trim() || '001099000000',
-                                drivingLicense: formData.licenseNumber?.trim() || 'B2-999999',
-                                address: formData.renterAddress?.trim() || 'Việt Nam',
+                                phone: formData.renterPhone.trim(),
+                                idCardNumber: formData.cccdNumber.trim(),
+                                drivingLicense: formData.licenseNumber?.trim() || undefined,
+                                address: formData.renterAddress?.trim() || undefined,
                             });
-                            resolvedCustomerId = newCust?.data?.id || newCust?.id || 1;
+                            resolvedCustomerId = newCust?.data?.id || newCust?.id || null;
                         }
                     } catch (custErr) {
                         console.warn('Lỗi tra cứu khách hàng backend:', custErr);
                     }
 
                     // 2. Phân giải ID phương tiện trên Backend theo biển số
-                    let resolvedVehicleId = 1;
+                    let resolvedVehicleId: number | null = null;
                     try {
                         const vListRes = await axiosClient.get('/vehicles');
                         const vList = vListRes?.data?.data || vListRes?.data || [];
@@ -1212,7 +1212,10 @@ export default function CreateContract() {
                         console.warn('Lỗi tra cứu phương tiện backend:', vErr);
                     }
 
-                    // 3. Tạo hợp đồng trên Backend
+                    // 3. Tạo hợp đồng trên Backend (chỉ gọi khi có đủ customerId & vehicleId hợp lệ)
+                    if (!resolvedCustomerId || !resolvedVehicleId) {
+                        throw new Error('Không phân giải được ID khách hàng hoặc phương tiện trên Backend.');
+                    }
                     const beContract = await contractService.create({
                         customerId: resolvedCustomerId,
                         vehicleId: resolvedVehicleId,
@@ -1801,8 +1804,8 @@ export default function CreateContract() {
                                             className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm outline-none focus:border-emerald-500 font-mono uppercase bg-slate-50 focus:bg-white font-bold text-slate-800"
                                         />
                                         <datalist id="car-plate-options">
-                                            {availableVehicles.map((v) => (
-                                                <option key={v.id || v.plate} value={v.plate}>
+                                            {availableVehicles.map((v, idx) => (
+                                                <option key={`opt-${v.id || v.plate}-${idx}`} value={v.plate}>
                                                     {v.model
                                                         ? `${v.model}${v.dailyRate > 0
                                                             ? ` - ${v.dailyRate.toLocaleString('vi-VN')}đ/ngày`
@@ -1858,13 +1861,13 @@ export default function CreateContract() {
                                                 : 'No vehicles currently available for rent (all vehicles are rented, in maintenance, or pending inspection).'}
                                         </span>
                                     ) : (
-                                        availableVehicles.slice(0, 6).map((v) => {
+                                        availableVehicles.slice(0, 6).map((v, idx) => {
                                             const isSelected =
                                                 formData.carPlate.trim().toUpperCase() ===
                                                 v.plate.toUpperCase();
                                             return (
                                                 <button
-                                                    key={v.id || v.plate}
+                                                    key={`veh-btn-${v.id || v.plate}-${idx}`}
                                                     type="button"
                                                     onClick={() => handleSelectPresetVehicle(v)}
                                                     className={`px-2.5 py-1 rounded-md text-xs font-mono transition-colors border cursor-pointer ${isSelected

@@ -47,9 +47,9 @@ export const analyticsService = {
   },
 
   getExportCsvUrl: (date?: string) => {
-    const token = localStorage.getItem('token') || '';
-    const dateQuery = date ? `?date=${date}` : '';
-    return `${API_BASE_URL}/analytics/export${dateQuery}`;
+    const base = axiosClient.defaults.baseURL || API_BASE_URL;
+    const dateQuery = date ? `?date=${encodeURIComponent(date)}` : '';
+    return `${base}/analytics/export${dateQuery}`;
   },
 };
 

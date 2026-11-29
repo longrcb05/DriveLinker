@@ -5,17 +5,19 @@ import { useLanguage } from '../context/LanguageContext';
 interface Props {
     contractId: string;
     onClose: () => void;
-    onSubmit: (reason: string) => void;
+    onSubmit: (reason: string, proposedPrice?: number) => void;
 }
 
 export default function RequestPriceChangeModal({ contractId, onClose, onSubmit }: Props) {
     const { t } = useLanguage();
     const [reason, setReason] = useState<string>('');
+    const [proposedPrice, setProposedPrice] = useState<string>('');
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         if (!reason.trim()) return alert(t('contracts.requestPriceModalAlert'));
-        onSubmit(reason);
+        const numPrice = Number(proposedPrice);
+        onSubmit(reason.trim(), numPrice > 0 ? numPrice : undefined);
     };
 
     return (

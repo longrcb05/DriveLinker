@@ -8,6 +8,7 @@ import { useNavigate } from 'react-router-dom';
 import RequestPriceChangeModal from '../components/RequestPriceChangeModal';
 import VehicleRecallModal from '../components/VehicleRecallModal';
 import { useLanguage } from '../context/LanguageContext';
+import { isManagerRole } from '../utils/roleUtils';
 import contractService from '../api/contractService';
 import priceService from '../api/priceService';
 
@@ -17,10 +18,7 @@ export default function ContractManagement() {
   const userRole = localStorage.getItem('userRole') || 'TENANT_STAFF';
   const tenantId = localStorage.getItem('tenantId') || 'COMPANY_A';
 
-  const isManager =
-    userRole === 'TENANT_ADMIN' ||
-    userRole === 'SYS_ADMIN' ||
-    userRole === 'SUPER_ADMIN_VIEW';
+  const isManager = isManagerRole(userRole);
 
   const [activeTab, setActiveTab] = useState<'OFFICIAL' | 'DRAFT'>('OFFICIAL');
   const [contracts, setContracts] = useState<any[]>([]);
@@ -54,11 +52,11 @@ export default function ContractManagement() {
                 id: cId,
                 backendId: bc.id,
                 tenantId,
-                partnerName: bc.customer?.fullName || 'Khách hàng',
-                partnerPhone: bc.customer?.phone || '',
-                carPlate: bc.vehicle?.licensePlate || 'Xe hệ thống',
+                partnerName: bc.customerName || bc.customer?.fullName || 'Khách hàng',
+                partnerPhone: bc.customerPhone || bc.customer?.phone || '',
+                carPlate: bc.licensePlate || bc.vehicle?.licensePlate || 'Xe hệ thống',
                 type: 'E_CONTRACT',
-                status: bc.status === 'ACTIVE' ? 'OFFICIAL' : bc.status,
+                status: bc.status || 'DRAFT',
                 totalRentalAmount: bc.price || 0,
                 price: bc.price || 0,
                 value: `${Number(bc.price || 0).toLocaleString('vi-VN')} VNĐ`,
@@ -773,7 +771,7 @@ export default function ContractManagement() {
                       </td>
                     </tr>
                   ) : (
-                    filteredData.map((item) => {
+                    filteredData.map((item, idx) => {
                       const expiry = calculateContractExpiry(item);
                       const plate =
                         item.carPlate ||
@@ -789,7 +787,7 @@ export default function ContractManagement() {
                         item.rentEndDate || item.contractData?.rentEndDate || '---';
 
                       return (
-                        <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
+                        <tr key={`contract-${item.id}-${idx}`} className="hover:bg-slate-50/80 transition-colors">
                           <td className="p-4 pl-6">
                             <span className="font-mono text-slate-800 font-bold text-xs">
                               {item.id}

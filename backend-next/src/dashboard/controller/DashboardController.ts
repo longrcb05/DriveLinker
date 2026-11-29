@@ -1,8 +1,7 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
-import JwtService from '@/common/security/JwtService';
+import RoleGuard from '@/common/security/RoleGuard';
 import DashboardService from '@/dashboard/service/DashboardService';
-import prisma from '@/lib/prisma';
 
 /**
  * Controller xử lý các API Dashboard và biểu đồ hành trình xe.
@@ -14,30 +13,11 @@ export class DashboardController {
    */
   static async getSummary(request: NextRequest) {
     try {
-      const authHeader = request.headers.get('authorization');
-      const token = JwtService.getTokenFromHeader(authHeader);
-      if (!token) {
-        return ApiResponse.unauthorized('Chưa xác thực người dùng.');
-      }
-
-      const userPayload = await JwtService.extractUser(token);
-      if (!userPayload) {
-        return ApiResponse.unauthorized('Token không hợp lệ hoặc đã hết hạn.');
-      }
-
-      const currentUser = await prisma.user.findUnique({
-        where: { id: userPayload.userId },
-        include: { organization: true },
-      });
-
-      if (!currentUser) {
-        return ApiResponse.notFound('Không tìm thấy User');
-      }
-
-      const summary = await DashboardService.getSummary(currentUser.organizationId);
+      const userPayload = await RoleGuard.requireAuth(request);
+      const summary = await DashboardService.getSummary(userPayload.organizationId);
       return ApiResponse.success(summary);
     } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi tải thống kê Dashboard.', 400);
+      return RoleGuard.toErrorResponse(error) || ApiResponse.error(error.message || 'Lỗi tải thống kê Dashboard.', 400);
     }
   }
 
@@ -46,15 +26,10 @@ export class DashboardController {
    */
   static async getJourney(request: NextRequest, vehicleId: number) {
     try {
-      const authHeader = request.headers.get('authorization');
-      const token = JwtService.getTokenFromHeader(authHeader);
-      if (!token) {
-        return ApiResponse.unauthorized('Chưa xác thực người dùng.');
-      }
+      const userPayload = await RoleGuard.requireAuth(request);
 
-      const userPayload = await JwtService.extractUser(token);
-      if (!userPayload) {
-        return ApiResponse.unauthorized('Token không hợp lệ hoặc đã hết hạn.');
+      if (!Number.isInteger(vehicleId) || vehicleId <= 0) {
+        return ApiResponse.error('ID phương tiện không hợp lệ.', 400);
       }
 
       const { searchParams } = new URL(request.url);
@@ -72,10 +47,19 @@ export class DashboardController {
         return ApiResponse.error('Định dạng thời gian from hoặc to không hợp lệ.', 400);
       }
 
-      const journey = await DashboardService.getVehicleJourney(vehicleId, from, to);
+      if (from > to) {
+        return ApiResponse.error('Thời gian bắt đầu (from) phải nhỏ hơn hoặc bằng thời gian kết thúc (to).', 400);
+      }
+
+      const journey = await DashboardService.getVehicleJourney(
+        vehicleId,
+        userPayload.organizationId,
+        from,
+        to
+      );
       return ApiResponse.success(journey);
     } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi lấy hành trình xe.', 400);
+      return RoleGuard.toErrorResponse(error) || ApiResponse.error(error.message || 'Lỗi lấy hành trình xe.', 400);
     }
   }
 }

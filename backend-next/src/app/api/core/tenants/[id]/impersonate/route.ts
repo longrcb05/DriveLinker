@@ -1,11 +1,12 @@
 import { NextRequest } from 'next/server';
 import CoreAdminController from '@/core/controller/CoreAdminController';
+import { invalidIdResponse, parsePositiveIntId } from '@/common/validation/InputValidator';
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
+  { params }: { params: { id: string } }
 ) {
-  const resolvedParams = await params;
-  return CoreAdminController.impersonate(request, resolvedParams.id);
+  const tenantId = parsePositiveIntId(params.id);
+  if (!tenantId) return invalidIdResponse('ID doanh nghiệp');
+  return CoreAdminController.impersonate(request, String(tenantId));
 }
-

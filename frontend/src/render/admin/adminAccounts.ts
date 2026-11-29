@@ -112,6 +112,16 @@ const normalizeAccountRecord = (acc: AdminAccount & { status?: 'ACTIVE' | 'LOCKE
 
 const initialAccounts: AdminAccount[] = [
   {
+    id: 'adm-0',
+    username: 'superadmin',
+    password: 'Password@123',
+    fullName: 'DriveLinker Root Administrator',
+    email: 'admin@drivelinker.vn',
+    role: 'SUPER_ADMIN',
+    isLocked: false,
+    lastLogin: formatLastLogin('2026-11-28T10:00:00')
+  },
+  {
     id: 'adm-1',
     username: 'adminlong',
     password: '123',

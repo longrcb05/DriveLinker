@@ -2969,7 +2969,7 @@ export const AdminBillingManagement: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                filteredInvoices.map((inv) => {
+                filteredInvoices.map((inv, idx) => {
                   const invState = getInvoicePaymentState(inv, todayStr);
                   const remaining = getReceivableAmountForInvoice(inv, todayStr);
                   const isUnpaid = remaining > 0;
@@ -2987,7 +2987,7 @@ export const AdminBillingManagement: React.FC = () => {
                     calculateExactEndDate(inv.startDate, inv.duration) || inv.endDate;
 
                   return (
-                    <tr key={inv.id} className="hover:bg-slate-50/70 transition-colors">
+                    <tr key={`inv-${inv.id}-${idx}`} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-3.5 px-5 font-mono text-xs font-semibold text-slate-700">
                         {inv.invoiceCode}
                       </td>
@@ -3036,7 +3036,7 @@ export const AdminBillingManagement: React.FC = () => {
                               setPreviewProofImage({
                                 title: `${inv.tenantName} · ${inv.invoiceCode}`,
                                 subtitle: `${tierLabel} · ${inv.duration === 12 ? tr('admin.pkg12m') : tr('admin.pkg6m')}`,
-                                imageUrl: inv.proofImage!,
+                                imageUrl: inv.proofImage || '',
                               })
                             }
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"

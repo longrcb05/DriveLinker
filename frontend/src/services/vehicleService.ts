@@ -17,6 +17,7 @@ export type VehicleStatus =
 
 export interface Vehicle {
   id: string; // Biển số xe hoặc mã định danh duy nhất (VD: '43A-112.22')
+  backendId?: number;
   plate: string;
   brand: string;
   model: string;
@@ -288,17 +289,30 @@ class VehicleService {
     }
   }
 
-  private saveStorage(vehicles: Vehicle[]) {
+  private lastSyncMap: Record<string, number> = {};
+
+  private saveStorage(vehicles: Vehicle[], silent: boolean = false) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(vehicles));
-    // Phát sự kiện đồng bộ đa Tab và thông báo cho các component trong cùng tab
-    window.dispatchEvent(new Event('storage'));
-    window.dispatchEvent(new CustomEvent('dl_vehicles_updated', { detail: vehicles }));
+    if (!silent) {
+      // Phát sự kiện đồng bộ đa Tab và thông báo cho các component trong cùng tab
+      window.dispatchEvent(new Event('storage'));
+      window.dispatchEvent(new CustomEvent('dl_vehicles_updated', { detail: vehicles }));
+    }
   }
 
   /**
    * Đồng bộ dữ liệu phương tiện từ Backend API (nếu có token) và điều hòa trạng thái với các hợp đồng đang hiệu lực.
    */
-  async syncWithBackend(tenantId: string): Promise<Vehicle[]> {
+  async syncWithBackend(tenantId: string, force: boolean = false): Promise<Vehicle[]> {
+    const now = Date.now();
+    const lastSync = this.lastSyncMap[tenantId] || 0;
+    if (!force && now - lastSync < 10_000) {
+      // Bỏ qua nếu vừa mới đồng bộ trong 10 giây để chống loop và spam API
+      const all = this.initStorage();
+      return all.filter(v => v.tenantId === tenantId);
+    }
+    this.lastSyncMap[tenantId] = now;
+
     let all = this.initStorage();
 
     // 1. Đồng bộ trạng thái phương tiện dựa trên hợp đồng thuê thực tế
@@ -326,7 +340,7 @@ class VehicleService {
           });
 
           if (hasChanges) {
-            this.saveStorage(all);
+            this.saveStorage(all, true);
           }
         }
       }
@@ -349,17 +363,38 @@ class VehicleService {
               v => v.tenantId === tenantId && v.plate.trim().toUpperCase() === plate
             );
             if (existingIdx >= 0) {
-              all[existingIdx] = {
-                ...all[existingIdx],
-                status: (beVehicle.status as VehicleStatus) || all[existingIdx].status,
-                brand: beVehicle.brand || all[existingIdx].brand,
-                model: beVehicle.model || all[existingIdx].model,
-                updatedAt: Date.now()
-              };
-              updated = true;
+              const existing = all[existingIdx];
+              const newBackendId = beVehicle.id ? Number(beVehicle.id) : existing.backendId;
+              const newStatus = (beVehicle.status as VehicleStatus) || existing.status;
+              const newBrand = beVehicle.brand || existing.brand;
+              const newModel = beVehicle.model || existing.model;
+              const newYear = Number(beVehicle.year) || existing.year;
+              const newPhone = beVehicle.driverPhone || existing.driverPhone;
+
+              if (
+                existing.backendId !== newBackendId ||
+                existing.status !== newStatus ||
+                existing.brand !== newBrand ||
+                existing.model !== newModel ||
+                existing.year !== newYear ||
+                existing.driverPhone !== newPhone
+              ) {
+                all[existingIdx] = {
+                  ...existing,
+                  backendId: newBackendId,
+                  status: newStatus,
+                  brand: newBrand,
+                  model: newModel,
+                  year: newYear,
+                  driverPhone: newPhone,
+                  updatedAt: Date.now()
+                };
+                updated = true;
+              }
             } else {
               all.push({
                 id: plate,
+                backendId: beVehicle.id ? Number(beVehicle.id) : undefined,
                 plate,
                 brand: beVehicle.brand || 'Hyundai',
                 model: beVehicle.model || 'Thương mại',
@@ -375,7 +410,7 @@ class VehicleService {
             }
           });
           if (updated) {
-            this.saveStorage(all);
+            this.saveStorage(all, true);
           }
         }
       }
@@ -503,15 +538,22 @@ class VehicleService {
       const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
       if (token) {
         const vType = data.payload?.toLowerCase().includes('chỗ') ? 'CAR' : 'TRUCK';
-        await axiosClient.post('/vehicles', {
+        const res = await axiosClient.post('/vehicles', {
           licensePlate: cleanPlate,
           vehicleType: vType,
           brand: data.brand.trim() || 'Hyundai',
           model: data.model.trim() || 'Thương mại',
+          year: data.year,
+          driverPhone: data.driverPhone?.trim() || undefined,
         });
+        const createdId = res.data?.data?.id;
+        if (createdId) {
+          newVehicle.backendId = Number(createdId);
+          this.saveStorage(all);
+        }
       }
-    } catch (apiErr) {
-      console.warn('Lưu phương tiện lên backend chưa thành công (đã lưu local storage):', apiErr);
+    } catch (apiErr: any) {
+      console.warn('Lưu phương tiện lên backend chưa thành công:', apiErr?.response?.data?.message || apiErr);
     }
 
     return newVehicle;
@@ -541,6 +583,22 @@ class VehicleService {
       firstImageReceivedAt: preservedFirstImage,
       updatedAt: Date.now(),
     };
+
+    try {
+      const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
+      if (token && updatedVehicle.backendId) {
+        await axiosClient.put(`/vehicles/${updatedVehicle.backendId}`, {
+          licensePlate: data.plate,
+          brand: data.brand,
+          model: data.model,
+          year: data.year,
+          driverPhone: data.driverPhone,
+          status: data.status,
+        });
+      }
+    } catch (apiErr: any) {
+      console.warn('Cập nhật phương tiện trên backend chưa thành công:', apiErr?.response?.data?.message || apiErr);
+    }
 
     all[index] = updatedVehicle;
     this.saveStorage(all);
@@ -572,6 +630,23 @@ class VehicleService {
       );
     }
 
+    if (
+      vehicle.backendId &&
+      (currentStatus === 'PENDING_INSPECTION' || currentStatus === 'MAINTENANCE') &&
+      (targetStatus === 'AVAILABLE' || targetStatus === 'MAINTENANCE')
+    ) {
+      try {
+        const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
+        if (token) {
+          await axiosClient.post(`/vehicles/${vehicle.backendId}/inspect`, {
+            passed: targetStatus === 'AVAILABLE',
+          });
+        }
+      } catch (apiErr: any) {
+        console.warn('Nghiệm thu xe trên backend chưa thành công:', apiErr?.response?.data?.message || apiErr);
+      }
+    }
+
     return this.updateVehicle(tenantId, vehicle.id, {
       status: targetStatus,
       notes: reason ? `${vehicle.notes || ''} [${new Date().toLocaleDateString('vi-VN')}]: ${reason}`.trim() : vehicle.notes,
@@ -593,18 +668,18 @@ class VehicleService {
       throw new Error('Không thể xóa phương tiện đang trong hợp đồng thuê. Vui lòng hoàn tất thu hồi xe trước khi xóa!');
     }
 
-    const remaining = all.filter(v => !(v.tenantId === tenantId && (v.id === id || v.plate === id)));
-    this.saveStorage(remaining);
-
-    // Đồng bộ xóa trên backend API nếu có token
+    // Đồng bộ xóa trên backend API nếu có token và backendId số
     try {
       const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
-      if (token) {
-        await axiosClient.delete(`/vehicles/${encodeURIComponent(id)}`);
+      if (token && target.backendId) {
+        await axiosClient.delete(`/vehicles/${target.backendId}`);
       }
-    } catch (apiErr) {
-      console.warn('Xóa phương tiện trên backend chưa thành công (đã xóa local storage):', apiErr);
+    } catch (apiErr: any) {
+      throw new Error(apiErr?.response?.data?.message || 'Không thể xóa phương tiện trên hệ thống.');
     }
+
+    const remaining = all.filter(v => !(v.tenantId === tenantId && (v.id === id || v.plate === id)));
+    this.saveStorage(remaining);
 
     return true;
   }

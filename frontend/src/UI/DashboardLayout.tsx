@@ -203,7 +203,7 @@ export default function DashboardLayout() {
                 <p className="text-xs font-bold text-slate-700 leading-none">{t('common.account')}</p>
                 <p className="text-[10px] text-slate-500 mt-1 font-medium tracking-wide">
                   {tenantName} •
-                  <span className={isAdminImpersonating ? 'text-rose-600 font-bold ml-1' : userRole === 'TENANT_ADMIN' ? 'text-emerald-600 font-bold ml-1' : 'text-sky-600 font-bold ml-1'}>
+                  <span className={isAdminImpersonating ? 'text-rose-600 font-bold ml-1' : isManagerRole(userRole) ? 'text-emerald-600 font-bold ml-1' : 'text-sky-600 font-bold ml-1'}>
                     {isAdminImpersonating ? 'ADMIN_HỆ_THỐNG' : userRole}
                   </span>
                 </p>

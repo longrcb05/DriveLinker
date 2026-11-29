@@ -33,11 +33,14 @@ export class CustomerService {
     request: CustomerRequest,
     organizationId: number
   ): Promise<CustomerResponse> {
-    if (!request.fullName || request.fullName.trim() === '') {
-      throw new Error('Tên khách hàng không được để trống');
+    if (!request.fullName || request.fullName.trim() === '' || request.fullName.trim().length > 100) {
+      throw new Error('Tên khách hàng không được để trống và tối đa 100 ký tự.');
     }
-    if (!request.drivingLicense || request.drivingLicense.trim() === '') {
-      throw new Error('Giấy phép lái xe không được để trống');
+    if (!request.drivingLicense || request.drivingLicense.trim() === '' || request.drivingLicense.trim().length > 50) {
+      throw new Error('Giấy phép lái xe không được để trống và tối đa 50 ký tự.');
+    }
+    if (request.address && request.address.trim().length > 255) {
+      throw new Error('Địa chỉ tối đa 255 ký tự.');
     }
 
     this.validatePhone(request.phone);
@@ -75,6 +78,7 @@ export class CustomerService {
     const listFromDB = await prisma.customer.findMany({
       where: { organizationId: orgId },
       orderBy: { createdAt: 'desc' },
+      take: 500,
     });
 
     return listFromDB.map((cus) => new CustomerResponse(cus));
@@ -93,6 +97,60 @@ export class CustomerService {
     }
 
     return new CustomerResponse(customer);
+  }
+
+  public static async updateCustomer(
+    customerId: number,
+    orgId: number,
+    data: {
+      fullName?: string;
+      phone?: string;
+      idCardNumber?: string;
+      drivingLicense?: string | null;
+      address?: string | null;
+    }
+  ): Promise<CustomerResponse> {
+    const existing = await prisma.customer.findFirst({
+      where: { id: customerId, organizationId: orgId },
+    });
+    if (!existing) {
+      throw new Error('Không tìm thấy khách hàng hoặc không có quyền truy cập.');
+    }
+
+    if (data.phone && !/^0\d{9}$/.test(data.phone.trim())) {
+      throw new Error('Số điện thoại phải gồm 10 chữ số và bắt đầu bằng số 0.');
+    }
+
+    const updated = await prisma.customer.update({
+      where: { id: customerId },
+      data: {
+        fullName: data.fullName?.trim(),
+        phone: data.phone?.trim(),
+        idCardNumber: data.idCardNumber?.trim(),
+        drivingLicense: data.drivingLicense === null ? null : data.drivingLicense?.trim(),
+        address: data.address === null ? null : data.address?.trim(),
+      },
+    });
+
+    return new CustomerResponse(updated);
+  }
+
+  public static async deleteCustomer(customerId: number, orgId: number): Promise<void> {
+    const existing = await prisma.customer.findFirst({
+      where: { id: customerId, organizationId: orgId },
+    });
+    if (!existing) {
+      throw new Error('Không tìm thấy khách hàng hoặc không có quyền truy cập.');
+    }
+
+    const blockingContract = await prisma.rentalContract.findFirst({
+      where: { customerId, status: { in: ['ACTIVE', 'CONFIRMED'] } },
+    });
+    if (blockingContract) {
+      throw new Error('Không thể xóa khách hàng đang có hợp đồng ACTIVE hoặc CONFIRMED.');
+    }
+
+    await prisma.customer.delete({ where: { id: customerId } });
   }
 }
 

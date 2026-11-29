@@ -49,9 +49,18 @@ export class DashboardService {
 
   public static async getVehicleJourney(
     vehicleId: number,
+    organizationId: number,
     from: Date,
     to: Date
   ): Promise<JourneyPointDto[]> {
+    const vehicle = await prisma.vehicle.findFirst({
+      where: { id: vehicleId, organizationId },
+    });
+
+    if (!vehicle) {
+      throw new Error('Không tìm thấy phương tiện hoặc bạn không có quyền truy cập.');
+    }
+
     const logs = await prisma.gpsLog.findMany({
       where: {
         vehicleId,

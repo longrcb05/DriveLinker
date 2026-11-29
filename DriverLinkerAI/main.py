@@ -19,6 +19,7 @@ from mediapipe.tasks.python import vision
 # pyrefly: ignore[missing-import]
 import numpy as np
 try:
+    # pyrefly: ignore[missing-import]
     from PIL import Image, ImageDraw, ImageFont
     FONT_ARIAL_PATH = "C:/Windows/Fonts/arial.ttf"
     if os.path.exists(FONT_ARIAL_PATH):
@@ -34,6 +35,14 @@ except Exception:
 from config import Config
 from fatigue_manager import FatigueManager
 from utils import calculate_ear, calculate_mar, calculate_head_pitch
+
+try:
+    from iot_client import IoTClient
+    _iot_client = IoTClient(maxsize=100)
+    _iot_client.start()
+except Exception:
+    _iot_client = None
+_last_iot_ai_sync = 0.0
 
 # ============================================================
 # Thiết lập 3 thư mục phân loại bằng chứng theo mức cảnh báo
@@ -657,6 +666,11 @@ if __name__ == "__main__":
                 last_evidence_reason = v_reason
                 last_evidence_time   = current_loop_time
                 print(f"📸 [KẾT THÚC VI PHẠM] ĐÃ CHỤP ẢNH BẰNG CHỨNG [{v_level}] [{v_reason}]: {img_path}")
+                if _iot_client and img_path:
+                    sev = "CRITICAL" if v_level == "Danger" else ("DANGER" if v_level == "Orange" else "WARNING")
+                    atype = "YAWN" if "NGAP" in str(v_reason).upper() else "DROWSINESS"
+                    eid = _iot_client.enqueue_alert(atype, sev, drowsiness_score=fatigue_manager.score)
+                    _iot_client.enqueue_evidence_file(img_path, alert_event_id=eid)
 
             # Dự phòng khẩn cấp: Nếu vừa chuyển cấp lên Danger (ngủ gật >= 1.5s chưa kịp mở mắt)
             # chụp ngay 1 ảnh bằng chứng tức thời tại mốc 1.5s
@@ -684,6 +698,15 @@ if __name__ == "__main__":
                 last_evidence_reason = violation_reason
                 last_evidence_time   = current_loop_time
                 print(f"📸 [KHẨN CẤP 1.5S] ĐÃ CHỤP ẢNH BẰNG CHỨNG [{status}] [{violation_reason}]: {img_path}")
+                if _iot_client and img_path:
+                    eid = _iot_client.enqueue_alert("DROWSINESS", "CRITICAL", drowsiness_score=fatigue_manager.score)
+                    _iot_client.enqueue_evidence_file(img_path, alert_event_id=eid)
+
+            if _iot_client and (current_loop_time - _last_iot_ai_sync >= 3.0):
+                _last_iot_ai_sync = current_loop_time
+                eye_st = "CLOSED" if fatigue_manager.is_eye_closed else "OPEN"
+                head_st = "DROPPED" if fatigue_manager.is_head_dropped else "NORMAL"
+                _iot_client.enqueue_ai_result(fatigue_manager.score, eye_st, head_st)
 
             # Đặt lại bộ đệm khung hình đỉnh điểm khi tài xế đã kết thúc hành vi
             if not fatigue_manager.is_eye_closed:
@@ -749,6 +772,8 @@ if __name__ == "__main__":
     finally:
         # Bug I-12: Khối finally bảo đảm giải phóng mọi tài nguyên khi thoát
         print("Đang giải phóng tài nguyên...")
+        if _iot_client:
+            _iot_client.stop()
         if HAS_PYGAME:
             try:
                 if alert_sound: alert_sound.stop()

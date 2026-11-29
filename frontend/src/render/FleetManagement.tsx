@@ -14,6 +14,7 @@ import {
 import { vehicleService, matchesPlate, type Vehicle, type VehicleStatus } from '../services/vehicleService';
 import { useLanguage } from '../context/LanguageContext';
 import coreAdminService from '../api/coreAdminService';
+import { isManagerRole } from '../utils/roleUtils';
 
 interface AdminDevice {
   id: string;
@@ -54,7 +55,7 @@ export default function FleetManagement() {
   const { t, language } = useLanguage();
   const tenantId = localStorage.getItem('tenantId') || 'COMPANY_A';
   const userRole = localStorage.getItem('userRole') || 'TENANT_STAFF';
-  const isManager = userRole === 'TENANT_ADMIN' || userRole === 'SYS_ADMIN' || userRole === 'SUPER_ADMIN_VIEW';
+  const isManager = isManagerRole(userRole);
 
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -791,8 +792,8 @@ export default function FleetManagement() {
                 </tr>
               ) : (
                 // Ds hiển thị những xe đã qua bộ lọc
-                filteredVehicles.map(v => (
-                  <tr key={v.id} className="hover:bg-slate-50/80 transition-colors">
+                filteredVehicles.map((v, idx) => (
+                  <tr key={`fleet-${v.id}-${idx}`} className="hover:bg-slate-50/80 transition-colors">
                     {/* Cột 1: Biển số & Hãng */}
                     <td className="p-4 pl-6">
                       <div className="flex items-center gap-3">

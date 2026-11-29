@@ -1,7 +1,8 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
 import DeviceAuthenticationFilter from '@/common/security/DeviceAuthenticationFilter';
-import JwtService from '@/common/security/JwtService';
+import RoleGuard from '@/common/security/RoleGuard';
+import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import AlertService from '@/alert/service/AlertService';
 
 /**
@@ -31,16 +32,7 @@ export class AlertController {
    */
   static async getAlerts(request: NextRequest) {
     try {
-      const authHeader = request.headers.get('authorization');
-      const token = JwtService.getTokenFromHeader(authHeader);
-      if (!token) {
-        return ApiResponse.unauthorized('Chưa xác thực người dùng.');
-      }
-
-      const userPayload = await JwtService.extractUser(token);
-      if (!userPayload) {
-        return ApiResponse.unauthorized('Token không hợp lệ hoặc đã hết hạn.');
-      }
+      const userPayload = await RoleGuard.requireAuth(request);
 
       const { searchParams } = new URL(request.url);
       const status = searchParams.get('status') || undefined;
@@ -48,7 +40,7 @@ export class AlertController {
       const list = await AlertService.getAlerts(userPayload.organizationId, status);
       return ApiResponse.success(list);
     } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi tải danh sách cảnh báo.', 400);
+      return RoleGuard.toErrorResponse(error) || ApiResponse.error(error.message || 'Lỗi tải danh sách cảnh báo.', 400);
     }
   }
 
@@ -57,16 +49,8 @@ export class AlertController {
    */
   static async resolveAlert(request: NextRequest, alertId: string) {
     try {
-      const authHeader = request.headers.get('authorization');
-      const token = JwtService.getTokenFromHeader(authHeader);
-      if (!token) {
-        return ApiResponse.unauthorized('Chưa xác thực người dùng.');
-      }
-
-      const userPayload = await JwtService.extractUser(token);
-      if (!userPayload) {
-        return ApiResponse.unauthorized('Token không hợp lệ hoặc đã hết hạn.');
-      }
+      const userPayload = await RoleGuard.requireAuth(request);
+      RoleGuard.requireWriteAccess(userPayload);
 
       let note: string | undefined;
       let action: string | undefined;
@@ -81,12 +65,13 @@ export class AlertController {
       const updated = await AlertService.resolveAlert(
         alertId,
         userPayload.userId,
+        userPayload.organizationId,
         note,
         action
       );
       return ApiResponse.success(updated, 'Đã xử lý cảnh báo thành công.');
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi xử lý cảnh báo.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi xử lý cảnh báo.');
     }
   }
 }

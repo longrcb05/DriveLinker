@@ -294,7 +294,78 @@ async function main() {
   });
 
   console.log('✅ Đã tạo Cảnh báo AI (Ngủ gật) cho CTA2026');
-  console.log('🎉 Seed dữ liệu mẫu cho CTA2026 hoàn tất 100%!');
+
+  // 12. Tạo User cho CTB2026 để test Multi-Tenant isolation
+  await prisma.user.upsert({
+    where: {
+      uq_users_org_username: {
+        organizationId: orgB.id,
+        username: 'owner.binh',
+      },
+    },
+    update: { passwordHash: password123456Hash },
+    create: {
+      organizationId: orgB.id,
+      roleId: adminRole.id,
+      username: 'owner.binh',
+      passwordHash: password123456Hash,
+      fullName: 'Lê Văn Bình (Admin Cty B)',
+      email: 'binh.ctyb@drivelinker.vn',
+      phone: '0909888777',
+      status: 'ACTIVE',
+    },
+  });
+
+  // 13. Tạo Thiết bị IoT mẫu (PI-001) gắn vào xe 43C-67890
+  const deviceSecretHash = await bcrypt.hash('123456', 10);
+  await prisma.device.upsert({
+    where: { deviceCode: 'PI-001' },
+    update: {},
+    create: {
+      organizationId: orgA.id,
+      vehicleId: veh2.id,
+      deviceCode: 'PI-001',
+      deviceType: 'CAMERA',
+      imei: '359812345678901',
+      serialNumber: 'SN-CAM-2026-001',
+      inventoryStatus: 'IN_USE',
+      secretHash: deviceSecretHash,
+      status: 'ACTIVE',
+    },
+  });
+
+  // 14. Tạo CoreAdmin & Hóa đơn mẫu
+  const superAdminHash = await bcrypt.hash('Password@123', 10);
+  await prisma.coreAdmin.upsert({
+    where: { username: 'superadmin' },
+    update: {},
+    create: {
+      username: 'superadmin',
+      passwordHash: superAdminHash,
+      fullName: 'DriveLinker Root Administrator',
+      email: 'admin@drivelinker.vn',
+      role: 'SUPER_ADMIN',
+      status: 'ACTIVE',
+    },
+  });
+
+  await prisma.billingInvoice.upsert({
+    where: { invoiceCode: 'INV-CTA-2026-11' },
+    update: {},
+    create: {
+      invoiceCode: 'INV-CTA-2026-11',
+      organizationId: orgA.id,
+      plan: 'PRO',
+      vehicleCount: 3,
+      amount: 1500000,
+      status: 'PAID',
+      billingPeriod: '2026-11',
+      dueDate: new Date('2026-11-30T00:00:00Z'),
+      paidAt: new Date(),
+    },
+  });
+
+  console.log('🎉 Seed dữ liệu mẫu hoàn tất 100%!');
 }
 
 main()

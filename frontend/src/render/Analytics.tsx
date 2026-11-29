@@ -84,7 +84,7 @@ export default function Analytics() {
 
   const tenantName = localStorage.getItem('tenantName') || 'Công ty TNHH Vận tải DriveLinker';
   const tenantId = localStorage.getItem('tenantId') || 'COMPANY_A';
-  const userName = localStorage.getItem('userName') || 'Quản trị viên vận hành';
+  const userName = localStorage.getItem('username') || localStorage.getItem('userName') || 'Quản trị viên vận hành';
 
   const [backendEvents, setBackendEvents] = useState<RawEventItem[] | null>(null);
 
@@ -98,14 +98,14 @@ export default function Analytics() {
           const list = res?.data || res;
           if (Array.isArray(list) && list.length > 0) {
             const mapped: RawEventItem[] = list.map((item: any) => ({
-              id: item.eventId || String(item.id),
+              id: item.id ? String(item.id) : (item.eventId || ''),
               tenantId,
               date: item.timestamp ? item.timestamp.split('T')[0] : selectedDate,
               time: item.timestamp ? new Date(item.timestamp).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '12:00:00',
               vehicle: item.plateNumber || (item.vehicle ? item.vehicle.licensePlate : 'Xe hệ thống'),
               driver: item.driver || 'Tài xế vận hành',
               type: item.alertType === 'DROWSINESS' ? 'Ngủ gật / Nhắm mắt' : item.alertType === 'YAWN' ? 'Ngáp liên tục' : (item.alertType || 'Cảnh báo an toàn'),
-              severity: (item.severity === 'CRITICAL' || item.severity === 'HIGH' ? 'HIGH' : item.severity === 'MEDIUM' ? 'MEDIUM' : 'LOW') as 'HIGH' | 'MEDIUM' | 'LOW',
+              severity: (item.severity === 'CRITICAL' || item.severity === 'DANGER' || item.severity === 'HIGH' ? 'HIGH' : item.severity === 'WARNING' || item.severity === 'MEDIUM' ? 'MEDIUM' : 'LOW') as 'HIGH' | 'MEDIUM' | 'LOW',
               status: item.status === 'RESOLVED' ? 'RESOLVED' : 'UNRESOLVED'
             }));
             setBackendEvents(mapped);
@@ -391,14 +391,14 @@ export default function Analytics() {
       localStorage.setItem(resolutionKey, JSON.stringify(next));
       setResolvedEvents(next);
 
-      // Đồng bộ giải quyết sự cố lên Backend API nếu có token
-      try {
-        const token = localStorage.getItem('token');
-        if (token) {
-          await alertService.resolveAlert(pendingEvent.id, 'RESOLVED', 'Nhân viên giám sát xác nhận xử lý vi phạm qua màn hình phân tích');
-        }
-      } catch (apiErr) {
-        console.warn('Backend alert resolution sync error:', apiErr);
+      // Đồng bộ giải quyết sự cố lên Backend API nếu có token và ID cảnh báo dạng số
+      const token = localStorage.getItem('token');
+      if (token && /^\d+$/.test(String(pendingEvent.id))) {
+        await alertService.resolveAlert(
+          pendingEvent.id,
+          'RESOLVED',
+          'Nhân viên giám sát xác nhận xử lý vi phạm qua màn hình phân tích'
+        );
       }
 
       setResolutionError('');
@@ -1022,8 +1022,8 @@ export default function Analytics() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-50">
-                {filteredEvents.map(e => (
-                  <tr key={e.id} className="hover:bg-slate-50 transition-colors">
+                {filteredEvents.map((e, idx) => (
+                  <tr key={`analytics-evt-${e.id}-${idx}`} className="hover:bg-slate-50 transition-colors">
                     <td className="p-4 text-slate-600 font-medium">
                       {e.date} <span className="text-slate-400 ml-1">{e.time}</span>
                     </td>
@@ -1222,7 +1222,7 @@ export default function Analytics() {
                           </tr>
                         ) : (
                           filteredEvents.map((evt, idx) => (
-                            <tr key={evt.id} className="hover:bg-slate-50">
+                            <tr key={`dossier-evt-${evt.id}-${idx}`} className="hover:bg-slate-50">
                               <td className="py-2 px-3 border-r border-slate-200 text-center font-mono text-[11px] text-slate-500">
                                 {idx + 1}
                               </td>

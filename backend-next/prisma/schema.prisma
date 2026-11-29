@@ -8,15 +8,18 @@ datasource db {
 }
 
 model Organization {
-  id          Int      @id @default(autoincrement()) @map("organizationid")
-  name        String   @map("name") @db.VarChar(100)
-  companyCode String   @unique @map("companycode") @db.VarChar(50)
-  phone       String?  @map("phone") @db.VarChar(20)
-  email       String?  @map("email") @db.VarChar(100)
-  address     String?  @map("address") @db.VarChar(255)
-  status      String   @default("ACTIVE") @map("status") @db.VarChar(20)
-  createdAt   DateTime @default(now()) @map("createdat")
-  updatedAt   DateTime @default(now()) @updatedAt @map("updatedat")
+  id               Int       @id @default(autoincrement()) @map("organizationid")
+  name             String    @map("name") @db.VarChar(100)
+  companyCode      String    @unique @map("companycode") @db.VarChar(50)
+  phone            String?   @map("phone") @db.VarChar(20)
+  email            String?   @map("email") @db.VarChar(100)
+  address          String?   @map("address") @db.VarChar(255)
+  status           String    @default("ACTIVE") @map("status") @db.VarChar(20)
+  plan             String    @default("TRIAL_14D") @map("plan") @db.VarChar(30)
+  planExpiresAt    DateTime? @map("planexpiresat")
+  coreServicesJson String?   @map("coreservicesjson")
+  createdAt        DateTime  @default(now()) @map("createdat")
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updatedat")
 
   users             User[]
   customers         Customer[]
@@ -25,6 +28,7 @@ model Organization {
   devices           Device[]
   alerts            Alert[]
   userAccessDevices UserAccessDevice[]
+  billingInvoices   BillingInvoice[]
 
   @@map("organizations")
 }
@@ -85,6 +89,9 @@ model Vehicle {
   vehicleType    String?      @map("vehicletype") @db.VarChar(50)
   brand          String?      @map("brand") @db.VarChar(50)
   model          String?      @map("model") @db.VarChar(50)
+  year           Int?         @map("year")
+  seats          Int?         @map("seats")
+  driverPhone    String?      @map("driverphone") @db.VarChar(20)
   organizationId Int          @map("organizationid")
   status         String       @default("AVAILABLE") @map("status") @db.VarChar(20)
   movementStatus String       @default("STOPPED") @map("movementstatus") @db.VarChar(20)
@@ -94,13 +101,14 @@ model Vehicle {
   lastSeenAt     DateTime?    @map("lastseenat")
   createdAt      DateTime     @default(now()) @map("createdat")
 
-  organization       Organization        @relation(fields: [organizationId], references: [id])
-  rentalContracts    RentalContract[]
-  monitoringSessions MonitoringSession[]
-  devices            Device[]
-  gpsLogs            GpsLog[]
-  aiResults          AiResult[]
-  alerts             Alert[]
+  organization        Organization        @relation(fields: [organizationId], references: [id])
+  rentalContracts     RentalContract[]
+  monitoringSessions  MonitoringSession[]
+  devices             Device[]
+  deviceLinkHistories DeviceLinkHistory[]
+  gpsLogs             GpsLog[]
+  aiResults           AiResult[]
+  alerts              Alert[]
 
   @@map("vehicles")
 }
@@ -115,6 +123,10 @@ model RentalContract {
   endTime                DateTime     @map("endtime")
   actualReturnTime       DateTime?    @map("actualreturntime")
   status                 String       @default("DRAFT") @map("status") @db.VarChar(20)
+  recallStatus           String       @default("NONE") @map("recallstatus") @db.VarChar(30)
+  recallNote             String?      @map("recallnote")
+  recalledAt             DateTime?    @map("recalledat")
+  receivedAt             DateTime?    @map("receivedat")
   price                  Float?       @default(0) @map("price")
   depositAmount          Float?       @default(0) @map("depositamount")
   hasPendingPriceRequest Boolean      @default(false) @map("haspendingpricerequest")
@@ -169,20 +181,40 @@ model MonitoringSession {
 }
 
 model Device {
-  id             Int          @id @default(autoincrement()) @map("deviceid")
-  organizationId Int          @map("organizationid")
-  vehicleId      Int?         @map("vehicleid")
-  deviceCode     String       @unique @map("devicecode") @db.VarChar(50)
-  deviceType     String       @map("devicetype") @db.VarChar(20)
-  secretHash     String       @map("secrethash") @db.VarChar(255)
-  status         String       @default("ACTIVE") @map("status") @db.VarChar(20)
-  lastSeenAt     DateTime?    @map("lastseenat")
-  createdAt      DateTime     @default(now()) @map("createdat")
+  id              Int          @id @default(autoincrement()) @map("deviceid")
+  organizationId  Int?         @map("organizationid")
+  vehicleId       Int?         @map("vehicleid")
+  deviceCode      String       @unique @map("devicecode") @db.VarChar(50)
+  deviceType      String       @map("devicetype") @db.VarChar(20)
+  imei            String?      @unique @map("imei") @db.VarChar(20)
+  serialNumber    String?      @unique @map("serialnumber") @db.VarChar(50)
+  inventoryStatus String       @default("IN_STOCK") @map("inventorystatus") @db.VarChar(30)
+  secretHash      String       @map("secrethash") @db.VarChar(255)
+  status          String       @default("ACTIVE") @map("status") @db.VarChar(20)
+  lastSeenAt      DateTime?    @map("lastseenat")
+  createdAt       DateTime     @default(now()) @map("createdat")
 
-  organization Organization @relation(fields: [organizationId], references: [id])
-  vehicle      Vehicle?     @relation(fields: [vehicleId], references: [id])
+  organization  Organization?       @relation(fields: [organizationId], references: [id])
+  vehicle       Vehicle?            @relation(fields: [vehicleId], references: [id])
+  linkHistories DeviceLinkHistory[]
 
   @@map("devices")
+}
+
+model DeviceLinkHistory {
+  id                 BigInt   @id @default(autoincrement()) @map("historyid")
+  deviceId           Int      @map("deviceid")
+  vehicleId          Int?     @map("vehicleid")
+  organizationId     Int?     @map("organizationid")
+  action             String   @map("action") @db.VarChar(30)
+  note               String?  @map("note")
+  performedByAdminId Int?     @map("performedbyadminid")
+  createdAt          DateTime @default(now()) @map("createdat")
+
+  device  Device   @relation(fields: [deviceId], references: [id])
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id])
+
+  @@map("devicelinkhistories")
 }
 
 model GpsLog {
@@ -233,6 +265,7 @@ model Alert {
   resolutionStatus    String    @default("NEW") @map("resolutionstatus") @db.VarChar(20)
   resolvedBy          Int?      @map("resolvedby")
   resolutionNote      String?   @map("resolutionnote")
+  evidenceImageUrl    String?   @map("evidenceimageurl") @db.VarChar(500)
   occurredAt          DateTime  @map("occurredat")
   receivedAt          DateTime  @default(now()) @map("receivedat")
   resolvedAt          DateTime? @map("resolvedat")
@@ -298,10 +331,29 @@ model CoreAdmin {
   passwordHash String   @map("passwordhash") @db.VarChar(255)
   fullName     String   @map("fullname") @db.VarChar(100)
   email        String   @unique @map("email") @db.VarChar(100)
+  role         String   @default("SUPER_ADMIN") @map("role") @db.VarChar(30)
   status       String   @default("ACTIVE") @map("status") @db.VarChar(20)
   createdAt    DateTime @default(now()) @map("createdat")
 
   @@map("coreadmins")
+}
+
+model BillingInvoice {
+  id             BigInt    @id @default(autoincrement()) @map("invoiceid")
+  invoiceCode    String    @unique @map("invoicecode") @db.VarChar(50)
+  organizationId Int       @map("organizationid")
+  plan           String    @map("plan") @db.VarChar(30)
+  vehicleCount   Int       @map("vehiclecount")
+  amount         Float     @map("amount")
+  status         String    @default("PENDING") @map("status") @db.VarChar(20)
+  billingPeriod  String    @map("billingperiod") @db.VarChar(20)
+  dueDate        DateTime  @map("duedate")
+  paidAt         DateTime? @map("paidat")
+  createdAt      DateTime  @default(now()) @map("createdat")
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("billinginvoices")
 }
 
 model SystemPatch {
