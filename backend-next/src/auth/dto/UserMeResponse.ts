@@ -13,6 +13,13 @@ export class UserMeResponse {
   companyCode: string;
   organizationName: string;
   status: string;
+  accessibleTenants?: Array<{
+    id: string;
+    code: string;
+    name: string;
+    role: string;
+    organizationId: number;
+  }>;
 
   constructor(
     userId: number,
@@ -24,7 +31,14 @@ export class UserMeResponse {
     organizationId: number,
     companyCode: string,
     organizationName: string,
-    status: string
+    status: string,
+    accessibleTenants?: Array<{
+      id: string;
+      code: string;
+      name: string;
+      role: string;
+      organizationId: number;
+    }>
   ) {
     this.userId = userId;
     this.username = username;
@@ -36,6 +50,7 @@ export class UserMeResponse {
     this.companyCode = companyCode;
     this.organizationName = organizationName;
     this.status = status;
+    this.accessibleTenants = accessibleTenants;
   }
 }
 

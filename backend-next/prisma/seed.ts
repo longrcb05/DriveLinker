@@ -295,7 +295,27 @@ async function main() {
 
   console.log('✅ Đã tạo Cảnh báo AI (Ngủ gật) cho CTA2026');
 
-  // 12. Tạo User cho CTB2026 để test Multi-Tenant isolation
+  // 12. Tạo User cho CTB2026 để test Multi-Tenant isolation & liên kết 1 tài khoản quản lý 2 công ty
+  await prisma.user.upsert({
+    where: {
+      uq_users_org_username: {
+        organizationId: orgB.id,
+        username: 'owner.an',
+      },
+    },
+    update: { passwordHash: password123456Hash },
+    create: {
+      organizationId: orgB.id,
+      roleId: adminRole.id,
+      username: 'owner.an',
+      passwordHash: password123456Hash,
+      fullName: 'Nguyễn Phạm Thiện Ân (Admin Cty B)',
+      email: 'an.ctyb@drivelinker.vn',
+      phone: '0901234567',
+      status: 'ACTIVE',
+    },
+  });
+
   await prisma.user.upsert({
     where: {
       uq_users_org_username: {
@@ -315,6 +335,28 @@ async function main() {
       status: 'ACTIVE',
     },
   });
+
+  await prisma.user.upsert({
+    where: {
+      uq_users_org_username: {
+        organizationId: orgB.id,
+        username: 'staff.b',
+      },
+    },
+    update: { passwordHash: password123456Hash },
+    create: {
+      organizationId: orgB.id,
+      roleId: staffRole.id,
+      username: 'staff.b',
+      passwordHash: password123456Hash,
+      fullName: 'Nguyễn Văn Nhân Viên (Staff Cty B)',
+      email: 'staff.b@drivelinker.vn',
+      phone: '0908888999',
+      status: 'ACTIVE',
+    },
+  });
+
+  console.log('✅ Đã tạo Users CTB2026: owner.an (Multi-Tenant Admin), owner.binh (Admin), staff.b (Staff)');
 
   // 13. Tạo Thiết bị IoT mẫu (PI-001) gắn vào xe 43C-67890
   const deviceSecretHash = await bcrypt.hash('123456', 10);

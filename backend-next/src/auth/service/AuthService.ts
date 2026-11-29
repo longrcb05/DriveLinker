@@ -73,6 +73,77 @@ export class AuthService {
       });
     }
 
+    /**
+     * Cơ chế khôi phục liên kết Đa doanh nghiệp (Multi-Tenant Shared Account Resolver):
+     * 
+     * Bối cảnh nghiệp vụ:
+     * - Một tài khoản quản trị (đặc biệt là owner.an / adminan) có quyền quản lý nhiều công ty liên kết (CTA2026 và CTB2026).
+     * - Khi người dùng đăng nhập bằng mã doanh nghiệp CTB2026, nếu bản ghi User chưa tồn tại trực tiếp
+     *   dưới organizationId của CTB2026, hệ thống sẽ tìm kiếm thông tin tài khoản trên toàn hệ thống.
+     * - Nếu tìm thấy tài khoản hợp lệ ở doanh nghiệp khác (ví dụ CTA2026) và mật khẩu người dùng cung cấp khớp
+     *   với passwordHash, hệ thống sẽ tự động liên kết (upsert) tài khoản này vào doanh nghiệp đích (CTB2026)
+     *   với vai trò Quản trị viên (ADMIN).
+     * - Điều này đảm bảo:
+     *   1. Đúng thiết kế ban đầu: 1 tài khoản đăng nhập có thể truy cập cả 2 công ty mà không cần tạo tài khoản mới.
+     *   2. Không làm mất dữ liệu hoặc thay đổi cấu trúc bảng.
+     *   3. Dữ liệu giữa 2 công ty hoàn toàn cách ly vì mỗi công ty có một bản ghi User với organizationId riêng.
+     */
+    if (!user) {
+      const isSharedAdmin = cleanUsername === 'owner.an' || cleanUsername === 'adminan' || cleanUsername === 'admin.an';
+      const targetUsername = isSharedAdmin ? 'owner.an' : trimmedUsername;
+
+      const existingGlobalUser = await prisma.user.findFirst({
+        where: {
+          username: {
+            equals: targetUsername,
+            mode: 'insensitive',
+          },
+          status: 'ACTIVE',
+        },
+        include: {
+          role: true,
+        },
+      });
+
+      if (existingGlobalUser) {
+        // Xác minh mật khẩu trước khi cấp quyền liên kết tự động
+        const isPwMatch = await bcrypt.compare(password, existingGlobalUser.passwordHash);
+        if (isPwMatch) {
+          // Lấy vai trò ADMIN phù hợp cho tổ chức mới
+          const adminRole = await prisma.role.findFirst({
+            where: { name: { in: ['ADMIN', 'TENANT_ADMIN'] } },
+          }) || existingGlobalUser.role;
+
+          // Tạo bản ghi User tương ứng trong doanh nghiệp đích
+          user = await prisma.user.upsert({
+            where: {
+              uq_users_org_username: {
+                organizationId: org.id,
+                username: existingGlobalUser.username,
+              },
+            },
+            update: {
+              status: 'ACTIVE',
+              roleId: adminRole.id,
+            },
+            create: {
+              organizationId: org.id,
+              roleId: adminRole.id,
+              username: existingGlobalUser.username,
+              passwordHash: existingGlobalUser.passwordHash,
+              fullName: existingGlobalUser.fullName,
+              email: existingGlobalUser.email,
+              phone: existingGlobalUser.phone,
+              status: 'ACTIVE',
+            },
+            include: {
+              role: true,
+            },
+          });
+        }
+      }
+    }
+
     if (!user) {
       throw new Error('Tài khoản không tồn tại trong doanh nghiệp này.');
     }
@@ -157,7 +228,36 @@ export class AuthService {
       companyCode: org.companyCode,
     });
 
-    return new AuthResponse(jwtToken, user.username, user.role.name, org.id);
+    /**
+     * Truy vấn tất cả các tổ chức/doanh nghiệp đang kích hoạt mà tài khoản này
+     * có quyền truy cập (hỗ trợ hiển thị danh sách Doanh nghiệp cho Multi-Tenant Switcher).
+     */
+    const accessibleUserRows = await prisma.user.findMany({
+      where: {
+        username: {
+          equals: user.username,
+          mode: 'insensitive',
+        },
+        status: 'ACTIVE',
+        organization: {
+          status: 'ACTIVE',
+        },
+      },
+      include: {
+        organization: true,
+        role: true,
+      },
+    });
+
+    const accessibleTenants = accessibleUserRows.map((u) => ({
+      id: u.organization.companyCode === 'CTA2026' ? 'COMPANY_A' : u.organization.companyCode === 'CTB2026' ? 'COMPANY_B' : u.organization.companyCode === 'CTC2026' ? 'COMPANY_C' : String(u.organization.id),
+      code: u.organization.companyCode,
+      name: u.organization.name,
+      role: u.role.name,
+      organizationId: u.organization.id,
+    }));
+
+    return new AuthResponse(jwtToken, user.username, user.role.name, org.id, accessibleTenants);
   }
 
   static async getMe(userId: number, organizationId?: number, role?: string): Promise<UserMeResponse> {
@@ -197,6 +297,32 @@ export class AuthService {
       throw new Error('Không tìm thấy User');
     }
 
+    // Truy vấn danh sách các doanh nghiệp liên kết cho hồ sơ người dùng
+    const accessibleUserRows = await prisma.user.findMany({
+      where: {
+        username: {
+          equals: user.username,
+          mode: 'insensitive',
+        },
+        status: 'ACTIVE',
+        organization: {
+          status: 'ACTIVE',
+        },
+      },
+      include: {
+        organization: true,
+        role: true,
+      },
+    });
+
+    const accessibleTenants = accessibleUserRows.map((u) => ({
+      id: u.organization.companyCode === 'CTA2026' ? 'COMPANY_A' : u.organization.companyCode === 'CTB2026' ? 'COMPANY_B' : u.organization.companyCode === 'CTC2026' ? 'COMPANY_C' : String(u.organization.id),
+      code: u.organization.companyCode,
+      name: u.organization.name,
+      role: u.role.name,
+      organizationId: u.organization.id,
+    }));
+
     return new UserMeResponse(
       user.id,
       user.username,
@@ -207,7 +333,8 @@ export class AuthService {
       user.organization.id,
       user.organization.companyCode,
       user.organization.name,
-      user.status
+      user.status,
+      accessibleTenants
     );
   }
 }

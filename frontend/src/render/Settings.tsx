@@ -717,13 +717,18 @@ export default function Settings() {
 
     const allAccounts = safeParse<AccountItem[]>('sys_accounts', []);
 
+    /**
+     * Kiểm tra tính duy nhất của tài khoản theo từng Doanh nghiệp (Tenant-scoped Uniqueness).
+     * Phù hợp với kiến trúc CSDL PostgreSQL: @@unique([organizationId, username]).
+     * Cho phép cùng một định danh tài khoản có thể tồn tại và được liên kết tại các chi nhánh khác nhau.
+     */
     const isDuplicate = allAccounts.some(
-      (a) => a.username.toLowerCase() === cleanUsername || a.email.toLowerCase() === cleanEmail
+      (a) => a.tenantId === tenantId && (a.username.toLowerCase() === cleanUsername || a.email.toLowerCase() === cleanEmail)
     );
 
     if (isDuplicate) {
       setAccountFormError(
-        `Tên đăng nhập "${cleanUsername}" hoặc Email "${cleanEmail}" đã tồn tại trong hệ thống!`
+        `Tên đăng nhập "${cleanUsername}" hoặc Email "${cleanEmail}" đã tồn tại trong doanh nghiệp này!`
       );
       return;
     }

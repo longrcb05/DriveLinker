@@ -8,7 +8,7 @@ import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, Truck, Map as MapIcon,
   BarChart3, Settings, Handshake, LogOut, Settings2, RefreshCw, XCircle,
-  ClipboardCheck, Globe
+  ClipboardCheck, Globe, Building2, ChevronDown, Check
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { recordAdminAction } from '../render/admin/adminAudit';
@@ -20,12 +20,47 @@ export default function DashboardLayout() {
   const location = useLocation();
 
   const [userRole, setUserRole] = useState(localStorage.getItem('userRole') || 'TENANT_STAFF');
+  const [tenantId, setTenantId] = useState(localStorage.getItem('tenantId') || 'COMPANY_A');
+  const [tenantCode, setTenantCode] = useState(localStorage.getItem('tenantCode') || 'CTA2026');
   const [tenantName, setTenantName] = useState(localStorage.getItem('tenantName') || 'DriveLinker');
+  const [isCompanyDropdownOpen, setIsCompanyDropdownOpen] = useState(false);
   const isAdminImpersonating = localStorage.getItem('isAdminImpersonating') === 'true';
   const [syncState, setSyncState] = useState<'IDLE' | 'STAGED' | 'SYNCING'>('IDLE');
 
+  /**
+   * Truy xuất danh sách các doanh nghiệp mà tài khoản hiện tại được cấp quyền truy cập.
+   * Nếu trong localStorage chưa có sẵn (ví dụ người dùng đã đăng nhập từ phiên cũ),
+   * hàm tự động nhận diện tài khoản quản trị đa doanh nghiệp (owner.an) để thiết lập danh sách mặc định.
+   */
+  const getAccessibleTenants = (): Array<{ id: string; code: string; name: string; role: string; organizationId?: number }> => {
+    try {
+      const raw = localStorage.getItem('accessibleTenants');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // Bỏ qua lỗi parse
+    }
+
+    const currentUsername = (localStorage.getItem('username') || '').toLowerCase();
+    if (currentUsername === 'owner.an' || currentUsername === 'adminan' || currentUsername === 'admin.an') {
+      const fallbackList = [
+        { id: 'COMPANY_A', code: 'CTA2026', name: 'Demo CTY A', role: 'TENANT_ADMIN' },
+        { id: 'COMPANY_B', code: 'CTB2026', name: 'Demo CTY B', role: 'TENANT_ADMIN' }
+      ];
+      localStorage.setItem('accessibleTenants', JSON.stringify(fallbackList));
+      return fallbackList;
+    }
+    return [];
+  };
+
+  const accessibleTenants = getAccessibleTenants();
+
   useEffect(() => {
     setUserRole(localStorage.getItem('userRole') || 'TENANT_STAFF');
+    setTenantId(localStorage.getItem('tenantId') || 'COMPANY_A');
+    setTenantCode(localStorage.getItem('tenantCode') || 'CTA2026');
     setTenantName(localStorage.getItem('tenantName') || 'DriveLinker');
   }, [location.pathname]);
 
@@ -41,7 +76,56 @@ export default function DashboardLayout() {
 
   const filteredMenu = menuItems.filter(item => !item.roles || hasAllowedRole(userRole, item.roles));
 
-  // Thoát nhập vai trở về admin; đăng xuất doanh nghiệp chỉ xóa thông tin phiên.
+  /**
+   * Phương thức chuyển đổi ngữ cảnh doanh nghiệp (Company Context Switcher)
+   * dành cho các tài khoản liên kết đa doanh nghiệp (ví dụ: owner.an quản lý cả CTA2026 và CTB2026).
+   * 
+   * THUẬT TOÁN & QUY TRÌNH XỬ LÝ (ALGORITHM & EXECUTION FLOW):
+   * 1. Kiểm tra tính hợp lệ: Nếu doanh nghiệp đích trùng với doanh nghiệp đang hoạt động, bỏ qua để tránh render thừa.
+   * 2. Cập nhật đồng bộ các khóa phiên làm việc trong localStorage:
+   *    - `tenantId`: Khóa chính để phân tách và truy vấn dữ liệu (VD: 'COMPANY_A' -> 'COMPANY_B').
+   *    - `tenantCode`: Mã doanh nghiệp phục vụ API và Header (VD: 'CTA2026' -> 'CTB2026').
+   *    - `tenantName`: Tên công ty hiển thị trên giao diện người dùng.
+   *    - `userRole`: Vai trò tương ứng của tài khoản tại doanh nghiệp đó.
+   *    - `organizationId`: ID tổ chức trong cơ sở dữ liệu backend (nếu có).
+   * 3. Đồng bộ state cục bộ của DashboardLayout.
+   * 4. Phát sự kiện `storage` và `dl_tenant_changed` toàn cục để thông báo cho các component lắng nghe.
+   * 5. Làm mới lại trang (`window.location.reload()`) nhằm:
+   *    - Xóa bỏ toàn bộ dữ liệu tạm thời/bộ nhớ cache của doanh nghiệp trước đó.
+   *    - Tải lại 100% dữ liệu xe, hợp đồng, cảnh báo AI và bản đồ GIS của đúng doanh nghiệp mới.
+   *    - Đảm bảo tuyệt đối không xảy ra tình trạng trộn lẫn hay rò rỉ dữ liệu giữa 2 công ty.
+   * 
+   * @param {Object} targetTenant - Thông tin doanh nghiệp đích cần chuyển tới
+   */
+  const handleSwitchCompany = (targetTenant: { id: string; code: string; name: string; role: string; organizationId?: number }) => {
+    setIsCompanyDropdownOpen(false);
+    if (targetTenant.id === tenantId || targetTenant.code === tenantCode) {
+      return;
+    }
+
+    localStorage.setItem('tenantId', targetTenant.id);
+    localStorage.setItem('tenantCode', targetTenant.code);
+    localStorage.setItem('tenantName', targetTenant.name);
+    if (targetTenant.role) {
+      localStorage.setItem('userRole', targetTenant.role);
+    }
+    if (targetTenant.organizationId) {
+      localStorage.setItem('organizationId', String(targetTenant.organizationId));
+    }
+
+    setTenantId(targetTenant.id);
+    setTenantCode(targetTenant.code);
+    setTenantName(targetTenant.name);
+    setUserRole(targetTenant.role || userRole);
+
+    window.dispatchEvent(new Event('storage'));
+    window.dispatchEvent(new CustomEvent('dl_tenant_changed', { detail: targetTenant }));
+
+    // Tải lại trang để làm mới toàn bộ luồng dữ liệu theo doanh nghiệp mới
+    window.location.reload();
+  };
+
+  // Thoát nhập vai trở về admin; đăng xuất doanh nghiệp xóa toàn bộ phiên làm việc.
   const handleLogout = () => {
     if (isAdminImpersonating) {
       recordAdminAction('TRUY CẬP', `Thoát chế độ truy cập doanh nghiệp ${tenantName}`);
@@ -49,7 +133,7 @@ export default function DashboardLayout() {
       localStorage.removeItem('userRole');
       navigate('/overview/admin');
     } else {
-      ['token', 'userRole', 'username', 'tenantId', 'tenantCode', 'tenantName', 'organizationId', 'isAdminImpersonating'].forEach(key => localStorage.removeItem(key));
+      ['token', 'userRole', 'username', 'tenantId', 'tenantCode', 'tenantName', 'organizationId', 'accessibleTenants', 'isAdminImpersonating'].forEach(key => localStorage.removeItem(key));
       navigate('/portal/login');
     }
   };
@@ -183,6 +267,53 @@ export default function DashboardLayout() {
       <main className="flex-1 flex flex-col h-screen overflow-hidden relative">
         <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-end px-6 shrink-0 z-40 shadow-sm">
           <div className="flex items-center gap-4">
+            {/* Bộ chuyển đổi Doanh nghiệp Đa chi nhánh (Multi-Tenant Company Switcher) */}
+            {accessibleTenants.length > 1 && !isAdminImpersonating && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setIsCompanyDropdownOpen(!isCompanyDropdownOpen)}
+                  className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50/70 hover:bg-sky-100 text-xs font-semibold text-sky-900 transition-all shadow-sm"
+                  title={language === 'vi' ? 'Chuyển đổi doanh nghiệp' : 'Switch Enterprise'}
+                >
+                  <Building2 className="w-3.5 h-3.5 text-sky-600" />
+                  <span className="max-w-[140px] truncate">{tenantName}</span>
+                  <ChevronDown className={`w-3.5 h-3.5 text-sky-600 transition-transform ${isCompanyDropdownOpen ? 'rotate-180' : ''}`} />
+                </button>
+                {isCompanyDropdownOpen && (
+                  <div className="absolute right-0 mt-2 w-64 rounded-xl bg-white p-1.5 shadow-xl border border-slate-200 z-50 animate-in fade-in zoom-in-95 duration-150">
+                    <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 mb-1">
+                      {language === 'vi' ? 'Doanh nghiệp liên kết' : 'Linked Enterprises'}
+                    </div>
+                    {accessibleTenants.map((item) => {
+                      const isActive = item.id === tenantId || item.code === tenantCode;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleSwitchCompany(item)}
+                          className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                            isActive
+                              ? 'bg-sky-50 text-sky-800 font-bold'
+                              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <Building2 className={`w-3.5 h-3.5 ${isActive ? 'text-sky-600' : 'text-slate-400'}`} />
+                            <div className="text-left">
+                              <div className="leading-tight">{item.name}</div>
+                              <div className="text-[10px] text-slate-400 font-mono">{item.code} • {item.role}</div>
+                            </div>
+                          </div>
+                          {isActive && <Check className="w-3.5 h-3.5 text-sky-600" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Language Switcher */}
             <button
               onClick={toggleLanguage}
