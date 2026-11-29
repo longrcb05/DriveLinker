@@ -15,7 +15,7 @@ import axiosClient from '../api/axiosClient';
 import {
   Download, ChevronRight, AlertTriangle, ShieldCheck,
   Activity, BarChart3, PieChart, FileText, Loader2,
-  TrendingDown, Flame, CheckCircle2, Clock, Printer, X, Building2
+  TrendingDown, Flame, CheckCircle2, Clock, FileSpreadsheet, X, Building2
 } from 'lucide-react';
 
 const todayStr = new Date().toISOString().split('T')[0];
@@ -119,14 +119,231 @@ export default function Analytics() {
     fetchAnalytics();
   }, [selectedDate, tenantId]);
 
-  const handlePrintReport = () => {
-    const originalTitle = document.title;
-    const safeDate = selectedDate ? selectedDate.replace(/-/g, '') : 'ALL';
-    document.title = `BaoCao_AnToan_DriveLinker_${safeDate}`;
-    window.print();
+  /**
+   * Kết xuất báo cáo định dạng Form Excel (.xls) hoàn chỉnh chuẩn doanh nghiệp
+   */
+  const handleExportExcel = () => {
+    setIsExporting(true);
+
     setTimeout(() => {
-      document.title = originalTitle;
-    }, 1000);
+      try {
+        const reportCode = `RP-${Date.now().toString().slice(-6)}`;
+        const exportDateStr = new Date().toLocaleDateString('vi-VN');
+        const periodStr = selectedDate ? `Ngày ${selectedDate}` : 'Toàn bộ thời gian';
+
+        // Mẫu biểu Form Excel chuẩn doanh nghiệp với đầy đủ màu sắc, border, KPI và chi tiết dữ liệu
+        const excelContent = `
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+  <!--[if gte mso 9]>
+  <xml>
+    <x:ExcelWorkbook>
+      <x:ExcelWorksheets>
+        <x:ExcelWorksheet>
+          <x:Name>BaoCao_AnToan_VanHanh</x:Name>
+          <x:WorksheetOptions>
+            <x:DisplayGridlines/>
+          </x:WorksheetOptions>
+        </x:ExcelWorksheet>
+      </x:ExcelWorksheets>
+    </x:ExcelWorkbook>
+  </xml>
+  <![endif]-->
+  <style>
+    body { font-family: 'Segoe UI', Arial, Tahoma, sans-serif; }
+    table { border-collapse: collapse; width: 100%; }
+    .brand { font-size: 11pt; font-weight: bold; color: #0284c7; }
+    .code { font-size: 9pt; font-family: Consolas, monospace; color: #64748b; text-align: right; }
+    .title { font-size: 16pt; font-weight: bold; text-align: center; color: #0f172a; }
+    .subtitle { font-size: 10pt; font-style: italic; text-align: center; color: #64748b; }
+    .section-title { font-size: 11pt; font-weight: bold; color: #0369a1; background-color: #f0f9ff; padding: 6px 10px; border-bottom: 2px solid #0284c7; }
+    .meta-th { background-color: #f8fafc; font-weight: bold; color: #475569; font-size: 9pt; border: 1px solid #cbd5e1; padding: 6px 8px; }
+    .meta-td { font-size: 9pt; border: 1px solid #cbd5e1; padding: 6px 8px; color: #0f172a; }
+    .kpi-box { border: 1px solid #cbd5e1; text-align: center; padding: 8px; }
+    .kpi-title { font-size: 9pt; font-weight: bold; color: #64748b; text-transform: uppercase; }
+    .kpi-val { font-size: 16pt; font-weight: bold; }
+    .th-header { background-color: #0284c7; color: #ffffff; font-weight: bold; font-size: 9pt; text-align: center; border: 1px solid #0369a1; padding: 8px 6px; }
+    .td-cell { border: 1px solid #cbd5e1; font-size: 9pt; padding: 6px 8px; vertical-align: middle; }
+    .td-center { border: 1px solid #cbd5e1; font-size: 9pt; padding: 6px 8px; text-align: center; vertical-align: middle; }
+    .sev-high { background-color: #ffe4e6; color: #be123c; font-weight: bold; text-align: center; }
+    .sev-med { background-color: #fef3c7; color: #b45309; font-weight: bold; text-align: center; }
+    .sev-low { background-color: #f1f5f9; color: #475569; font-weight: bold; text-align: center; }
+    .stt-res { background-color: #d1fae5; color: #065f46; font-weight: bold; text-align: center; }
+    .stt-unres { background-color: #ffedd5; color: #9a3412; font-weight: bold; text-align: center; }
+    .eval-box { background-color: #f8fafc; border: 1px solid #cbd5e1; padding: 10px; font-size: 9pt; color: #334155; }
+    .sig-title { font-weight: bold; font-size: 9.5pt; text-align: center; text-transform: uppercase; color: #0f172a; }
+    .sig-name { font-weight: bold; font-size: 10pt; text-align: center; color: #0f172a; }
+    .sig-sub { font-size: 8.5pt; text-align: center; color: #64748b; }
+    .footer-note { font-size: 8pt; color: #94a3b8; text-align: center; font-style: italic; border-top: 1px solid #e2e8f0; padding-top: 6px; }
+  </style>
+</head>
+<body>
+  <table>
+    <!-- HÀNG TIÊU ĐỀ HỆ THỐNG & MÃ BÁO CÁO -->
+    <tr>
+      <td colspan="5" class="brand">DRIVELINKER TELEMATICS PLATFORM</td>
+      <td colspan="3" class="code">MÃ BÁO CÁO: <strong>${reportCode}</strong></td>
+    </tr>
+    <tr>
+      <td colspan="5" style="font-size: 10pt; font-weight: bold; color: #475569;">ĐƠN VỊ: ${tenantName}</td>
+      <td colspan="3" class="code">NGÀY XUẤT: ${exportDateStr}</td>
+    </tr>
+    <tr><td colspan="8" style="height: 12px;"></td></tr>
+
+    <!-- TIÊU ĐỀ LỚN CHÍNH THỨC CỦA BÁO CÁO -->
+    <tr>
+      <td colspan="8" class="title">BÁO CÁO GIÁM SÁT AN TOÀN VẬN HÀNH &amp; PHÂN TÍCH RỦI RO</td>
+    </tr>
+    <tr>
+      <td colspan="8" class="subtitle">(Ban hành theo quy chuẩn an toàn vận tải &amp; hệ thống giám sát hành vi tài xế AI DMS)</td>
+    </tr>
+    <tr><td colspan="8" style="height: 14px;"></td></tr>
+
+    <!-- THÔNG TIN CHUNG BÁO CÁO -->
+    <tr>
+      <td colspan="8" class="section-title">THÔNG TIN CHUNG DOANH NGHIỆP &amp; PHẠM VI BÁO CÁO</td>
+    </tr>
+    <tr>
+      <td colspan="2" class="meta-th">Đơn vị vận hành:</td>
+      <td colspan="2" class="meta-td"><strong>${tenantName}</strong></td>
+      <td colspan="2" class="meta-th">Thời gian thống kê:</td>
+      <td colspan="2" class="meta-td"><strong>${periodStr}</strong></td>
+    </tr>
+    <tr>
+      <td colspan="2" class="meta-th">Mã doanh nghiệp:</td>
+      <td colspan="2" class="meta-td font-mono">${tenantId}</td>
+      <td colspan="2" class="meta-th">Tổng số sự cố phát hiện:</td>
+      <td colspan="2" class="meta-td" style="color: #be123c; font-weight: bold;">${stats.total} sự cố</td>
+    </tr>
+    <tr>
+      <td colspan="2" class="meta-th">Người lập báo cáo:</td>
+      <td colspan="2" class="meta-td"><strong>${userName}</strong></td>
+      <td colspan="2" class="meta-th">Tỷ lệ triệt tiêu rủi ro:</td>
+      <td colspan="2" class="meta-td" style="color: #059669; font-weight: bold;">${stats.resolveRate}%</td>
+    </tr>
+    <tr><td colspan="8" style="height: 14px;"></td></tr>
+
+    <!-- I. CHỈ SỐ VẬN HÀNH TRỌNG YẾU (KPI) -->
+    <tr>
+      <td colspan="8" class="section-title">I. CHỈ SỐ VẬN HÀNH TRỌNG YẾU (KEY PERFORMANCE INDICATORS)</td>
+    </tr>
+    <tr>
+      <td colspan="2" class="kpi-box" style="background-color: #f8fafc;">
+        <div class="kpi-title">TỔNG VI PHẠM</div>
+        <div class="kpi-val" style="color: #0f172a;">${stats.total}</div>
+      </td>
+      <td colspan="2" class="kpi-box" style="background-color: #fff1f2;">
+        <div class="kpi-title" style="color: #e11d48;">RỦI RO CAO (NGỦ GẬT)</div>
+        <div class="kpi-val" style="color: #e11d48;">${stats.highRiskCount}</div>
+      </td>
+      <td colspan="2" class="kpi-box" style="background-color: #ecfdf5;">
+        <div class="kpi-title" style="color: #059669;">ĐÃ XỬ LÝ NHẮC NHỞ</div>
+        <div class="kpi-val" style="color: #059669;">${stats.resolved}</div>
+      </td>
+      <td colspan="2" class="kpi-box" style="background-color: #f0f9ff;">
+        <div class="kpi-title" style="color: #0284c7;">ĐIỂM AN TOÀN ĐỘI XE</div>
+        <div class="kpi-val" style="color: #0284c7;">${stats.safetyScore}/100</div>
+      </td>
+    </tr>
+    <tr><td colspan="8" style="height: 14px;"></td></tr>
+
+    <!-- II. BẢNG CHI TIẾT SỰ CỐ -->
+    <tr>
+      <td colspan="8" class="section-title">II. BẢNG DỮ LIỆU CHI TIẾT SỰ CỐ VÀ CẢNH BÁO AN TOÀN</td>
+    </tr>
+    <tr>
+      <th class="th-header" style="width: 45px;">STT</th>
+      <th class="th-header" style="width: 100px;">Mã sự cố</th>
+      <th class="th-header" style="width: 140px;">Thời gian</th>
+      <th class="th-header" style="width: 110px;">Biển số xe</th>
+      <th class="th-header" style="width: 140px;">Tài xế</th>
+      <th class="th-header" style="width: 180px;">Hành vi vi phạm</th>
+      <th class="th-header" style="width: 100px;">Mức độ</th>
+      <th class="th-header" style="width: 110px;">Trạng thái</th>
+    </tr>
+    ${filteredEvents.length === 0 ? `
+    <tr>
+      <td colspan="8" class="td-center" style="color: #94a3b8; padding: 16px; font-style: italic;">
+        Không có sự cố nào được ghi nhận trong khoảng thời gian này.
+      </td>
+    </tr>
+    ` : filteredEvents.map((evt, idx) => `
+    <tr>
+      <td class="td-center">${idx + 1}</td>
+      <td class="td-center" style="font-family: Consolas, monospace; font-weight: bold; color: #334155;">${evt.id}</td>
+      <td class="td-center" style="font-family: Consolas, monospace;">${evt.date} ${evt.time}</td>
+      <td class="td-center" style="font-family: Consolas, monospace; font-weight: bold; color: #0f172a;">${evt.vehicle}</td>
+      <td class="td-cell" style="font-weight: 500;">${evt.driver}</td>
+      <td class="td-cell" style="font-weight: 600;">${evt.type}</td>
+      <td class="td-center ${evt.severity === 'HIGH' ? 'sev-high' : evt.severity === 'MEDIUM' ? 'sev-med' : 'sev-low'}">
+        ${evt.severity === 'HIGH' ? 'Cao' : evt.severity === 'MEDIUM' ? 'Trung bình' : 'Thấp'}
+      </td>
+      <td class="td-center ${evt.status === 'RESOLVED' ? 'stt-res' : 'stt-unres'}">
+        ${evt.status === 'RESOLVED' ? 'Đã xử lý' : 'Chưa xử lý'}
+      </td>
+    </tr>
+    `).join('')}
+    <tr><td colspan="8" style="height: 14px;"></td></tr>
+
+    <!-- III. ĐÁNH GIÁ TỔNG KẾT & KHUYẾN NGHỊ -->
+    <tr>
+      <td colspan="8" class="section-title">III. ĐÁNH GIÁ TỔNG KẾT &amp; KHUYẾN NGHỊ VẬN HÀNH</td>
+    </tr>
+    <tr>
+      <td colspan="8" class="eval-box">
+        <p style="margin: 0 0 6px 0;">• Điểm an toàn chung toàn đội xe đạt <strong>${stats.safetyScore}/100</strong>. Đã xử lý và nhắc nhở thành công <strong>${stats.resolved}/${stats.total}</strong> vi phạm phát hiện (${stats.resolveRate}%).</p>
+        <p style="margin: 0;">• <strong>Khuyến nghị an toàn:</strong> Đối với các tài xế phát hiện tình trạng ngáp liên tục hoặc nhắm mắt kéo dài, yêu cầu điều phối viên gọi điện nhắc nhở ngay lập tức hoặc điều hướng xe vào trạm dừng nghỉ gần nhất theo đúng quy chuẩn lái xe an toàn.</p>
+      </td>
+    </tr>
+    <tr><td colspan="8" style="height: 20px;"></td></tr>
+
+    <!-- IV. XÁC NHẬN KÝ DUYỆT -->
+    <tr>
+      <td colspan="4" class="sig-title">NGƯỜI LẬP BÁO CÁO</td>
+      <td colspan="4" class="sig-title">ĐẠI DIỆN DOANH NGHIỆP</td>
+    </tr>
+    <tr>
+      <td colspan="4" style="height: 50px;"></td>
+      <td colspan="4" style="height: 50px;"></td>
+    </tr>
+    <tr>
+      <td colspan="4" class="sig-name">${userName}</td>
+      <td colspan="4" class="sig-name">${tenantName}</td>
+    </tr>
+    <tr>
+      <td colspan="4" class="sig-sub">Điều phối viên an toàn</td>
+      <td colspan="4" class="sig-sub">Giám đốc điều hành / Quản lý đội xe</td>
+    </tr>
+    <tr><td colspan="8" style="height: 16px;"></td></tr>
+
+    <!-- FOOTER BÁO CÁO -->
+    <tr>
+      <td colspan="8" class="footer-note">
+        Bản quyền tài liệu thuộc về Hệ thống DriveLinker Telematics • Báo cáo có giá trị pháp lý nội bộ doanh nghiệp
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+        const blob = new Blob(['\uFEFF' + excelContent], {
+          type: 'application/vnd.ms-excel;charset=utf-8'
+        });
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', `BaoCao_AnToan_VanHanh_${selectedDate || 'ALL'}_${Date.now()}.xls`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(url);
+      } catch (err) {
+        console.error('Lỗi khi xuất file Excel:', err);
+      } finally {
+        setIsExporting(false);
+      }
+    }, 400);
   };
 
   // Các bộ lọc dùng chung cho bảng, thống kê, biểu đồ và dữ liệu xuất báo cáo.
@@ -359,13 +576,13 @@ export default function Analytics() {
               </span>
             </div>
 
-            {/* Nút xuất báo cáo */}
+            {/* Nút xuất báo cáo Excel */}
             <button
               onClick={() => setIsReportModalOpen(true)}
-              className="bg-[#0EA5E9] text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 hover:bg-sky-600 transition-all shadow-sm cursor-pointer"
+              className="bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 hover:bg-emerald-700 transition-all shadow-sm cursor-pointer"
             >
-              <FileText className="w-4 h-4" />
-              <span>{t('analytics.exportReport') || t('analytics.exportCsv') || 'Xuất Báo Cáo'}</span>
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>{t('analytics.exportExcel') || (language === 'vi' ? 'Xuất Báo Cáo Excel' : 'Export Excel Report')}</span>
             </button>
           </div>
         </div>
@@ -858,18 +1075,18 @@ export default function Analytics() {
       {isReportModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto animate-in fade-in duration-200">
           <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
-            {/* Header thanh công cụ (Ẩn khi in ấn) */}
-            <div className="no-print p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
+            {/* Header thanh công cụ */}
+            <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-sky-50 text-sky-600 rounded-xl">
-                  <FileText className="w-5 h-5" />
+                <div className="p-2 bg-emerald-50 text-emerald-600 rounded-xl">
+                  <FileSpreadsheet className="w-5 h-5" />
                 </div>
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900">
-                    {language === 'vi' ? 'Xem trước Báo cáo Vận hành & An toàn' : 'Fleet Safety & Operational Report Preview'}
+                    {language === 'vi' ? 'Xem trước & Xuất Báo cáo Excel Vận hành' : 'Fleet Safety Excel Report Preview & Export'}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    {language === 'vi' ? 'Định dạng chuẩn doanh nghiệp, hỗ trợ in ấn hoặc xuất file PDF' : 'Standard enterprise format, ready for print and PDF export'}
+                    {language === 'vi' ? 'Mẫu biểu bảng tính Excel chuẩn doanh nghiệp, tự động tổng hợp chỉ số KPI và danh sách vi phạm' : 'Standard enterprise spreadsheet format with automated KPI aggregation and detailed logs'}
                   </p>
                 </div>
               </div>
@@ -881,16 +1098,17 @@ export default function Analytics() {
                   disabled={isExporting}
                   className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold rounded-xl border border-slate-200 flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
                 >
-                  {isExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                  <Download className="w-3.5 h-3.5" />
                   <span>{language === 'vi' ? 'Tải file CSV' : 'Export CSV'}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={handlePrintReport}
-                  className="px-4 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-sm active:scale-95"
+                  onClick={handleExportExcel}
+                  disabled={isExporting}
+                  className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-sm active:scale-95"
                 >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>{language === 'vi' ? 'In / Lưu file PDF' : 'Print / Save PDF'}</span>
+                  {isExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
+                  <span>{language === 'vi' ? 'Xuất file Excel (.xls)' : 'Export Excel (.xls)'}</span>
                 </button>
                 <button
                   type="button"
@@ -1091,34 +1309,6 @@ export default function Analytics() {
           </div>
         </div>
       )}
-
-      {/* Style hỗ trợ in PDF riêng biệt, không vỡ khung */}
-      <style>{`
-        @media print {
-          body * {
-            visibility: hidden !important;
-          }
-          #report-print-area, #report-print-area * {
-            visibility: visible !important;
-          }
-          #report-print-area {
-            position: fixed !important;
-            left: 0 !important;
-            top: 0 !important;
-            width: 100% !important;
-            margin: 0 !important;
-            padding: 20px 30px !important;
-            border: none !important;
-            box-shadow: none !important;
-            background: white !important;
-            color: #0f172a !important;
-            z-index: 999999 !important;
-          }
-          .no-print {
-            display: none !important;
-          }
-        }
-      `}</style>
     </div>
   );
 }

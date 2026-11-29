@@ -1,6 +1,7 @@
 import axios from 'axios';
 
-const CORE_API_BASE = 'http://localhost:3000/api/core';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api';
+const CORE_API_BASE = `${API_BASE_URL}/core`;
 
 const getAuthHeaders = () => {
   const token = sessionStorage.getItem('sys_core_token') || localStorage.getItem('token');

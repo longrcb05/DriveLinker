@@ -531,9 +531,14 @@ class VehicleService {
       throw new Error(`Không tìm thấy phương tiện "${id}"`);
     }
 
+    const existing = all[index];
+    // Bảo toàn mốc thời gian nhận hình ảnh đầu tiên nếu đã từng được ghi nhận
+    const preservedFirstImage = existing.firstImageReceivedAt || data.firstImageReceivedAt || '';
+
     const updatedVehicle: Vehicle = {
-      ...all[index],
+      ...existing,
       ...data,
+      firstImageReceivedAt: preservedFirstImage,
       updatedAt: Date.now(),
     };
 

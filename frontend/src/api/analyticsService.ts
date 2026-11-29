@@ -33,6 +33,8 @@ export interface AnalyticsKpi {
   typeBreakdown: Record<string, number>;
 }
 
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api';
+
 export const analyticsService = {
   getEvents: async (params?: { date?: string; status?: string; severity?: string; limit?: number }) => {
     const res = await axiosClient.get('/analytics/events', { params });
@@ -47,9 +49,8 @@ export const analyticsService = {
   getExportCsvUrl: (date?: string) => {
     const token = localStorage.getItem('token') || '';
     const dateQuery = date ? `?date=${date}` : '';
-    return `http://localhost:3000/api/analytics/export${dateQuery}`;
+    return `${API_BASE_URL}/analytics/export${dateQuery}`;
   },
 };
 
 export default analyticsService;
-
