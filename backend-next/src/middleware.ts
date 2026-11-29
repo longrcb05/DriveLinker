@@ -4,9 +4,19 @@ import type { NextRequest } from 'next/server';
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://drive-linker-update.vercel.app',
   'http://localhost:5173',
+  'http://localhost:4173',
   'http://localhost:3000',
   'http://127.0.0.1:5173',
+  'http://127.0.0.1:4173',
 ];
+
+function isAllowedOrigin(origin: string | null): boolean {
+  if (!origin) return false;
+  if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+    return true;
+  }
+  return getAllowedOrigins().includes(origin);
+}
 
 function getAllowedOrigins(): string[] {
   const envOrigins = (process.env.CORS_ORIGIN || '')
@@ -17,11 +27,9 @@ function getAllowedOrigins(): string[] {
 }
 
 function buildCorsHeaders(origin: string | null): Record<string, string> {
-  const allowedOrigins = getAllowedOrigins();
-  const allowOrigin =
-    origin && allowedOrigins.includes(origin)
-      ? origin
-      : 'https://drive-linker-update.vercel.app';
+  const allowOrigin = isAllowedOrigin(origin)
+    ? origin!
+    : 'https://drive-linker-update.vercel.app';
 
   return {
     'Access-Control-Allow-Origin': allowOrigin,

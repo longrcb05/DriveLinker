@@ -1170,24 +1170,27 @@ export default function CreateContract() {
 
             const token = localStorage.getItem('token');
             let backendContractId: number | null = null;
+            const basePriceForContract = hasCustomPriceDiff ? standardVehiclePrice : enteredPrice;
 
             if (token) {
                 try {
                     // 1. Phân giải hoặc tự động tạo thông tin khách hàng trên Backend
                     let resolvedCustomerId: number | null = null;
+                    const cleanPhone = formData.renterPhone.trim();
+                    const cleanCccd = formData.cccdNumber.trim();
                     try {
                         const custRes = await customerService.getAll();
                         const custList = custRes?.data || custRes || [];
                         const foundCust = Array.isArray(custList)
-                            ? custList.find((c: any) => c.phone === formData.renterPhone || (formData.cccdNumber && c.idCardNumber === formData.cccdNumber))
+                            ? custList.find((c: any) => c.phone === cleanPhone || (cleanCccd && c.idCardNumber === cleanCccd))
                             : null;
                         if (foundCust) {
                             resolvedCustomerId = foundCust.id;
                         } else if (formData.renterName.trim()) {
                             const newCust = await customerService.create({
                                 fullName: formData.renterName.trim(),
-                                phone: formData.renterPhone.trim(),
-                                idCardNumber: formData.cccdNumber.trim(),
+                                phone: cleanPhone,
+                                idCardNumber: cleanCccd,
                                 drivingLicense: formData.licenseNumber?.trim() || undefined,
                                 address: formData.renterAddress?.trim() || undefined,
                             });
@@ -1197,13 +1200,14 @@ export default function CreateContract() {
                         console.warn('Lỗi tra cứu khách hàng backend:', custErr);
                     }
 
-                    // 2. Phân giải ID phương tiện trên Backend theo biển số
+                    // 2. Phân giải ID phương tiện trên Backend theo biển số (bỏ qua dấu chấm khác biệt FE/BE)
                     let resolvedVehicleId: number | null = null;
+                    const normalizedTargetPlate = cleanPlate.replace(/\./g, '').toUpperCase();
                     try {
                         const vListRes = await axiosClient.get('/vehicles');
                         const vList = vListRes?.data?.data || vListRes?.data || [];
                         const matchedV = Array.isArray(vList)
-                            ? vList.find((v: any) => (v.licensePlate || v.plate || '').toUpperCase() === cleanPlate.toUpperCase())
+                            ? vList.find((v: any) => (v.licensePlate || v.plate || '').replace(/\./g, '').toUpperCase() === normalizedTargetPlate)
                             : null;
                         if (matchedV) {
                             resolvedVehicleId = matchedV.id;
@@ -1216,27 +1220,43 @@ export default function CreateContract() {
                     if (!resolvedCustomerId || !resolvedVehicleId) {
                         throw new Error('Không phân giải được ID khách hàng hoặc phương tiện trên Backend.');
                     }
+
+                    const startDt = formData.rentStartDate
+                        ? new Date(`${formData.rentStartDate}T00:00:00`)
+                        : new Date();
+                    let endDt = formData.rentEndDate
+                        ? new Date(`${formData.rentEndDate}T23:59:59`)
+                        : new Date(startDt.getTime() + 86400000 * 3);
+                    if (endDt <= startDt) {
+                        endDt = new Date(startDt.getTime() + 86400000);
+                    }
+
                     const beContract = await contractService.create({
                         customerId: resolvedCustomerId,
                         vehicleId: resolvedVehicleId,
-                        startTime: formData.rentStartDate
-                            ? new Date(formData.rentStartDate).toISOString()
-                            : new Date().toISOString(),
-                        endTime: formData.rentEndDate
-                            ? new Date(formData.rentEndDate).toISOString()
-                            : new Date(Date.now() + 86400000 * 3).toISOString(),
-                        price: enteredPrice || 1000000,
+                        startTime: startDt.toISOString(),
+                        endTime: endDt.toISOString(),
+                        price: basePriceForContract || enteredPrice || 1000000,
                         depositAmount: Number(formData.depositAmount) || 0,
                         notes: `Hợp đồng thuê xe ${cleanPlate || 'tự lái'} - Khách: ${formData.renterName}`
                     });
                     backendContractId = beContract?.data?.id || beContract?.id || null;
+
+                    // Kích hoạt hợp đồng sang ACTIVE trên DB (DRAFT -> CONFIRMED -> ACTIVE) & tạo MonitoringSession
+                    if (backendContractId) {
+                        try {
+                            await contractService.confirm(backendContractId);
+                            await contractService.handover(backendContractId);
+                        } catch (activateErr) {
+                            console.warn('Cảnh báo kích hoạt hợp đồng sang ACTIVE trên Backend:', activateErr);
+                        }
+                    }
                 } catch (beErr) {
                     console.warn('Lỗi ghi nhận hợp đồng Backend:', beErr);
                 }
             }
 
             const contractId = `HD-${Date.now().toString().slice(-6)}`;
-            const basePriceForContract = hasCustomPriceDiff ? standardVehiclePrice : enteredPrice;
 
             const newContract = {
                 id: contractId,

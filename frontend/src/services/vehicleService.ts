@@ -359,8 +359,9 @@ class VehicleService {
           beData.forEach((beVehicle: any) => {
             const plate = (beVehicle.licensePlate || beVehicle.plate || '').trim().toUpperCase();
             if (!plate) return;
+            const normalizedBePlate = plate.replace(/\./g, '');
             const existingIdx = all.findIndex(
-              v => v.tenantId === tenantId && v.plate.trim().toUpperCase() === plate
+              v => v.tenantId === tenantId && v.plate.trim().toUpperCase().replace(/\./g, '') === normalizedBePlate
             );
             if (existingIdx >= 0) {
               const existing = all[existingIdx];
@@ -530,14 +531,17 @@ class VehicleService {
       notes: data.notes?.trim() || '',
     };
 
-    all.unshift(newVehicle);
-    this.saveStorage(all);
-
-    // Đồng bộ lên backend API nếu có phiên đăng nhập
+    // Đồng bộ lên backend API trước khi ghi localStorage nếu có phiên đăng nhập
     try {
       const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
       if (token) {
-        const vType = data.payload?.toLowerCase().includes('chỗ') ? 'CAR' : 'TRUCK';
+        const payloadLower = (data.payload || '').toLowerCase();
+        const vType =
+          payloadLower.includes('xe máy') || payloadLower.includes('mô tô') || payloadLower.includes('moto')
+            ? 'MOTORCYCLE'
+            : payloadLower.includes('chỗ') || payloadLower.includes('car')
+              ? 'CAR'
+              : 'TRUCK';
         const res = await axiosClient.post('/vehicles', {
           licensePlate: cleanPlate,
           vehicleType: vType,
@@ -549,12 +553,17 @@ class VehicleService {
         const createdId = res.data?.data?.id;
         if (createdId) {
           newVehicle.backendId = Number(createdId);
-          this.saveStorage(all);
         }
       }
     } catch (apiErr: any) {
-      console.warn('Lưu phương tiện lên backend chưa thành công:', apiErr?.response?.data?.message || apiErr);
+      if (apiErr?.response) {
+        throw new Error(apiErr.response.data?.message || 'Không thể lưu phương tiện lên hệ thống.');
+      }
+      console.warn('Backend không phản hồi, tạm lưu phương tiện cục bộ:', apiErr);
     }
+
+    all.unshift(newVehicle);
+    this.saveStorage(all);
 
     return newVehicle;
   }

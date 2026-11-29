@@ -125,7 +125,7 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
     // Tìm thiết bị theo IMEI, Serial Number hoặc biển số và áp dụng các bộ lọc.
     const filtered = devices.filter(device => {
         const matchesSearch = [device.imei, device.serial, device.vehicle]
-            .some(value => value.toLowerCase().includes(searchText));
+            .some(value => (value ?? '').toLowerCase().includes(searchText));
         return matchesSearch &&
             (type === 'ALL' || device.type === type) &&
             (status === 'ALL' || device.status === status) &&
