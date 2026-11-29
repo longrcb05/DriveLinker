@@ -148,12 +148,12 @@ export default function Analytics() {
 
   /**
    * Phương thức: handleExportExcel
-   * Mục đích: Kết xuất và tải trực tiếp file Excel định dạng .xlsx về máy tính của người dùng mà không qua trang trung gian.
+   * Mục đích: Kết xuất và tải trực tiếp file Excel định dạng chuẩn .xls về máy tính của người dùng mà không qua trang trung gian.
    * 
    * Chi tiết luồng xử lý và thuật toán:
    * 1. Luồng tải trực tiếp (Direct Export):
    *    - Kích hoạt trạng thái loading `isExporting = true` để hiển thị spinner trên nút bấm và ngăn chặn việc bấm liên tiếp.
-   *    - Tải trực tiếp file .xlsx về trình duyệt, tuyệt đối không mở modal hay giao diện xem trước HTML trung gian.
+   *    - Tải trực tiếp file Excel về trình duyệt, tuyệt đối không mở modal hay giao diện xem trước HTML trung gian.
    * 2. Bảo toàn 100% định dạng bảng tính Excel hiện tại:
    *    - Giữ nguyên cấu trúc XML/HTML bảng tính tương thích hoàn hảo với Microsoft Excel.
    *    - Giữ nguyên toàn bộ bảng màu CSS (#0284c7, #ffe4e6, #fef3c7, #d1fae5), font Segoe UI/Arial, đường viền border,
@@ -165,8 +165,9 @@ export default function Analytics() {
    *    - Mỗi sự cố có một mã riêng biệt 100%, không bị trùng lặp, đúng thứ tự và thống nhất định dạng.
    * 4. Tạo file và xuất:
    *    - Chèn mã BOM UTF-8 '\uFEFF' để Microsoft Excel hiển thị chuẩn tiếng Việt có dấu.
-   *    - MIME type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;charset=utf-8'.
-   *    - Đặt tên file xuất trực tiếp có đuôi mở rộng `.xlsx`: `BaoCao_AnToan_VanHanh_${selectedDate || 'ALL'}_${Date.now()}.xlsx`.
+   *    - MIME type: 'application/vnd.ms-excel;charset=utf-8'.
+   *    - Đặt tên file xuất trực tiếp có đuôi mở rộng chuẩn `.xls` để Microsoft Excel nhận diện và mở chính xác
+   *      cấu trúc biểu mẫu Office HTML Spreadsheet mà không bị lỗi xác thực phần mở rộng OpenXML.
    *    - Tự động kích hoạt thẻ tải và giải phóng tài nguyên URL ngay sau đó.
    */
   const handleExportExcel = () => {
@@ -379,14 +380,15 @@ export default function Analytics() {
 </html>`;
 
         // Tạo đối tượng Blob nhị phân với BOM UTF-8 '\uFEFF' để Microsoft Excel hiển thị đúng tiếng Việt có dấu
+        // Sử dụng MIME type 'application/vnd.ms-excel' và định dạng '.xls' tương thích 100% với cấu trúc Office HTML Spreadsheet
         const blob = new Blob(['\uFEFF' + excelContent], {
-          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;charset=utf-8'
+          type: 'application/vnd.ms-excel;charset=utf-8'
         });
         const url = window.URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        // Đặt tên file xuất định dạng .xlsx trực tiếp theo đúng yêu cầu
-        link.setAttribute('download', `BaoCao_AnToan_VanHanh_${selectedDate || 'ALL'}_${Date.now()}.xlsx`);
+        // Đặt tên file xuất định dạng .xls để Microsoft Excel nhận diện chính xác định dạng bảng tính
+        link.setAttribute('download', `BaoCao_AnToan_VanHanh_${selectedDate || 'ALL'}_${Date.now()}.xls`);
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -1163,7 +1165,7 @@ export default function Analytics() {
                   className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-sm active:scale-95"
                 >
                   {isExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
-                  <span>{language === 'vi' ? 'Xuất file Excel (.xlsx)' : 'Export Excel (.xlsx)'}</span>
+                  <span>{language === 'vi' ? 'Xuất file Excel (.xls)' : 'Export Excel (.xls)'}</span>
                 </button>
                 <button
                   type="button"
