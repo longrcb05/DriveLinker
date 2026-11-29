@@ -45,27 +45,46 @@ export default function ContractManagement() {
           let hasNew = false;
           beList.forEach((bc: any) => {
             const cId = `HD-${bc.id}`;
-            const exists = allContracts.some((c: any) => c.id === cId || c.backendId === bc.id);
-            if (!exists) {
+            const existingIdx = allContracts.findIndex((c: any) => c.id === cId || c.backendId === bc.id);
+            const normalizedEntry = {
+              id: cId,
+              backendId: bc.id,
+              tenantId,
+              partnerName: bc.customerName || bc.customer?.fullName || 'Khách hàng',
+              partnerPhone: bc.customerPhone || bc.customer?.phone || '',
+              carPlate: bc.licensePlate || bc.vehicle?.licensePlate || 'Xe hệ thống',
+              type: 'E_CONTRACT',
+              status: bc.status || 'DRAFT',
+              recallStatus: bc.recallStatus,
+              totalRentalAmount: bc.price || 0,
+              price: bc.price || 0,
+              value: `${Number(bc.price || 0).toLocaleString('vi-VN')} VNĐ`,
+              rentStartDate: bc.startTime ? bc.startTime.split('T')[0] : '',
+              rentEndDate: bc.endTime ? bc.endTime.split('T')[0] : '',
+              date: bc.createdAt ? new Date(bc.createdAt).toLocaleDateString('vi-VN') : '',
+              vehicle: bc.vehicle,
+              customer: bc.customer
+            };
+            if (existingIdx < 0) {
               hasNew = true;
-              allContracts.unshift({
-                id: cId,
-                backendId: bc.id,
-                tenantId,
-                partnerName: bc.customerName || bc.customer?.fullName || 'Khách hàng',
-                partnerPhone: bc.customerPhone || bc.customer?.phone || '',
-                carPlate: bc.licensePlate || bc.vehicle?.licensePlate || 'Xe hệ thống',
-                type: 'E_CONTRACT',
-                status: bc.status || 'DRAFT',
-                totalRentalAmount: bc.price || 0,
-                price: bc.price || 0,
-                value: `${Number(bc.price || 0).toLocaleString('vi-VN')} VNĐ`,
-                rentStartDate: bc.startTime ? bc.startTime.split('T')[0] : '',
-                rentEndDate: bc.endTime ? bc.endTime.split('T')[0] : '',
-                date: bc.createdAt ? new Date(bc.createdAt).toLocaleDateString('vi-VN') : '',
-                vehicle: bc.vehicle,
-                customer: bc.customer
-              });
+              allContracts.unshift(normalizedEntry);
+            } else {
+              const cur = allContracts[existingIdx];
+              if (
+                cur.status !== normalizedEntry.status ||
+                Number(cur.price || 0) !== Number(normalizedEntry.price || 0) ||
+                cur.recallStatus !== normalizedEntry.recallStatus
+              ) {
+                allContracts[existingIdx] = {
+                  ...cur,
+                  status: normalizedEntry.status,
+                  recallStatus: normalizedEntry.recallStatus ?? cur.recallStatus,
+                  price: normalizedEntry.price,
+                  totalRentalAmount: normalizedEntry.totalRentalAmount || cur.totalRentalAmount,
+                  value: normalizedEntry.value,
+                };
+                hasNew = true;
+              }
             }
           });
           if (hasNew) {

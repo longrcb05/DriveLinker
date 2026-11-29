@@ -807,30 +807,44 @@ export const syncUnifiedPlatformData = (): {
     if (hasInvoices) {
       rawInvoices.forEach((item: any, idx: number) => {
         const duration: PackageDuration =
-          item.duration === 12 || item.durationMonths === 12 || item.planKey === 'PKG_12M'
+          item.duration === 12 ||
+          item.durationMonths === 12 ||
+          item.planKey === 'PKG_12M' ||
+          String(item.billingPeriod || '').includes('12')
             ? 12
             : 6;
         const pkg = duration === 12 ? RENTAL_PACKAGES[1] : RENTAL_PACKAGES[0];
-        const tier = normalizeTier(item.tier);
+        const tier = normalizeTier(item.tier || item.plan);
+        const rawAmount = typeof item.totalAmount === 'number' ? item.totalAmount : Number(item.amount);
         const totalAmount =
-          typeof item.totalAmount === 'number' && item.totalAmount > 0
-            ? item.totalAmount
+          Number.isFinite(rawAmount) && rawAmount > 0
+            ? rawAmount
             : getPackagePrice(tier, duration);
-        const rawPaid = Math.max(0, Number(item.paidAmount) || 0);
-        const paidAmount = Math.min(totalAmount, rawPaid);
-        const rawStart = item.startDate || addDays(today, -30);
+        const rawPaid =
+          typeof item.paidAmount === 'number'
+            ? Number(item.paidAmount)
+            : item.status === 'PAID'
+              ? totalAmount
+              : 0;
+        const paidAmount = Math.min(totalAmount, Math.max(0, rawPaid));
+        const rawStart =
+          item.startDate ||
+          (typeof item.createdAt === 'string' ? item.createdAt.slice(0, 10) : addDays(today, -30));
         const start =
           item.invoiceCode === 'HD-DV-202611-02' ? '2026-05-30' : rawStart;
         const end = calculateExactEndDate(start, duration);
-        const code = String(item.tenantCode || `DN${idx + 1}`).toUpperCase();
-        const tid = String(item.tenantId || code);
+        const code = String(item.tenantCode || item.companyCode || `DN${idx + 1}`).toUpperCase();
+        const resolvedTenantId =
+          item.tenantId ||
+          (code === 'CTA2026' ? 'COMPANY_A' : code === 'CTB2026' ? 'COMPANY_B' : code === 'CTC2026' ? 'COMPANY_C' : undefined);
+        const tid = String(resolvedTenantId || code);
         const isAdvanceForNextCycle = Boolean(item.isAdvanceForNextCycle);
 
         const normalizedInv: BillingInvoice = {
-          id: item.id || `inv-${idx + 1}`,
+          id: String(item.id || `inv-${idx + 1}`),
           invoiceCode: item.invoiceCode || `INV-2026-${String(idx + 1).padStart(3, '0')}`,
           tenantId: tid,
-          tenantName: item.tenantName || `Doanh nghiệp ${code}`,
+          tenantName: item.tenantName || item.organizationName || `Doanh nghiệp ${code}`,
           tenantCode: code,
           tier,
           tierName: item.tierName || SERVICE_TIERS[tier].label,
@@ -846,11 +860,12 @@ export const syncUnifiedPlatformData = (): {
           isAdvanceForNextCycle,
           startDate: start,
           endDate: end,
-          dueDate: item.dueDate || addDays(start, 7),
+          dueDate:
+            (typeof item.dueDate === 'string' ? item.dueDate.slice(0, 10) : '') || addDays(start, 7),
           paymentMethod: item.paymentMethod === 'INVOICE' ? 'INVOICE' : 'BANK_TRANSFER',
           proofImage: item.proofImage || undefined,
           note: item.note,
-          updatedAt: item.updatedAt || fallbackIso,
+          updatedAt: item.updatedAt || item.paidAt || item.createdAt || fallbackIso,
         };
 
         normalizedInvoices.push(normalizedInv);
@@ -1264,10 +1279,11 @@ export const settleTenantRemainingBalance = (tenantId: string): boolean => {
 
     if (latestInv) {
       coreAdminService.settleInvoice({
-        invoiceId: latestInv.id,
+        invoiceId: /^\d+$/.test(String(latestInv.id)) ? latestInv.id : undefined,
+        invoiceCode: latestInv.invoiceCode,
         amount: Math.max(0, (latestInv.totalAmount || 0) - (latestInv.paidAmount || 0)),
         paymentNote: `Quyết toán công nợ cho doanh nghiệp ${targetTenant.name}`
-      }).catch(() => {});
+      } as any).catch(() => {});
     }
 
     commitUnifiedPlatformData(nextTenants, nextInvoices);
@@ -2559,7 +2575,8 @@ export const AdminBillingManagement: React.FC = () => {
     persistAll(nextInvoices, nextTenants);
     try {
       coreAdminService.settleInvoice({
-        invoiceId: inv.id,
+        invoiceId: /^\d+$/.test(String(inv.id)) ? inv.id : undefined,
+        invoiceCode: inv.invoiceCode,
         amount: Math.max(0, (inv.totalAmount || 0) - (inv.paidAmount || 0)),
         paymentNote: `Xác nhận thu đủ ${inv.invoiceCode} từ ${inv.tenantName}`
       }).catch(() => {});
@@ -2688,7 +2705,8 @@ export const AdminBillingManagement: React.FC = () => {
     persistAll(nextInvoices, nextTenants);
     try {
       coreAdminService.settleInvoice({
-        invoiceId: partialTopUpInv.id,
+        invoiceId: /^\d+$/.test(String(partialTopUpInv.id)) ? partialTopUpInv.id : undefined,
+        invoiceCode: partialTopUpInv.invoiceCode,
         amount: addPaid,
         paymentNote: `Thu thêm ${formatVND(addPaid)} cho ${partialTopUpInv.tenantName} (${partialTopUpInv.invoiceCode})`
       }).catch(() => {});

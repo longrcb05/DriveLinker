@@ -97,7 +97,7 @@ export const coreAdminService = {
     return res.data;
   },
 
-  settleInvoice: async (data: { invoiceId: string | number; amount: number; paymentNote?: string }) => {
+  settleInvoice: async (data: { invoiceId?: string | number; invoiceCode?: string; amount: number; paymentNote?: string }) => {
     const res = await axiosClient.post('/core/billing/settle', data);
     return res.data;
   },

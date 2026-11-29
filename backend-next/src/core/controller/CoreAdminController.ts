@@ -16,8 +16,8 @@ export class CoreAdminController {
       const { username, password } = body;
       const result = await CoreAdminService.login(username, password);
       return ApiResponse.success(result);
-    } catch (error: any) {
-      return ApiResponse.error(error?.message || 'Đăng nhập Core Admin thất bại.', 401);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Đăng nhập Core Admin thất bại.');
     }
   }
 

@@ -86,8 +86,15 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
         const res = await coreAdminService.getAccounts();
         const fetched = res?.data || res;
         if (Array.isArray(fetched) && fetched.length > 0) {
-          setAccounts(fetched);
-          saveAdminAccounts(fetched as AdminAccount[]);
+          const normalized = fetched.map((a: any) => ({
+            ...a,
+            id: String(a.id),
+            password: a.password || '',
+            phone: a.phone || '',
+            isLocked: typeof a.isLocked === 'boolean' ? a.isLocked : a.status === 'LOCKED',
+          }));
+          setAccounts(normalized);
+          saveAdminAccounts(normalized as AdminAccount[]);
         }
       } catch {
         // fallback to local
@@ -115,7 +122,7 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
         account.username,
         account.email,
         account.phone || ''
-      ].some((value) => value.toLocaleLowerCase('vi').includes(query));
+      ].some((value) => (value ?? '').toLocaleLowerCase('vi').includes(query));
 
       return (
         matchesQuery &&
@@ -151,8 +158,8 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
       setError('Username chỉ được chứa chữ không dấu, số, dấu chấm, gạch dưới hoặc gạch ngang.');
       return;
     }
-    if (form.password.length < 6) {
-      setError('Mật khẩu phải có ít nhất 6 ký tự.');
+    if (form.password.length < 8) {
+      setError('Mật khẩu phải có ít nhất 8 ký tự.');
       return;
     }
     if (accounts.some((item) => item.username.toLowerCase() === username || item.email.toLowerCase() === form.email.trim().toLowerCase())) {
@@ -174,15 +181,23 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
     };
 
     try {
-      await coreAdminService.createAccount({
+      const createdRes = await coreAdminService.createAccount({
         username,
         password: form.password,
         fullName: form.fullName.trim(),
         email: form.email.trim(),
         role: form.role
       });
-    } catch {
-      // fallback
+      const createdData = createdRes?.data || createdRes;
+      if (createdData?.id) {
+        account.id = String(createdData.id);
+      }
+    } catch (apiErr: any) {
+      if (apiErr?.response) {
+        setError(apiErr.response.data?.message || 'Không thể tạo tài khoản trên hệ thống.');
+        return;
+      }
+      // fallback khi mất mạng
     }
 
     if (commit([...accounts, account], 'Đã thêm tài khoản ' + username + '.')) {
@@ -212,9 +227,14 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
     if (!window.confirm(`${nextLocked ? 'Khóa' : 'Mở khóa'} tài khoản ${account.username}?`)) return;
 
     try {
-      await coreAdminService.toggleAccountLock(account.id || account.username);
-    } catch {
-      // fallback
+      if (/^\d+$/.test(String(account.id))) {
+        await coreAdminService.toggleAccountLock(account.id, nextLocked ? 'LOCKED' : 'ACTIVE');
+      }
+    } catch (apiErr: any) {
+      if (apiErr?.response) {
+        setError(apiErr.response.data?.message || 'Không thể cập nhật trạng thái tài khoản trên hệ thống.');
+        return;
+      }
     }
 
     const nextAccounts = accounts.map((item) =>
