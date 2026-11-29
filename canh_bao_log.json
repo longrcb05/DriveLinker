@@ -2038,5 +2038,325 @@
     "score": 100,
     "reason": "NGU GAT (1.5s)",
     "consumed": false
+  },
+  {
+    "timestamp": 1795954219.207,
+    "datetime": "29/11/2026 19:10:19",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795954220.705,
+    "datetime": "29/11/2026 19:10:20",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "NGAP SAU (3.0s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795954222.083,
+    "datetime": "29/11/2026 19:10:22",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795954234.455,
+    "datetime": "29/11/2026 19:10:34",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795955975.066,
+    "datetime": "29/11/2026 19:39:35",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795955976.562,
+    "datetime": "29/11/2026 19:39:36",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "NGAP SAU (3.0s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795955982.3,
+    "datetime": "29/11/2026 19:39:42",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.50s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795955985.138,
+    "datetime": "29/11/2026 19:39:45",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.55s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795955988.567,
+    "datetime": "29/11/2026 19:39:48",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795955994.563,
+    "datetime": "29/11/2026 19:39:54",
+    "type": "RED",
+    "score": 100,
+    "reason": "GUC DAU (NHAM MAT) (0.7s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795955994.728,
+    "datetime": "29/11/2026 19:39:54",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795956000.635,
+    "datetime": "29/11/2026 19:40:00",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795960476.393,
+    "datetime": "29/11/2026 20:54:36",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.45s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795960481.249,
+    "datetime": "29/11/2026 20:54:41",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.89s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795960488.587,
+    "datetime": "29/11/2026 20:54:48",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.93s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795960494.241,
+    "datetime": "29/11/2026 20:54:54",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795960494.943,
+    "datetime": "29/11/2026 20:54:54",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.70s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795960494.943,
+    "datetime": "29/11/2026 20:54:54",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "CANH BAO CAM (DAT 5 LAN VANG/10P)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795960521.61,
+    "datetime": "29/11/2026 20:55:21",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.62s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795960533.95,
+    "datetime": "29/11/2026 20:55:33",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795960535.45,
+    "datetime": "29/11/2026 20:55:35",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "NGAP SAU (3.0s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795960546.497,
+    "datetime": "29/11/2026 20:55:46",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (1.30s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795960548.67,
+    "datetime": "29/11/2026 20:55:48",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.63s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795960551.755,
+    "datetime": "29/11/2026 20:55:51",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.35s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795960553.931,
+    "datetime": "29/11/2026 20:55:53",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.54s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795960570.247,
+    "datetime": "29/11/2026 20:56:10",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.62s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795960570.247,
+    "datetime": "29/11/2026 20:56:10",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "CANH BAO CAM (DAT 5 LAN VANG/10P)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795961300.031,
+    "datetime": "29/11/2026 21:08:20",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.76s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795961301.385,
+    "datetime": "29/11/2026 21:08:21",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.32s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795961302.905,
+    "datetime": "29/11/2026 21:08:22",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.48s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795961309.261,
+    "datetime": "29/11/2026 21:08:29",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "NGAP NHE (1.5s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795961507.399,
+    "datetime": "29/11/2026 21:11:47",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.59s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795961507.399,
+    "datetime": "29/11/2026 21:11:47",
+    "type": "ORANGE",
+    "score": 80,
+    "reason": "CANH BAO CAM (DAT 5 LAN VANG/10P)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795962128.293,
+    "datetime": "29/11/2026 21:22:08",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.42s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795962131.708,
+    "datetime": "29/11/2026 21:22:11",
+    "type": "RED",
+    "score": 100,
+    "reason": "GUC DAU (NHAM MAT) (0.7s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795962132.424,
+    "datetime": "29/11/2026 21:22:12",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.59s)",
+    "consumed": true
+  },
+  {
+    "timestamp": 1795962134.907,
+    "datetime": "29/11/2026 21:22:14",
+    "type": "RED",
+    "score": 100,
+    "reason": "GUC DAU (NHAM MAT) (0.7s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795962135.71,
+    "datetime": "29/11/2026 21:22:15",
+    "type": "RED",
+    "score": 100,
+    "reason": "NGU GAT (1.5s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795962140.56,
+    "datetime": "29/11/2026 21:22:20",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.51s)",
+    "consumed": false
+  },
+  {
+    "timestamp": 1795962189.32,
+    "datetime": "29/11/2026 21:23:09",
+    "type": "YELLOW",
+    "score": 60,
+    "reason": "CHOP MAT CHAM (0.44s)",
+    "consumed": false
   }
 ]

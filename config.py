@@ -19,7 +19,7 @@ class Config:
     MIN_FACE_CONFIDENCE = 0.70       # Chỉ chấp nhận khuôn mặt có độ tin cậy từ 70% trở lên
     MIN_LANDMARK_CONFIDENCE = 0.70   # Ngưỡng tin cậy tối thiểu 70% nếu mô hình landmarks hỗ trợ
     FACE_MISSING_TIME = 2.0          # Không thấy khuôn mặt liên tục 2 giây thì báo mất khuôn mặt
-    CAMERA_TIMEOUT = 3.0            # Camera không cung cấp hình ảnh hợp lệ trong 3 giây thì báo lỗi
+    CAMERA_TIMEOUT = 10.0           # Camera không cung cấp hình ảnh hợp lệ trong 10 giây thì mới báo lỗi (chống drop frame khi CPU cao)
 
 
     # ==========================================================

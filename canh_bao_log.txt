@@ -333,3 +333,55 @@
 [28/11/2026 21:40:33] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
 [28/11/2026 21:40:34] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
 [28/11/2026 21:40:39] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[29/11/2026 19:10:19] [CANH BAO VANG] Diem: 60/100 | Ly do: NGAP NHE (1.5s)
+[29/11/2026 19:10:20] [CANH BAO CAM] Diem: 80/100 | Ly do: NGAP SAU (3.0s)
+[29/11/2026 19:10:22] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[29/11/2026 19:10:25] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[29/11/2026 19:10:29] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[29/11/2026 19:10:34] [CANH BAO VANG] Diem: 60/100 | Ly do: NGAP NHE (1.5s)
+[29/11/2026 19:39:35] [CANH BAO VANG] Diem: 60/100 | Ly do: NGAP NHE (1.5s)
+[29/11/2026 19:39:36] [CANH BAO CAM] Diem: 80/100 | Ly do: NGAP SAU (3.0s)
+[29/11/2026 19:39:41] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[29/11/2026 19:39:41] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[29/11/2026 19:39:42] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.50s)
+[29/11/2026 19:39:45] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.55s)
+[29/11/2026 19:39:48] [CANH BAO VANG] Diem: 60/100 | Ly do: NGAP NHE (1.5s)
+[29/11/2026 19:39:54] [CANH BAO DO] Diem: 100/100 | Ly do: GUC DAU (NHAM MAT) (0.7s)
+[29/11/2026 19:39:54] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[29/11/2026 19:39:59] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[29/11/2026 19:40:00] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[29/11/2026 20:54:36] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.45s)
+[29/11/2026 20:54:41] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.89s)
+[29/11/2026 20:54:48] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.93s)
+[29/11/2026 20:54:54] [CANH BAO VANG] Diem: 60/100 | Ly do: NGAP NHE (1.5s)
+[29/11/2026 20:54:54] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.70s)
+[29/11/2026 20:54:54] [CANH BAO CAM] Diem: 80/100 | Ly do: CANH BAO CAM (DAT 5 LAN VANG/10P)
+[29/11/2026 20:54:54] [HE THONG] Đạt 5 mức cảnh báo vàng hoặc hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[29/11/2026 20:55:21] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.62s)
+[29/11/2026 20:55:33] [CANH BAO VANG] Diem: 60/100 | Ly do: NGAP NHE (1.5s)
+[29/11/2026 20:55:35] [CANH BAO CAM] Diem: 80/100 | Ly do: NGAP SAU (3.0s)
+[29/11/2026 20:55:39] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[29/11/2026 20:55:39] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[29/11/2026 20:55:46] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (1.30s)
+[29/11/2026 20:55:48] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.63s)
+[29/11/2026 20:55:51] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.35s)
+[29/11/2026 20:55:53] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.54s)
+[29/11/2026 20:56:10] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.62s)
+[29/11/2026 20:56:10] [CANH BAO CAM] Diem: 80/100 | Ly do: CANH BAO CAM (DAT 5 LAN VANG/10P)
+[29/11/2026 20:56:10] [HE THONG] Đạt 5 mức cảnh báo vàng hoặc hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[29/11/2026 21:08:20] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.76s)
+[29/11/2026 21:08:21] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.32s)
+[29/11/2026 21:08:22] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.48s)
+[29/11/2026 21:08:29] [CANH BAO VANG] Diem: 60/100 | Ly do: NGAP NHE (1.5s)
+[29/11/2026 21:11:47] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.59s)
+[29/11/2026 21:11:47] [CANH BAO CAM] Diem: 80/100 | Ly do: CANH BAO CAM (DAT 5 LAN VANG/10P)
+[29/11/2026 21:11:47] [HE THONG] Đạt 5 mức cảnh báo vàng hoặc hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[29/11/2026 21:22:08] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.42s)
+[29/11/2026 21:22:11] [CANH BAO DO] Diem: 100/100 | Ly do: GUC DAU (NHAM MAT) (0.7s)
+[29/11/2026 21:22:12] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.59s)
+[29/11/2026 21:22:14] [CANH BAO DO] Diem: 100/100 | Ly do: GUC DAU (NHAM MAT) (0.7s)
+[29/11/2026 21:22:14] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[29/11/2026 21:22:15] [CANH BAO DO] Diem: 100/100 | Ly do: NGU GAT (1.5s)
+[29/11/2026 21:22:20] [HE THONG] Hoàn tất Cảnh Báo Cam/Đỏ -> RESET biến đếm cảnh báo vàng về 0.
+[29/11/2026 21:22:20] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.51s)
+[29/11/2026 21:23:09] [CANH BAO VANG] Diem: 60/100 | Ly do: CHOP MAT CHAM (0.44s)

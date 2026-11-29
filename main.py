@@ -73,11 +73,15 @@ class SmoothBox:
 def format_vietnamese_label(text_or_reason, status=None, conf=None):
     """
     Chuyển đổi nhãn vi phạm/trạng thái sang tiếng Việt có dấu chuẩn xác,
-    loại bỏ hoàn toàn tiền tố trước dấu hai chấm (như DANGER:, ORANGE:, VANG:, DO:, Driver:).
+    loại bỏ hoàn toàn tiền tố trước dấu hai chấm (như DANGER:, ORANGE:, VANG:, DO:, Driver:)
+    và loại bỏ chỉ số phần trăm (chỉ giữ lại tên trạng thái gọn gàng).
     """
+    import re
     raw = str(text_or_reason or "").strip()
     if ":" in raw:
         raw = raw.split(":", 1)[1].strip()
+    # Loại bỏ chỉ số phần trăm nếu có (ví dụ: 81%, 95%)
+    raw = re.sub(r'\s*\d+%\s*', '', raw).strip()
     r = raw.upper()
 
     label_vn = ""
@@ -108,9 +112,6 @@ def format_vietnamese_label(text_or_reason, status=None, conf=None):
     else:
         label_vn = raw if raw else "Tỉnh táo"
 
-    if conf is not None:
-        label_vn = f"{label_vn} {int(conf * 100)}%"
-
     return label_vn
 
 
@@ -120,64 +121,96 @@ def draw_smart_face_box(img, box, label, color=(0, 255, 0), corner_len=18, thick
     - Bo 4 góc vuông (corner brackets) tinh tế, không che khuất khuôn mặt
     - Huy hiệu nhãn (badge) nền sẫm hiển thị trạng thái bằng tiếng Việt có dấu, không có tiền tố ":"
     """
-    if box is None:
-        return
-    x1, y1, x2, y2 = box
-    w, h = x2 - x1, y2 - y1
-    if w <= 10 or h <= 10:
-        return
+    try:
+        if box is None:
+            return
+        ih, iw = img.shape[:2]
+        x1, y1, x2, y2 = [int(v) for v in box]
+        # Clamp tọa độ trong biên ảnh để tránh crash ROI
+        x1 = max(0, min(iw - 1, x1))
+        x2 = max(0, min(iw, x2))
+        y1 = max(0, min(ih - 1, y1))
+        y2 = max(0, min(ih, y2))
+        w, h = x2 - x1, y2 - y1
+        if w <= 10 or h <= 10:
+            return
 
-    # 1. Đường viền mỏng bao quanh
-    cv2.rectangle(img, (x1, y1), (x2, y2), color, 1, cv2.LINE_AA)
+        # 1. Đường viền mỏng bao quanh
+        cv2.rectangle(img, (x1, y1), (x2, y2), color, 1, cv2.LINE_AA)
 
-    # 2. 4 góc công nghệ cao (HUD corner brackets)
-    cl = min(corner_len, max(6, w // 4), max(6, h // 4))
-    # Góc trên - trái
-    cv2.line(img, (x1, y1), (x1 + cl, y1), color, thickness + 1)
-    cv2.line(img, (x1, y1), (x1, y1 + cl), color, thickness + 1)
-    # Góc trên - phải
-    cv2.line(img, (x2, y1), (x2 - cl, y1), color, thickness + 1)
-    cv2.line(img, (x2, y1), (x2, y1 + cl), color, thickness + 1)
-    # Góc dưới - trái
-    cv2.line(img, (x1, y2), (x1 + cl, y2), color, thickness + 1)
-    cv2.line(img, (x1, y2), (x1, y2 - cl), color, thickness + 1)
-    # Góc dưới - phải
-    cv2.line(img, (x2, y2), (x2 - cl, y2), color, thickness + 1)
-    cv2.line(img, (x2, y2), (x2, y2 - cl), color, thickness + 1)
+        # 2. 4 góc công nghệ cao (HUD corner brackets)
+        cl = min(corner_len, max(6, w // 4), max(6, h // 4))
+        # Góc trên - trái
+        cv2.line(img, (x1, y1), (x1 + cl, y1), color, thickness + 1)
+        cv2.line(img, (x1, y1), (x1, y1 + cl), color, thickness + 1)
+        # Góc trên - phải
+        cv2.line(img, (x2, y1), (x2 - cl, y1), color, thickness + 1)
+        cv2.line(img, (x2, y1), (x2, y1 + cl), color, thickness + 1)
+        # Góc dưới - trái
+        cv2.line(img, (x1, y2), (x1 + cl, y2), color, thickness + 1)
+        cv2.line(img, (x1, y2), (x1, y2 - cl), color, thickness + 1)
+        # Góc dưới - phải
+        cv2.line(img, (x2, y2), (x2 - cl, y2), color, thickness + 1)
+        cv2.line(img, (x2, y2), (x2, y2 - cl), color, thickness + 1)
 
-    # 3. Badge nhãn trạng thái trên đầu khung (tiếng Việt có dấu, loại bỏ tiền tố ":")
-    if label:
-        clean_label = format_vietnamese_label(label)
-        if HAS_PIL and VIETNAMESE_FONT is not None:
-            bbox = VIETNAMESE_FONT.getbbox(clean_label)
-            tw = bbox[2] - bbox[0]
-            th = bbox[3] - bbox[1]
-            badge_h = max(th + 8, 22)
-            badge_y1 = max(0, y1 - badge_h)
-            badge_y2 = y1
-            badge_x2 = min(img.shape[1], x1 + tw + 16)
+        # 3. Badge nhãn trạng thái trên đầu khung (tiếng Việt có dấu, loại bỏ tiền tố ":")
+        if label:
+            clean_label = format_vietnamese_label(label)
+            if HAS_PIL and VIETNAMESE_FONT is not None:
+                try:
+                    bbox_txt = VIETNAMESE_FONT.getbbox(clean_label)
+                    tw = bbox_txt[2] - bbox_txt[0]
+                    th = bbox_txt[3] - bbox_txt[1]
+                    badge_h = max(th + 8, 22)
 
-            cv2.rectangle(img, (x1, badge_y1), (badge_x2, badge_y2), (20, 20, 20), -1)
-            cv2.rectangle(img, (x1, badge_y1), (badge_x2, badge_y2), color, 1)
+                    # Nếu khuôn mặt sát đỉnh màn hình → vẽ badge BÊN TRONG khung (phía dưới y1)
+                    if y1 < badge_h:
+                        badge_y1 = y1
+                        badge_y2 = min(ih, y1 + badge_h)
+                    else:
+                        badge_y1 = y1 - badge_h
+                        badge_y2 = y1
 
-            roi_w = badge_x2 - x1
-            roi_h = badge_y2 - badge_y1
-            if roi_w > 0 and roi_h > 0:
-                badge_roi = img[badge_y1:badge_y2, x1:badge_x2]
-                pil_img = Image.fromarray(cv2.cvtColor(badge_roi, cv2.COLOR_BGR2RGB))
-                draw = ImageDraw.Draw(pil_img)
-                draw.text((8, (roi_h - th) // 2 - 1), clean_label, font=VIETNAMESE_FONT, fill=(255, 255, 255))
-                img[badge_y1:badge_y2, x1:badge_x2] = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
-        else:
-            font = cv2.FONT_HERSHEY_SIMPLEX
-            font_scale = 0.5
-            (tw, th), baseline = cv2.getTextSize(clean_label, font, font_scale, 1)
-            badge_y1 = max(0, y1 - th - 8)
-            badge_y2 = y1
-            badge_x2 = min(img.shape[1], x1 + tw + 12)
-            cv2.rectangle(img, (x1, badge_y1), (badge_x2, badge_y2), (20, 20, 20), -1)
-            cv2.rectangle(img, (x1, badge_y1), (badge_x2, badge_y2), color, 1)
-            cv2.putText(img, clean_label, (x1 + 6, badge_y2 - 5), font, font_scale, (255, 255, 255), 1, cv2.LINE_AA)
+                    badge_x1 = x1
+                    badge_x2 = min(iw, x1 + tw + 16)
+
+                    roi_w = badge_x2 - badge_x1
+                    roi_h = badge_y2 - badge_y1
+                    if roi_w > 0 and roi_h > 0:
+                        cv2.rectangle(img, (badge_x1, badge_y1), (badge_x2, badge_y2), (20, 20, 20), -1)
+                        cv2.rectangle(img, (badge_x1, badge_y1), (badge_x2, badge_y2), color, 1)
+                        badge_roi = img[badge_y1:badge_y2, badge_x1:badge_x2].copy()
+                        pil_img = Image.fromarray(cv2.cvtColor(badge_roi, cv2.COLOR_BGR2RGB))
+                        draw_pil = ImageDraw.Draw(pil_img)
+                        draw_pil.text((8, max(0, (roi_h - th) // 2 - 1)), clean_label, font=VIETNAMESE_FONT, fill=(255, 255, 255))
+                        result_roi = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+                        if result_roi.shape[:2] == (roi_h, roi_w):
+                            img[badge_y1:badge_y2, badge_x1:badge_x2] = result_roi
+                except Exception:
+                    # Fallback: vẽ bằng OpenCV nếu PIL lỗi
+                    cv2.putText(img, clean_label, (x1 + 4, max(14, y1 - 6)),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 1, cv2.LINE_AA)
+            else:
+                font = cv2.FONT_HERSHEY_SIMPLEX
+                font_scale = 0.5
+                (tw, th), baseline = cv2.getTextSize(clean_label, font, font_scale, 1)
+                badge_h = th + 8
+                if y1 < badge_h:
+                    badge_y1 = y1
+                    badge_y2 = min(ih, y1 + badge_h)
+                else:
+                    badge_y1 = y1 - badge_h
+                    badge_y2 = y1
+                badge_x2 = min(iw, x1 + tw + 12)
+                roi_w = badge_x2 - x1
+                roi_h = badge_y2 - badge_y1
+                if roi_w > 0 and roi_h > 0:
+                    cv2.rectangle(img, (x1, badge_y1), (badge_x2, badge_y2), (20, 20, 20), -1)
+                    cv2.rectangle(img, (x1, badge_y1), (badge_x2, badge_y2), color, 1)
+                    cv2.putText(img, clean_label, (x1 + 6, badge_y2 - 5), font, font_scale, (255, 255, 255), 1, cv2.LINE_AA)
+    except Exception as e:
+        # Không bao giờ để lỗi vẽ khung phá vỡ vòng lặp camera
+        print(f"⚠️ [draw_smart_face_box] Lỗi vẽ khung (bỏ qua): {e}")
 
 
 def _chup_anh_bang_chung(frame, reason_text, warning_level, timestamp_str, display_time, face_box=None, box_label=None):
@@ -348,17 +381,21 @@ if __name__ == "__main__":
             now_mono = time.monotonic()
 
             if not ret:
-                # Bug I-11: Đo timeout camera bằng thời gian thực tế time.monotonic()
-                if now_mono - last_valid_frame_monotonic >= Config.CAMERA_TIMEOUT:
-                    print(f"❌ Camera mất tín hiệu quá {Config.CAMERA_TIMEOUT}s, dừng chương trình.")
+                # Đo timeout camera bằng thời gian thực tế time.monotonic()
+                dropped_duration = now_mono - last_valid_frame_monotonic
+                timeout_limit = getattr(Config, 'CAMERA_TIMEOUT', 10.0)
+                if dropped_duration >= timeout_limit:
+                    print(f"❌ Camera mất tín hiệu quá {timeout_limit:.1f}s, dừng chương trình.")
                     break
+                # Chờ nhẹ 50ms nhả CPU để driver camera kịp hồi phục tín hiệu
+                time.sleep(0.05)
                 continue
             last_valid_frame_monotonic = now_mono
 
             # Bug I-20: Tách riêng display_frame để vẽ UI, giữ frame gốc cho MediaPipe/YOLO
             display_frame = frame.copy()
 
-            # 1. Pipeline YOLO: Nhận diện phân loại với ngưỡng tin cậy và giới hạn 1 đối tượng tốt nhất
+            # 1. Pipeline YOLO: Nhan dien phan loai voi nguong tin cay va gioi han 1 doi tuong tot nhat
             yolo_conf_thresh = getattr(Config, 'YOLO_CONF_THRESHOLD', 0.45)
             results = model(frame, conf=yolo_conf_thresh, max_det=1, verbose=False)
             best_yolo_box, best_yolo_label, best_yolo_conf = None, None, 0.0
@@ -653,18 +690,21 @@ if __name__ == "__main__":
                 timestamp_str = time.strftime("%Y%m%d_%H%M%S")
                 display_time  = time.strftime("%d/%m/%Y %H:%M:%S")
                 box_vn = format_vietnamese_label(v_reason, v_level)
-                img_path = _chup_anh_bang_chung(
-                    frame         = target_frame,
-                    reason_text   = v_reason,
-                    warning_level = v_level,
-                    timestamp_str = timestamp_str,
-                    display_time  = display_time,
-                    face_box      = target_box,
-                    box_label     = box_vn
-                )
-                last_evidence_reason = v_reason
-                last_evidence_time   = current_loop_time
-                print(f"📸 [KẾT THÚC VI PHẠM] ĐÃ CHỤP ẢNH BẰNG CHỨNG [{v_level}] [{v_reason}]: {img_path}")
+                try:
+                    img_path = _chup_anh_bang_chung(
+                        frame         = target_frame,
+                        reason_text   = v_reason,
+                        warning_level = v_level,
+                        timestamp_str = timestamp_str,
+                        display_time  = display_time,
+                        face_box      = target_box,
+                        box_label     = box_vn
+                    )
+                    last_evidence_reason = v_reason
+                    last_evidence_time   = current_loop_time
+                    print(f"📸 [KẾT THÚC VI PHẠM] ĐÃ CHỤP ẢNH BẰNG CHỨNG [{v_level}] [{v_reason}]: {img_path}")
+                except Exception as e_chup:
+                    print(f"⚠️ [CHỤP ẢNH] Lỗi chụp bằng chứng vi phạm (bỏ qua, camera tiếp tục): {e_chup}")
 
             # Dự phòng khẩn cấp: Nếu vừa chuyển cấp lên Danger (ngủ gật >= 1.5s chưa kịp mở mắt)
             # chụp ngay 1 ảnh bằng chứng tức thời tại mốc 1.5s
@@ -680,18 +720,21 @@ if __name__ == "__main__":
                 target_frame = best_eye_frame if best_eye_frame is not None else display_frame
                 target_box = best_eye_box if best_eye_box is not None else smoothed_face_box
                 box_vn = format_vietnamese_label(violation_reason, status)
-                img_path = _chup_anh_bang_chung(
-                    frame         = target_frame,
-                    reason_text   = violation_reason,
-                    warning_level = status,
-                    timestamp_str = timestamp_str,
-                    display_time  = display_time,
-                    face_box      = target_box,
-                    box_label     = box_vn
-                )
-                last_evidence_reason = violation_reason
-                last_evidence_time   = current_loop_time
-                print(f"📸 [KHẨN CẤP 1.5S] ĐÃ CHỤP ẢNH BẰNG CHỨNG [{status}] [{violation_reason}]: {img_path}")
+                try:
+                    img_path = _chup_anh_bang_chung(
+                        frame         = target_frame,
+                        reason_text   = violation_reason,
+                        warning_level = status,
+                        timestamp_str = timestamp_str,
+                        display_time  = display_time,
+                        face_box      = target_box,
+                        box_label     = box_vn
+                    )
+                    last_evidence_reason = violation_reason
+                    last_evidence_time   = current_loop_time
+                    print(f"📸 [KHẨN CẤP 1.5S] ĐÃ CHỤP ẢNH BẰNG CHỨNG [{status}] [{violation_reason}]: {img_path}")
+                except Exception as e_chup2:
+                    print(f"⚠️ [CHỤP ẢNH] Lỗi chụp bằng chứng khẩn cấp (bỏ qua, camera tiếp tục): {e_chup2}")
 
             # Đặt lại bộ đệm khung hình đỉnh điểm khi tài xế đã kết thúc hành vi
             if not fatigue_manager.is_eye_closed:
@@ -711,9 +754,9 @@ if __name__ == "__main__":
             prev_status = status
 
             # 4. Vẽ khung nhận diện khuôn mặt và bảng thông tin trong suốt lên display_frame
-            # Nhãn trạng thái hiển thị trên khung khuôn mặt tiếng Việt có dấu, không có tiền tố ":"
+            # Nhãn trạng thái hiển thị trên khung khuôn mặt tiếng Việt có dấu (gọn gàng, không có tiền tố và không có %)
             if best_yolo_label and best_yolo_conf >= yolo_conf_thresh:
-                box_label = format_vietnamese_label(best_yolo_label, conf=best_yolo_conf)
+                box_label = format_vietnamese_label(best_yolo_label)
             else:
                 box_label = format_vietnamese_label(violation_reason or status, status=status)
 
@@ -749,9 +792,15 @@ if __name__ == "__main__":
             
             cv2.imshow("DriveLinker Edge AI", display_frame)
 
-            # tắt hệ thống dứt điểm qua Q/ESC hoặc bấm nút X trên cửa sổ
+
+            # Tắt hệ thống dứt điểm qua phím Q, ESC hoặc bấm nút X trên cửa sổ (không tắt nhầm khi minimize)
             key = cv2.waitKey(1) & 0xFF
-            if key == ord('q') or key == ord('Q') or key == 27 or cv2.getWindowProperty("DriveLinker Edge AI", cv2.WND_PROP_VISIBLE) == 0:
+            if key == ord('q') or key == ord('Q') or key == 27:
+                break
+            try:
+                # Khi người dùng bấm nút X đóng cửa sổ, hàm này ném cv2.error (tránh ngắt nhầm khi chỉ thu nhỏ cửa sổ)
+                cv2.getWindowProperty("DriveLinker Edge AI", cv2.WND_PROP_AUTOSIZE)
+            except cv2.error:
                 break
 
     finally:
