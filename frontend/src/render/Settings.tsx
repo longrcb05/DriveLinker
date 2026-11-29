@@ -23,6 +23,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useLanguage } from '../context/LanguageContext';
+import tenantService from '../api/tenantService';
 import { recordAdminAction } from './admin/adminAudit';
 import {
   Key,
@@ -499,6 +500,16 @@ export default function Settings() {
     );
     localStorage.setItem('sys_tenants', JSON.stringify(updatedTenants));
     localStorage.setItem('tenantCode', normalizedCode);
+
+    // Đồng bộ mã bảo mật lên backend nếu có token
+    try {
+      const token = localStorage.getItem('token');
+      if (token) {
+        tenantService.updateCompanyCode(normalizedCode).catch(() => {});
+      }
+    } catch {
+      // Offline fallback
+    }
 
     logActivity('Đổi mã doanh nghiệp', `Mã mới: ${normalizedCode}`);
 

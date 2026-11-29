@@ -19,6 +19,7 @@ import {
   syncUnifiedPlatformData,
   PLATFORM_SYNC_EVENT
 } from './AdminBillingManagement';
+import coreAdminService from '../../api/coreAdminService';
 
 // Danh sách ảnh ô tô cho thuê độ phân giải cao (tự động chuyển ảnh kế tiếp nếu lỗi mạng)
 const CAR_RENTAL_IMAGES = [
@@ -58,13 +59,45 @@ export default function AdminLogin() {
   };
 
   // Đối chiếu tài khoản mẫu, từ chối tài khoản bị khóa, đồng bộ dữ liệu nền tảng và lưu thông tin phiên khi đăng nhập.
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isLoading) return;
 
     setIsLoading(true);
     setError('');
 
+    const cleanUsername = username.trim();
+
+    // 1. Thử xác thực trực tiếp với Backend API Core Admin
+    try {
+      const beRes = await coreAdminService.login(cleanUsername, password);
+      const data = beRes?.data || beRes;
+      if (data && (data.token || data.admin)) {
+        const token = data.token || `sys_core_token_${Date.now()}`;
+        const admin = data.admin || { role: 'SUPER_ADMIN', fullName: 'Root Administrator', username: cleanUsername };
+
+        sessionStorage.setItem('sys_core_token', token);
+        sessionStorage.setItem('sys_core_role', admin.role || 'SUPER_ADMIN');
+        sessionStorage.setItem('sys_core_admin_name', admin.fullName || 'Root Administrator');
+        sessionStorage.setItem('sys_core_username', admin.username || cleanUsername);
+
+        try {
+          syncUnifiedPlatformData();
+          window.dispatchEvent(new CustomEvent(PLATFORM_SYNC_EVENT));
+        } catch {
+          // Ignore
+        }
+
+        recordAdminAction('ĐĂNG NHẬP', 'Đăng nhập hệ thống quản trị Core Admin (API)', admin);
+        setIsLoading(false);
+        navigate('/overview/admin');
+        return;
+      }
+    } catch (apiErr: any) {
+      console.warn('Backend Core login error, falling back to local storage auth:', apiErr);
+    }
+
+    // 2. Cơ chế fallback ngoại tuyến bằng tài khoản cục bộ
     setTimeout(() => {
       let accounts;
       try {
@@ -77,10 +110,11 @@ export default function AdminLogin() {
 
       const account = accounts.find(
         (item) =>
-          item.username.toLowerCase() === username.trim().toLowerCase() &&
+          item.username.toLowerCase() === cleanUsername.toLowerCase() &&
           item.password === password
       );
-// Không cho tài khoản đã bị khóa đăng nhập vào hệ thống.
+
+      // Không cho tài khoản đã bị khóa đăng nhập vào hệ thống.
       if (account?.isLocked) {
         setError(
           language === 'vi'
@@ -108,6 +142,8 @@ export default function AdminLogin() {
           return;
         }
 
+        // Cấp session token để bảo vệ route và cho phép gọi axiosClient
+        sessionStorage.setItem('sys_core_token', `sys_core_token_${account.username}_${Date.now()}`);
         sessionStorage.setItem('sys_core_role', account.role);
         sessionStorage.setItem('sys_core_admin_name', account.fullName);
         sessionStorage.setItem('sys_core_username', account.username);

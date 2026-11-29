@@ -390,6 +390,16 @@ class VehicleService {
    * Lấy danh sách phương tiện theo Doanh nghiệp (tenantId) kèm bộ lọc tìm kiếm & trạng thái.
    */
   async getFleetList(tenantId: string, filter?: VehicleFilter): Promise<Vehicle[]> {
+    // Tự động đồng bộ với backend nếu có token xác thực
+    try {
+      const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
+      if (token) {
+        await this.syncWithBackend(tenantId);
+      }
+    } catch {
+      // Graceful fallback nếu backend đang offline
+    }
+
     const all = this.initStorage();
     let tenantVehicles = all.filter(v => v.tenantId === tenantId);
 
@@ -487,6 +497,23 @@ class VehicleService {
 
     all.unshift(newVehicle);
     this.saveStorage(all);
+
+    // Đồng bộ lên backend API nếu có phiên đăng nhập
+    try {
+      const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
+      if (token) {
+        const vType = data.payload?.toLowerCase().includes('chỗ') ? 'CAR' : 'TRUCK';
+        await axiosClient.post('/vehicles', {
+          licensePlate: cleanPlate,
+          vehicleType: vType,
+          brand: data.brand.trim() || 'Hyundai',
+          model: data.model.trim() || 'Thương mại',
+        });
+      }
+    } catch (apiErr) {
+      console.warn('Lưu phương tiện lên backend chưa thành công (đã lưu local storage):', apiErr);
+    }
+
     return newVehicle;
   }
 
@@ -563,6 +590,17 @@ class VehicleService {
 
     const remaining = all.filter(v => !(v.tenantId === tenantId && (v.id === id || v.plate === id)));
     this.saveStorage(remaining);
+
+    // Đồng bộ xóa trên backend API nếu có token
+    try {
+      const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
+      if (token) {
+        await axiosClient.delete(`/vehicles/${encodeURIComponent(id)}`);
+      }
+    } catch (apiErr) {
+      console.warn('Xóa phương tiện trên backend chưa thành công (đã xóa local storage):', apiErr);
+    }
+
     return true;
   }
 }

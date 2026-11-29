@@ -9,6 +9,9 @@ import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
 import contractService from '../api/contractService';
+import customerService from '../api/customerService';
+import priceService from '../api/priceService';
+import axiosClient from '../api/axiosClient';
 import { vehicleService } from '../services/vehicleService';
 import {
     ChevronLeft,
@@ -1166,12 +1169,53 @@ export default function CreateContract() {
             }
 
             const token = localStorage.getItem('token');
+            let backendContractId: number | null = null;
 
             if (token) {
                 try {
-                    await contractService.create({
-                        customerId: 1,
-                        vehicleId: 1,
+                    // 1. Phân giải hoặc tự động tạo thông tin khách hàng trên Backend
+                    let resolvedCustomerId = 1;
+                    try {
+                        const custRes = await customerService.getAll();
+                        const custList = custRes?.data || custRes || [];
+                        const foundCust = Array.isArray(custList)
+                            ? custList.find((c: any) => c.phone === formData.renterPhone || (formData.cccdNumber && c.idCardNumber === formData.cccdNumber))
+                            : null;
+                        if (foundCust) {
+                            resolvedCustomerId = foundCust.id;
+                        } else if (formData.renterName.trim()) {
+                            const newCust = await customerService.create({
+                                fullName: formData.renterName.trim(),
+                                phone: formData.renterPhone.trim() || '0900000000',
+                                idCardNumber: formData.cccdNumber?.trim() || '001099000000',
+                                drivingLicense: formData.licenseNumber?.trim() || 'B2-999999',
+                                address: formData.renterAddress?.trim() || 'Việt Nam',
+                            });
+                            resolvedCustomerId = newCust?.data?.id || newCust?.id || 1;
+                        }
+                    } catch (custErr) {
+                        console.warn('Lỗi tra cứu khách hàng backend:', custErr);
+                    }
+
+                    // 2. Phân giải ID phương tiện trên Backend theo biển số
+                    let resolvedVehicleId = 1;
+                    try {
+                        const vListRes = await axiosClient.get('/vehicles');
+                        const vList = vListRes?.data?.data || vListRes?.data || [];
+                        const matchedV = Array.isArray(vList)
+                            ? vList.find((v: any) => (v.licensePlate || v.plate || '').toUpperCase() === cleanPlate.toUpperCase())
+                            : null;
+                        if (matchedV) {
+                            resolvedVehicleId = matchedV.id;
+                        }
+                    } catch (vErr) {
+                        console.warn('Lỗi tra cứu phương tiện backend:', vErr);
+                    }
+
+                    // 3. Tạo hợp đồng trên Backend
+                    const beContract = await contractService.create({
+                        customerId: resolvedCustomerId,
+                        vehicleId: resolvedVehicleId,
                         startTime: formData.rentStartDate
                             ? new Date(formData.rentStartDate).toISOString()
                             : new Date().toISOString(),
@@ -1182,6 +1226,7 @@ export default function CreateContract() {
                         depositAmount: Number(formData.depositAmount) || 0,
                         notes: `Hợp đồng thuê xe ${cleanPlate || 'tự lái'} - Khách: ${formData.renterName}`
                     });
+                    backendContractId = beContract?.data?.id || beContract?.id || null;
                 } catch (beErr) {
                     console.warn('Lỗi ghi nhận hợp đồng Backend:', beErr);
                 }
@@ -1192,6 +1237,7 @@ export default function CreateContract() {
 
             const newContract = {
                 id: contractId,
+                backendId: backendContractId,
                 tenantId,
                 type: signatureData ? 'E_CONTRACT' : 'HARDCOPY',
                 partnerName: formData.renterName.trim(),
@@ -1227,7 +1273,19 @@ export default function CreateContract() {
                 const staffName =
                     sessionStorage.getItem('sys_staff_name') ||
                     localStorage.getItem('userName') ||
+                    localStorage.getItem('username') ||
                     'Nhân viên kinh doanh';
+
+                if (backendContractId) {
+                    try {
+                        await priceService.createRequest(backendContractId, {
+                            proposedPrice: enteredPrice,
+                            reason: priceChangeReason.trim() || `Đề xuất điều chỉnh đơn giá xe ${cleanPlate} cho khách ${formData.renterName}`
+                        });
+                    } catch (prErr) {
+                        console.warn('Gửi duyệt giá lên backend fallback:', prErr);
+                    }
+                }
 
                 existingPriceReqs.unshift({
                     id: `PR-${Date.now().toString().slice(-6)}`,

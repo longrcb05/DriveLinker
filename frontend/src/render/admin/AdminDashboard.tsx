@@ -569,24 +569,27 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                         {tr('admin.title')} · {currentRoleLabel}
                     </span>
                     <div className="flex flex-wrap items-center gap-2">
-                        <Link
-                            to="/overview/admin"
-                            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-medium transition-colors"
+                        <button
+                            type="button"
+                            onClick={() => handleGoToSection('tenants')}
+                            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-medium transition-colors cursor-pointer"
                         >
                             {tr('admin.tabTenants')}
-                        </Link>
-                        <Link
-                            to="/overview/admin/devices"
-                            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-medium transition-colors"
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleGoToSection('devices')}
+                            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-medium transition-colors cursor-pointer"
                         >
                             {tr('admin.devicesMenu')}
-                        </Link>
-                        <Link
-                            to="/overview/admin/accounts"
-                            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-medium transition-colors"
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleGoToSection('accounts')}
+                            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-medium transition-colors cursor-pointer"
                         >
                             {tr('admin.accountsMenu')}
-                        </Link>
+                        </button>
                     </div>
                 </div>
             )}

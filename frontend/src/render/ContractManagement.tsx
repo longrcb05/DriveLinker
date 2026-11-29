@@ -8,6 +8,8 @@ import { useNavigate } from 'react-router-dom';
 import RequestPriceChangeModal from '../components/RequestPriceChangeModal';
 import VehicleRecallModal from '../components/VehicleRecallModal';
 import { useLanguage } from '../context/LanguageContext';
+import contractService from '../api/contractService';
+import priceService from '../api/priceService';
 
 export default function ContractManagement() {
   const { t } = useLanguage();
@@ -28,12 +30,55 @@ export default function ContractManagement() {
   const [requestContractId, setRequestContractId] = useState<string | null>(null);
   const [recallingContract, setRecallingContract] = useState<any | null>(null);
 
-  const loadData = useCallback(() => {
+  const loadData = useCallback(async () => {
     if (!localStorage.getItem('sys_price_requests')) {
       localStorage.setItem('sys_price_requests', JSON.stringify([]));
     }
 
-    const allContracts = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
+    let allContracts = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
+
+    // Đồng bộ từ Backend API nếu có token xác thực
+    try {
+      const token = localStorage.getItem('token');
+      if (token) {
+        const beRes = await contractService.getAll();
+        const beList = beRes?.data || beRes;
+        if (Array.isArray(beList) && beList.length > 0) {
+          let hasNew = false;
+          beList.forEach((bc: any) => {
+            const cId = `HD-${bc.id}`;
+            const exists = allContracts.some((c: any) => c.id === cId || c.backendId === bc.id);
+            if (!exists) {
+              hasNew = true;
+              allContracts.unshift({
+                id: cId,
+                backendId: bc.id,
+                tenantId,
+                partnerName: bc.customer?.fullName || 'Khách hàng',
+                partnerPhone: bc.customer?.phone || '',
+                carPlate: bc.vehicle?.licensePlate || 'Xe hệ thống',
+                type: 'E_CONTRACT',
+                status: bc.status === 'ACTIVE' ? 'OFFICIAL' : bc.status,
+                totalRentalAmount: bc.price || 0,
+                price: bc.price || 0,
+                value: `${Number(bc.price || 0).toLocaleString('vi-VN')} VNĐ`,
+                rentStartDate: bc.startTime ? bc.startTime.split('T')[0] : '',
+                rentEndDate: bc.endTime ? bc.endTime.split('T')[0] : '',
+                date: bc.createdAt ? new Date(bc.createdAt).toLocaleDateString('vi-VN') : '',
+                vehicle: bc.vehicle,
+                customer: bc.customer
+              });
+            }
+          });
+          if (hasNew) {
+            localStorage.setItem('sys_e_contracts', JSON.stringify(allContracts));
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('Backend contract sync fallback:', err);
+    }
+
     setContracts(allContracts.filter((c: any) => c.tenantId === tenantId).reverse());
 
     const legacyDrafts = JSON.parse(localStorage.getItem(`sys_contract_drafts_${tenantId}`) || '[]');
@@ -132,7 +177,7 @@ export default function ContractManagement() {
   }, [t]);
 
   // Luôn chuyển yêu cầu sửa giá sang trạng thái PENDING để bên Duyệt đơn giá xử lý
-  const handleSubmitPriceRequest = (reason: string, proposedPrice?: number) => {
+  const handleSubmitPriceRequest = async (reason: string, proposedPrice?: number) => {
     if (!requestContractId) return;
 
     const allContracts = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
@@ -148,11 +193,13 @@ export default function ContractManagement() {
 
     const staffName =
       localStorage.getItem('userName') ||
+      localStorage.getItem('username') ||
       sessionStorage.getItem('sys_core_admin_name') ||
       (isManager ? 'Quản lý' : 'Nhân viên');
 
     const newRequest = {
       id: `REQ-${Date.now()}`,
+      tenantId, // Gắn tenantId để tránh rò rỉ dữ liệu chéo doanh nghiệp
       contractId: requestContractId,
       customer: targetContract?.partnerName || targetContract?.partyB?.name || 'Khách hàng',
       staff: staffName,
@@ -162,6 +209,19 @@ export default function ContractManagement() {
       status: 'PENDING',
       managerNote: ''
     };
+
+    // Đồng bộ lên Backend Price Request nếu có token
+    try {
+      const token = localStorage.getItem('token');
+      if (token && targetContract?.backendId) {
+        await priceService.createRequest(targetContract.backendId, {
+          proposedPrice: newRequest.suggestedPrice,
+          reason
+        });
+      }
+    } catch (prErr) {
+      console.warn('Lỗi đồng bộ yêu cầu đổi giá lên Backend:', prErr);
+    }
 
     const requests = JSON.parse(localStorage.getItem('sys_price_requests') || '[]');
     localStorage.setItem('sys_price_requests', JSON.stringify([newRequest, ...requests]));
@@ -190,6 +250,12 @@ export default function ContractManagement() {
     () => contracts.filter((c) => c.type === 'E_CONTRACT' || c.status === 'OFFICIAL').length,
     [contracts]
   );
+  const expectedRevenue = useMemo(() => {
+    return contracts.reduce((sum, c: any) => {
+      const val = Number(c.totalRentalAmount || c.price || c.rentPrice || 0);
+      return sum + (isNaN(val) ? 0 : val);
+    }, 0);
+  }, [contracts]);
 
   const filteredData = useMemo(() => {
     const displayData = activeTab === 'OFFICIAL' ? contracts : drafts;
@@ -617,8 +683,8 @@ export default function ContractManagement() {
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
               {t('contracts.kpiExpectedRevenue')}
             </p>
-            <h3 className="text-3xl font-bold text-slate-300 leading-none">
-              {isManager ? '0 đ' : '***'}
+            <h3 className="text-3xl font-bold text-slate-800 leading-none">
+              {isManager ? `${expectedRevenue.toLocaleString('vi-VN')} đ` : '***'}
             </h3>
           </div>
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
