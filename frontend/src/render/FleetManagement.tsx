@@ -1296,7 +1296,7 @@ export default function FleetManagement() {
                               </div>
                               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600">
                                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-                                <span>{t('fleet.firstImageRecorded') || 'Đã ghi nhận mốc kích hoạt ban đầu (Bảo toàn dữ liệu)'}</span>
+                                <span>{t('fleet.firstImageRecorded') || 'Camera hoạt động ổn định'}</span>
                               </div>
                             </div>
                           ) : (
@@ -1321,9 +1321,6 @@ export default function FleetManagement() {
                               </div>
                             </div>
                           )}
-                          <p className="text-[10px] text-slate-400 mt-1 leading-tight">
-                            {t('fleet.firstImageHint')}
-                          </p>
                         </div>
                       )}
                     </div>
