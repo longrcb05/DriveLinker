@@ -59,16 +59,20 @@ export function matchesPlate(plate: string, search: string): boolean {
 
 const STORAGE_KEY = 'sys_vehicles';
 
-// Dữ liệu hạt giống mặc định cho các công ty nếu storage rỗng
+/**
+ * Danh sách phương tiện mặc định (SEED_VEHICLES) phục vụ hệ thống DriveLinker:
+ * Đã chuẩn hóa 100% sang toàn bộ dòng xe ô tô con (Sedan, Crossover, SUV 5 - 7 chỗ),
+ * loại bỏ hoàn toàn các dòng xe tải, xe đầu kéo và xe khách thương mại theo đúng yêu cầu nghiệp vụ.
+ */
 const SEED_VEHICLES: Vehicle[] = [
-  // --- COMPANY_A (Đà Nẵng & Miền Trung) ---
+  // --- COMPANY_A (Đà Nẵng & Miền Trung) - Toàn bộ xe ô tô con du lịch ---
   {
     id: '43A-112.22',
     plate: '43A-112.22',
     brand: 'Hyundai',
-    model: 'Solati 16 Chỗ',
+    model: 'Accent 1.4 AT',
     year: 2024,
-    payload: '16 Chỗ ngồi',
+    payload: 'Sedan 5 Chỗ',
     status: 'RENTED',
     driver: 'Trần Văn Bình',
     driverPhone: '0905.123.456',
@@ -89,12 +93,12 @@ const SEED_VEHICLES: Vehicle[] = [
     updatedAt: Date.now(),
   },
   {
-    id: '29C-123.45',
-    plate: '29C-123.45',
-    brand: 'Isuzu',
-    model: 'Forward N-Series',
+    id: '29A-123.45',
+    plate: '29A-123.45',
+    brand: 'Toyota',
+    model: 'Vios 1.5G',
     year: 2023,
-    payload: 'Xe Tải 5 Tấn',
+    payload: 'Sedan 5 Chỗ',
     status: 'AVAILABLE',
     driver: 'Nguyễn Văn A',
     driverPhone: '0912.888.999',
@@ -115,12 +119,12 @@ const SEED_VEHICLES: Vehicle[] = [
     updatedAt: Date.now(),
   },
   {
-    id: '51D-987.65',
-    plate: '51D-987.65',
-    brand: 'Hino',
-    model: '500 Series FL',
+    id: '51A-987.65',
+    plate: '51A-987.65',
+    brand: 'Mazda',
+    model: 'CX-5 2.0 Premium',
     year: 2022,
-    payload: 'Xe Tải 8 Tấn',
+    payload: 'Crossover 5 Chỗ',
     status: 'RESERVED',
     driver: 'Chưa xếp tài',
     driverPhone: '',
@@ -141,12 +145,12 @@ const SEED_VEHICLES: Vehicle[] = [
     updatedAt: Date.now(),
   },
   {
-    id: '15C-456.78',
-    plate: '15C-456.78',
+    id: '15A-456.78',
+    plate: '15A-456.78',
     brand: 'Kia',
-    model: 'K250 Frontier',
+    model: 'K3 1.6 Premium',
     year: 2021,
-    payload: 'Xe Tải 2.4 Tấn',
+    payload: 'Sedan 5 Chỗ',
     status: 'MAINTENANCE',
     driver: 'Đang bảo dưỡng định kỳ',
     driverPhone: '',
@@ -158,15 +162,15 @@ const SEED_VEHICLES: Vehicle[] = [
     tenantId: 'COMPANY_A',
     createdAt: Date.now() - 86400000 * 15,
     updatedAt: Date.now(),
-    notes: 'Thay dầu nhớt máy và kiểm tra hệ thống phanh ABS.',
+    notes: 'Bảo dưỡng định kỳ mốc 20.000 km, thay dầu máy và kiểm tra hệ thống phanh ABS.',
   },
   {
-    id: '43B-789.01',
-    plate: '43B-789.01',
-    brand: 'Ford',
-    model: 'Transit DCar',
+    id: '43A-789.01',
+    plate: '43A-789.01',
+    brand: 'VinFast',
+    model: 'VF8 Plus',
     year: 2023,
-    payload: '10 Chỗ VIP',
+    payload: 'SUV Điện 5 Chỗ',
     status: 'PENDING_INSPECTION',
     driver: 'Vừa hoàn tất chuyến',
     driverPhone: '0935.444.555',
@@ -178,17 +182,17 @@ const SEED_VEHICLES: Vehicle[] = [
     tenantId: 'COMPANY_A',
     createdAt: Date.now() - 86400000 * 10,
     updatedAt: Date.now(),
-    notes: 'Chờ vệ sinh nội thất và kiểm tra ngoại quan sau chuyến đi.',
+    notes: 'Chờ vệ sinh nội thất và sạc pin sau khi hoàn tất chuyến thuê.',
   },
 
-  // --- COMPANY_B (Hồ Chí Minh) ---
+  // --- COMPANY_B (Hồ Chí Minh) - Dòng xe ô tô con cao cấp ---
   {
-    id: '51F-888.11',
-    plate: '51F-888.11',
-    brand: 'Volvo',
-    model: 'FH16 750',
+    id: '51A-888.11',
+    plate: '51A-888.11',
+    brand: 'Mercedes-Benz',
+    model: 'C200 Avantgarde',
     year: 2024,
-    payload: 'Xe Đầu Kéo 15 Tấn',
+    payload: 'Sedan 5 Chỗ',
     status: 'RENTED',
     driver: 'Phạm Văn D',
     driverPhone: '0978.111.222',
@@ -202,12 +206,12 @@ const SEED_VEHICLES: Vehicle[] = [
     updatedAt: Date.now(),
   },
   {
-    id: '51G-999.22',
-    plate: '51G-999.22',
-    brand: 'Thaco',
-    model: 'Mobihome 36 Phòng',
+    id: '51A-999.22',
+    plate: '51A-999.22',
+    brand: 'Toyota',
+    model: 'Camry 2.0Q',
     year: 2023,
-    payload: 'Xe Khách Giường Nằm',
+    payload: 'Sedan 5 Chỗ',
     status: 'AVAILABLE',
     driver: 'Hoàng Thị E',
     driverPhone: '0988.222.333',
@@ -221,14 +225,14 @@ const SEED_VEHICLES: Vehicle[] = [
     updatedAt: Date.now(),
   },
 
-  // --- COMPANY_C (Hà Nội) ---
+  // --- COMPANY_C (Hà Nội) - Dòng SUV gia đình ---
   {
     id: '29A-111.11',
     plate: '29A-111.11',
-    brand: 'Ford',
-    model: 'Ranger Raptor',
+    brand: 'Honda',
+    model: 'CR-V 1.5L Turbo',
     year: 2024,
-    payload: 'Xe Bán Tải 5 Chỗ',
+    payload: 'SUV 7 Chỗ',
     status: 'AVAILABLE',
     driver: 'Vũ Thị H',
     driverPhone: '0911.333.444',
@@ -245,7 +249,9 @@ const SEED_VEHICLES: Vehicle[] = [
 
 class VehicleService {
   /**
-   * Khởi tạo kho dữ liệu phương tiện an toàn nếu chưa có trong LocalStorage.
+   * Khởi tạo kho dữ liệu phương tiện an toàn từ LocalStorage:
+   * Tự động nhận diện và chuyển đổi các mô hình xe tải, xe khách cũ thành các dòng xe ô tô con (Sedan, SUV, Crossover)
+   * nhằm đảm bảo trải nghiệm người dùng luôn đồng bộ ngay cả khi đã có dữ liệu lưu trong trình duyệt.
    */
   private initStorage(): Vehicle[] {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -259,25 +265,105 @@ class VehicleService {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(SEED_VEHICLES));
         return SEED_VEHICLES;
       }
-      // Tự động bổ sung thông tin thiết bị từ seed nếu xe cũ chưa có trường thiết bị
+
       let hasUpdate = false;
       const enriched = parsed.map(v => {
-        const seed = SEED_VEHICLES.find(s => s.plate === v.plate);
-        if (seed && (!v.gpsImei || !v.cameraImei)) {
+        let currentVehicle = { ...v };
+
+        // 1. Kiểm tra và di trú mô hình xe cũ (xe tải, xe đầu kéo, xe khách) sang xe ô tô con tương ứng
+        const isLegacyTruckOrBus =
+          currentVehicle.model?.includes('Solati') ||
+          currentVehicle.model?.includes('Forward') ||
+          currentVehicle.model?.includes('500 Series') ||
+          currentVehicle.model?.includes('K250') ||
+          currentVehicle.model?.includes('Transit') ||
+          currentVehicle.model?.includes('FH16') ||
+          currentVehicle.model?.includes('Mobihome') ||
+          currentVehicle.model?.includes('Ranger') ||
+          currentVehicle.payload?.toLowerCase().includes('tải') ||
+          currentVehicle.payload?.toLowerCase().includes('16 chỗ') ||
+          currentVehicle.payload?.toLowerCase().includes('10 chỗ') ||
+          currentVehicle.payload?.toLowerCase().includes('đầu kéo') ||
+          currentVehicle.payload?.toLowerCase().includes('giường nằm');
+
+        if (isLegacyTruckOrBus) {
           hasUpdate = true;
-          return {
-            ...v,
-            gpsImei: v.gpsImei || seed.gpsImei,
-            gpsSerial: v.gpsSerial || seed.gpsSerial,
-            gpsInstallDate: v.gpsInstallDate || seed.gpsInstallDate,
-            cameraImei: v.cameraImei || seed.cameraImei,
-            cameraSerial: v.cameraSerial || seed.cameraSerial,
-            cameraInstallDate: v.cameraInstallDate || seed.cameraInstallDate,
-            firstImageReceivedAt: v.firstImageReceivedAt || seed.firstImageReceivedAt,
+          // Ánh xạ biển số cũ sang biển số mới và mô hình ô tô con chuẩn
+          if (currentVehicle.plate === '43A-112.22') {
+            currentVehicle.brand = 'Hyundai';
+            currentVehicle.model = 'Accent 1.4 AT';
+            currentVehicle.year = 2024;
+            currentVehicle.payload = 'Sedan 5 Chỗ';
+          } else if (currentVehicle.plate === '29C-123.45' || currentVehicle.plate === '29A-123.45') {
+            currentVehicle.id = '29A-123.45';
+            currentVehicle.plate = '29A-123.45';
+            currentVehicle.brand = 'Toyota';
+            currentVehicle.model = 'Vios 1.5G';
+            currentVehicle.year = 2023;
+            currentVehicle.payload = 'Sedan 5 Chỗ';
+          } else if (currentVehicle.plate === '51D-987.65' || currentVehicle.plate === '51A-987.65') {
+            currentVehicle.id = '51A-987.65';
+            currentVehicle.plate = '51A-987.65';
+            currentVehicle.brand = 'Mazda';
+            currentVehicle.model = 'CX-5 2.0 Premium';
+            currentVehicle.year = 2022;
+            currentVehicle.payload = 'Crossover 5 Chỗ';
+          } else if (currentVehicle.plate === '15C-456.78' || currentVehicle.plate === '15A-456.78') {
+            currentVehicle.id = '15A-456.78';
+            currentVehicle.plate = '15A-456.78';
+            currentVehicle.brand = 'Kia';
+            currentVehicle.model = 'K3 1.6 Premium';
+            currentVehicle.year = 2021;
+            currentVehicle.payload = 'Sedan 5 Chỗ';
+            currentVehicle.notes = 'Bảo dưỡng định kỳ mốc 20.000 km, thay dầu máy và kiểm tra hệ thống phanh ABS.';
+          } else if (currentVehicle.plate === '43B-789.01' || currentVehicle.plate === '43A-789.01') {
+            currentVehicle.id = '43A-789.01';
+            currentVehicle.plate = '43A-789.01';
+            currentVehicle.brand = 'VinFast';
+            currentVehicle.model = 'VF8 Plus';
+            currentVehicle.year = 2023;
+            currentVehicle.payload = 'SUV Điện 5 Chỗ';
+            currentVehicle.notes = 'Chờ vệ sinh nội thất và sạc pin sau khi hoàn tất chuyến thuê.';
+          } else if (currentVehicle.plate === '51F-888.11' || currentVehicle.plate === '51A-888.11') {
+            currentVehicle.id = '51A-888.11';
+            currentVehicle.plate = '51A-888.11';
+            currentVehicle.brand = 'Mercedes-Benz';
+            currentVehicle.model = 'C200 Avantgarde';
+            currentVehicle.year = 2024;
+            currentVehicle.payload = 'Sedan 5 Chỗ';
+          } else if (currentVehicle.plate === '51G-999.22' || currentVehicle.plate === '51A-999.22') {
+            currentVehicle.id = '51A-999.22';
+            currentVehicle.plate = '51A-999.22';
+            currentVehicle.brand = 'Toyota';
+            currentVehicle.model = 'Camry 2.0Q';
+            currentVehicle.year = 2023;
+            currentVehicle.payload = 'Sedan 5 Chỗ';
+          } else if (currentVehicle.plate === '29A-111.11') {
+            currentVehicle.brand = 'Honda';
+            currentVehicle.model = 'CR-V 1.5L Turbo';
+            currentVehicle.year = 2024;
+            currentVehicle.payload = 'SUV 7 Chỗ';
+          }
+        }
+
+        // 2. Bổ sung thông tin phần cứng thiết bị nếu bản ghi chưa có
+        const seed = SEED_VEHICLES.find(s => s.plate === currentVehicle.plate || s.id === currentVehicle.id);
+        if (seed && (!currentVehicle.gpsImei || !currentVehicle.cameraImei)) {
+          hasUpdate = true;
+          currentVehicle = {
+            ...currentVehicle,
+            gpsImei: currentVehicle.gpsImei || seed.gpsImei,
+            gpsSerial: currentVehicle.gpsSerial || seed.gpsSerial,
+            gpsInstallDate: currentVehicle.gpsInstallDate || seed.gpsInstallDate,
+            cameraImei: currentVehicle.cameraImei || seed.cameraImei,
+            cameraSerial: currentVehicle.cameraSerial || seed.cameraSerial,
+            cameraInstallDate: currentVehicle.cameraInstallDate || seed.cameraInstallDate,
+            firstImageReceivedAt: currentVehicle.firstImageReceivedAt || seed.firstImageReceivedAt,
           };
         }
-        return v;
+        return currentVehicle;
       });
+
       if (hasUpdate) {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(enriched));
         return enriched;
@@ -506,10 +592,10 @@ class VehicleService {
     const newVehicle: Vehicle = {
       id: cleanPlate,
       plate: cleanPlate,
-      brand: data.brand.trim() || 'Hyundai',
-      model: data.model.trim() || 'Thương mại',
+      brand: data.brand.trim() || 'Toyota',
+      model: data.model.trim() || 'Vios 1.5G',
       year: Number(data.year) || new Date().getFullYear(),
-      payload: data.payload.trim() || 'Xe Tải',
+      payload: data.payload.trim() || 'Sedan 5 Chỗ',
       status: data.status || 'AVAILABLE',
       driver: data.driver?.trim() || 'Chưa xếp tài',
       driverPhone: data.driverPhone?.trim() || '',

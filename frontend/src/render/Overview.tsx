@@ -124,11 +124,11 @@ const MOCK_DATA_BY_TENANT: Record<string, DashboardData> = {
       collection: '85%'
     },
     vehicles: [
-      { id: '43A-112.22', lat: 16.054407, lng: 108.202167, status: 'RENTING', safetyStatus: 'GREEN', safetyLabel: 'Lái xe an toàn / Tỉnh táo', type: 'Hyundai Solati 16 Chỗ', driver: 'Trần Văn Bình', speed: '58 km/h' },
-      { id: '29C-123.45', lat: 16.047079, lng: 108.206230, status: 'RENTING', safetyStatus: 'YELLOW', safetyLabel: 'Cảnh báo vàng / Mất tập trung nhẹ', type: 'Isuzu Forward 5T', driver: 'Nguyễn Văn A', speed: '52 km/h' },
-      { id: '51D-987.65', lat: 16.038000, lng: 108.212000, status: 'RENTING', safetyStatus: 'ORANGE', safetyLabel: 'Cảnh báo cam / Ngáp sâu liên tục', type: 'Hino 500 Series FL 8T', driver: 'Trần Thị B', speed: '45 km/h' },
-      { id: '15C-456.78', lat: 16.035000, lng: 108.225000, status: 'RENTING', safetyStatus: 'GREEN', safetyLabel: 'Lái xe an toàn / Tỉnh táo', type: 'Hyundai Mighty EX8', driver: 'Lê Văn C', speed: '58 km/h' },
-      { id: '29A-111.11', lat: 16.062000, lng: 108.218000, status: 'AVAILABLE', safetyStatus: 'GREEN', safetyLabel: 'An toàn / Sẵn sàng', type: 'Ford Transit Limousine', driver: 'Hoàng Văn D', speed: '60 km/h' },
+      { id: '43A-112.22', lat: 16.054407, lng: 108.202167, status: 'RENTING', safetyStatus: 'GREEN', safetyLabel: 'Lái xe an toàn / Tỉnh táo', type: 'Hyundai Accent 1.4 AT', driver: 'Trần Văn Bình', speed: '58 km/h' },
+      { id: '29A-123.45', lat: 16.047079, lng: 108.206230, status: 'RENTING', safetyStatus: 'YELLOW', safetyLabel: 'Cảnh báo vàng / Mất tập trung nhẹ', type: 'Toyota Vios 1.5G', driver: 'Nguyễn Văn A', speed: '52 km/h' },
+      { id: '51A-987.65', lat: 16.038000, lng: 108.212000, status: 'RENTING', safetyStatus: 'ORANGE', safetyLabel: 'Cảnh báo cam / Ngáp sâu liên tục', type: 'Mazda CX-5 2.0 Premium', driver: 'Trần Thị B', speed: '45 km/h' },
+      { id: '15A-456.78', lat: 16.035000, lng: 108.225000, status: 'RENTING', safetyStatus: 'GREEN', safetyLabel: 'Lái xe an toàn / Tỉnh táo', type: 'Kia K3 1.6 Premium', driver: 'Lê Văn C', speed: '58 km/h' },
+      { id: '43A-789.01', lat: 16.062000, lng: 108.218000, status: 'AVAILABLE', safetyStatus: 'GREEN', safetyLabel: 'An toàn / Sẵn sàng', type: 'VinFast VF8 Plus', driver: 'Hoàng Văn D', speed: '60 km/h' },
     ],
     alerts: []
   },
@@ -144,8 +144,8 @@ const MOCK_DATA_BY_TENANT: Record<string, DashboardData> = {
       collection: '92%'
     },
     vehicles: [
-      { id: '51F-888.11', lat: 10.762622, lng: 106.660172, status: 'RENTING', safetyStatus: 'ORANGE', safetyLabel: 'Cảnh báo cam / Ngáp sâu kéo dài', type: 'Xe Tải 15T', driver: 'Phạm Văn D', speed: '50 km/h' },
-      { id: '51G-999.22', lat: 10.775000, lng: 106.700000, status: 'AVAILABLE', safetyStatus: 'GREEN', safetyLabel: 'Lái xe an toàn', type: 'Xe Khách', driver: 'Hoàng Thị E', speed: '0 km/h' },
+      { id: '51A-888.11', lat: 10.762622, lng: 106.660172, status: 'RENTING', safetyStatus: 'ORANGE', safetyLabel: 'Cảnh báo cam / Ngáp sâu kéo dài', type: 'Mercedes-Benz C200', driver: 'Phạm Văn D', speed: '50 km/h' },
+      { id: '51A-999.22', lat: 10.775000, lng: 106.700000, status: 'AVAILABLE', safetyStatus: 'GREEN', safetyLabel: 'Lái xe an toàn', type: 'Toyota Camry 2.0Q', driver: 'Hoàng Thị E', speed: '0 km/h' },
     ],
     alerts: []
   },
@@ -161,7 +161,7 @@ const MOCK_DATA_BY_TENANT: Record<string, DashboardData> = {
       collection: '98%'
     },
     vehicles: [
-      { id: '29A-111.11', lat: 21.028511, lng: 105.804817, status: 'RENTING', safetyStatus: 'GREEN', safetyLabel: 'Lái xe an toàn', type: 'Xe Bán Tải', driver: 'Vũ Thị H', speed: '35 km/h' }
+      { id: '29A-111.11', lat: 21.028511, lng: 105.804817, status: 'RENTING', safetyStatus: 'GREEN', safetyLabel: 'Lái xe an toàn', type: 'Honda CR-V 1.5L Turbo', driver: 'Vũ Thị H', speed: '35 km/h' }
     ],
     alerts: []
   }

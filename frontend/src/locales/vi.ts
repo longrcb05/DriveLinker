@@ -138,8 +138,8 @@ export const vi = {
     "deleteConfirmTitle": "Xác nhận xóa phương tiện",
     "deleteConfirmMsg": "Bạn có chắc chắn muốn xóa xe khỏi hệ thống? Thao tác này không thể hoàn tác.",
     "plateLabel": "Biển số:",
-    "formModelPlaceholder": "VD: Solati 16 chỗ, Hino 500...",
-    "formPayloadPlaceholder": "VD: Xe Tải 5 Tấn, 16 Chỗ..."
+    "formModelPlaceholder": "VD: Vios, Accent, CX-5, VF8...",
+    "formPayloadPlaceholder": "VD: Sedan 5 Chỗ, SUV 7 Chỗ..."
   },
   "contracts": {
     "title": "Quản lý Đối tác & Hợp đồng",
