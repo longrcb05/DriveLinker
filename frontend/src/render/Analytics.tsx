@@ -1,8 +1,8 @@
 /**
  * @file Analytics.tsx
  * @description Phân hệ Phân tích và Báo cáo (Analytics & Alerts).
- * Tích hợp Sơ đồ Burndown (Burn Chart) và Biểu đồ Cột (Bar Chart) phân phối sự cố theo thời gian.
- * Theo dõi tần suất rủi ro, tiến độ triệt tiêu cảnh báo an toàn và kết xuất báo cáo CSV.
+ * Tích hợp Biểu đồ Đường (Line Chart) và Biểu đồ Cột (Bar Chart) phân phối sự cố theo thời gian.
+ * Theo dõi tần suất rủi ro, tiến độ xử lý cảnh báo an toàn và kết xuất báo cáo Excel.
  * Dữ liệu được cách ly theo định danh doanh nghiệp (tenantId).
  */
 
@@ -697,9 +697,6 @@ export default function Analytics() {
               <div>
                 <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
                   {t('analytics.distributionTitle')}
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-600 border border-sky-200/80 font-mono">
-                    {chartMode === 'burn' ? 'BURNDOWN SLA' : 'HOURLY BAR'}
-                  </span>
                 </h3>
                 <p className="text-[11px] text-slate-400 font-medium">
                   {chartMode === 'burn'
@@ -757,16 +754,10 @@ export default function Analytics() {
             {/* Chú giải tương ứng theo chế độ */}
             <div className="flex items-center gap-3 text-[11px] font-semibold text-slate-500">
               {chartMode === 'burn' ? (
-                <>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-4 h-0.5 border-b-2 border-dashed border-slate-400 inline-block" />
-                    <span>{t('analytics.slaTarget')}</span>
-                  </span>
-                  <span className="flex items-center gap-1.5 text-sky-700">
-                    <span className="w-2.5 h-2.5 rounded-full bg-sky-500 inline-block" />
-                    <span>{t('analytics.pendingIssues')}</span>
-                  </span>
-                </>
+                <span className="flex items-center gap-1.5 text-sky-700">
+                  <span className="w-2.5 h-2.5 rounded-full bg-sky-500 inline-block" />
+                  <span>{t('analytics.pendingIssues')}</span>
+                </span>
               ) : (
                 <>
                   <span className="flex items-center gap-1.5 text-rose-600">
@@ -837,28 +828,17 @@ export default function Analytics() {
                 );
               })}
 
-              {/* TRƯỜNG HỢP 1: SƠ ĐỒ BURNDOWN (BURN CHART) */}
+              {/* TRƯỜNG HỢP 1: BIỂU ĐỒ ĐƯỜNG (LINE CHART) */}
               {chartMode === 'burn' && (
                 <>
-                  {/* Đường chuẩn mục tiêu lý tưởng (Ideal Burndown Baseline) */}
-                  <line
-                    x1="55"
-                    y1={20 + ((12 - 12) / 12) * 155}
-                    x2="600"
-                    y2={20 + ((12 - 0) / 12) * 155}
-                    stroke="#94A3B8"
-                    strokeWidth="2"
-                    strokeDasharray="5 5"
-                  />
-
-                  {/* Vùng diện tích Gradient thực tế (Actual Burndown Area) */}
+                  {/* Vùng diện tích Gradient thực tế */}
                   <path
                     d={burnAreaPath}
                     fill="url(#burnAreaGrad)"
                     className="transition-all duration-700"
                   />
 
-                  {/* Đường nối thực tế (Actual Burndown Line) */}
+                  {/* Đường nối thực tế */}
                   <path
                     d={burnLinePath}
                     fill="none"
@@ -980,10 +960,6 @@ export default function Analytics() {
                     <p className="flex justify-between gap-4">
                       <span className="text-slate-300">{t('analytics.actualPending')}:</span>
                       <strong className="text-amber-400 font-mono">{chartPoints[hoveredSlot].actual} {t('analytics.casesCount')}</strong>
-                    </p>
-                    <p className="flex justify-between gap-4">
-                      <span className="text-slate-400">{t('analytics.idealSla')}:</span>
-                      <span className="text-slate-300 font-mono">{chartPoints[hoveredSlot].ideal} {t('analytics.casesCount')}</span>
                     </p>
                     <p className="text-[10px] text-emerald-400 pt-0.5">
                       {t('analytics.resolvedShift', { count: chartPoints[hoveredSlot].count })}
