@@ -97,7 +97,7 @@ export default function FleetManagement() {
     brand: '',
     model: '',
     year: new Date().getFullYear(),
-    payload: 'Sedan 5 Chỗ',
+    payload: '5 Chỗ',
     status: 'AVAILABLE' as VehicleStatus,
     driver: '',
     driverPhone: '',
@@ -399,9 +399,9 @@ export default function FleetManagement() {
     setFormData({
       plate: '',
       brand: 'Hyundai',
-      model: 'Accent 1.4 AT',
+      model: 'Accent',
       year: new Date().getFullYear(),
-      payload: 'Sedan 5 Chỗ',
+      payload: '5 Chỗ',
       status: 'AVAILABLE',
       driver: '',
       driverPhone: '',
@@ -1069,10 +1069,10 @@ export default function FleetManagement() {
                       />
                     </div>
 
-                    {/* Dòng xe / Model */}
+                    {/* Dòng xe */}
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">
-                        {t('fleet.formModel')}
+                        {t('fleet.formModel') || 'Dòng xe'}
                       </label>
                       <input
                         type="text"
@@ -1105,7 +1105,7 @@ export default function FleetManagement() {
                         type="text"
                         value={formData.payload}
                         onChange={e => setFormData({ ...formData, payload: e.target.value })}
-                        placeholder={t('fleet.formPayloadPlaceholder') || 'VD: Sedan 5 Chỗ, SUV 7 Chỗ...'}
+                        placeholder={t('fleet.formPayloadPlaceholder') || 'VD: 5 Chỗ, 7 Chỗ...'}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium outline-none focus:border-sky-500 focus:bg-white transition"
                       />
                     </div>

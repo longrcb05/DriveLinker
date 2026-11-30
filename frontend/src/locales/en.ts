@@ -66,7 +66,7 @@ export const en = {
     "statusPendingInspection": "Pending Inspection / Acceptance",
     "statusInactive": "Inactive",
     "colPlate": "Plate & Brand",
-    "colType": "Vehicle Type",
+    "colType": "Rated Payload",
     "colStatus": "Status",
     "colTelemetry": "Tracking / Camera",
     "colDriver": "Assigned Driver",
@@ -139,7 +139,7 @@ export const en = {
     "deleteConfirmMsg": "Are you sure you want to delete this vehicle from the system? This action cannot be undone.",
     "plateLabel": "Plate No.:",
     "formModelPlaceholder": "e.g. Vios, Accent, CX-5, VF8...",
-    "formPayloadPlaceholder": "e.g. 5-Seater Sedan, 7-Seater SUV..."
+    "formPayloadPlaceholder": "e.g. 5 Seats, 7 Seats..."
   },
   "contracts": {
     "title": "Partners & Contract Management",

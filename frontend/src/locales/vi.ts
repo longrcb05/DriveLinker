@@ -66,14 +66,14 @@ export const vi = {
     "statusPendingInspection": "Chờ kiểm tra/nghiệm thu",
     "statusInactive": "Tạm ngừng hoạt động",
     "colPlate": "Biển số & Hãng",
-    "colType": "Loại phương tiện",
+    "colType": "Tải trọng quy định",
     "colStatus": "Trạng thái",
     "colTelemetry": "Định vị / Camera",
     "colDriver": "Tài xế phụ trách",
     "colActions": "Thao tác",
     "formPlate": "Biển số xe",
     "formBrand": "Thương hiệu / Hãng xe",
-    "formModel": "Dòng xe / Model",
+    "formModel": "Dòng xe",
     "formYear": "Năm sản xuất",
     "formPayload": "Tải trọng quy định",
     "formDriver": "Tài xế phụ trách",
@@ -139,7 +139,7 @@ export const vi = {
     "deleteConfirmMsg": "Bạn có chắc chắn muốn xóa xe khỏi hệ thống? Thao tác này không thể hoàn tác.",
     "plateLabel": "Biển số:",
     "formModelPlaceholder": "VD: Vios, Accent, CX-5, VF8...",
-    "formPayloadPlaceholder": "VD: Sedan 5 Chỗ, SUV 7 Chỗ..."
+    "formPayloadPlaceholder": "VD: 5 Chỗ, 7 Chỗ..."
   },
   "contracts": {
     "title": "Quản lý Đối tác & Hợp đồng",
