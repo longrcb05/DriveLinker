@@ -16,7 +16,7 @@ import {
   Download, ChevronRight, AlertTriangle, ShieldCheck,
   Activity, BarChart3, PieChart, FileText, Loader2,
   TrendingDown, Flame, CheckCircle2, Clock, FileSpreadsheet, X, Building2,
-  PhoneCall, Volume2, Users, Coffee, MessageSquare
+  Users, MessageSquare
 } from 'lucide-react';
 
 /**
@@ -33,48 +33,22 @@ export interface ResolutionRecord {
 
 /**
  * Danh mục các biện pháp can thiệp an toàn nhanh dành cho điều phối viên
- * Bao gồm các nghiệp vụ can thiệp khẩn cấp: gọi người đi cùng/phụ xe, hú còi cabin, gọi trực tiếp, yêu cầu nghỉ trạm
+ * Bao gồm:
+ * 1. Liên hệ với người đi chung được ghi trong hợp đồng để nhắc nhở tài xế
+ * 2. Biện pháp khác (nhập ghi chú chi tiết)
  */
 export const RESOLUTION_QUICK_ACTIONS = [
   {
     id: 'CALL_COMPANION',
-    label: 'Đã gọi cho người đi bên cạnh',
-    description: 'Liên hệ phụ xe hoặc hành khách ngồi cạnh cabin để nhắc nhở và trực tiếp giám sát tài xế',
+    label: 'Liên hệ với người đi chung được ghi trong hợp đồng để nhắc nhở tài xế',
+    shortLabel: 'Liên hệ người đi chung',
     icon: Users,
-    badgeColor: 'bg-blue-50 text-blue-700 border-blue-200',
-    btnColor: 'hover:border-blue-500 hover:bg-blue-50/50'
   },
   {
-    id: 'CABIN_HORN',
-    label: 'Hú còi cabin',
-    description: 'Kích hoạt còi báo động khẩn cấp trong cabin từ xa qua hệ thống IoT để cảnh báo tài xế',
-    icon: Volume2,
-    badgeColor: 'bg-amber-50 text-amber-700 border-amber-200',
-    btnColor: 'hover:border-amber-500 hover:bg-amber-50/50'
-  },
-  {
-    id: 'CALL_DRIVER',
-    label: 'Gọi điện trực tiếp cho tài xế',
-    description: 'Gọi điện thoại qua đường dây nóng yêu cầu tài xế tập trung lái xe an toàn ngay lập tức',
-    icon: PhoneCall,
-    badgeColor: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-    btnColor: 'hover:border-emerald-500 hover:bg-emerald-50/50'
-  },
-  {
-    id: 'REST_REQUEST',
-    label: 'Yêu cầu dừng trạm nghỉ ngơi',
-    description: 'Chỉ định trạm dừng nghỉ gần nhất trên lộ trình, yêu cầu dừng xe tạm thời để hồi phục tỉnh táo',
-    icon: Coffee,
-    badgeColor: 'bg-purple-50 text-purple-700 border-purple-200',
-    btnColor: 'hover:border-purple-500 hover:bg-purple-50/50'
-  },
-  {
-    id: 'CUSTOM_NOTE',
-    label: 'Biện pháp khác / Tùy chỉnh',
-    description: 'Ghi nhận biện pháp nghiệp vụ xử lý khác căn cứ theo diễn biến thực tế tại hiện trường',
+    id: 'OTHER',
+    label: 'Biện pháp khác',
+    shortLabel: 'Biện pháp khác',
     icon: MessageSquare,
-    badgeColor: 'bg-slate-50 text-slate-700 border-slate-200',
-    btnColor: 'hover:border-slate-400 hover:bg-slate-50'
   }
 ];
 
@@ -522,7 +496,7 @@ export default function Analytics() {
       setResolutionNote(existing.note || existing.actionLabel || '');
     } else {
       setSelectedActionId('CALL_COMPANION');
-      setResolutionNote('Đã gọi cho người đi bên cạnh');
+      setResolutionNote('Liên hệ với người đi chung được ghi trong hợp đồng để nhắc nhở tài xế');
     }
     setResolutionError('');
     setPendingEvent(event);
@@ -539,12 +513,19 @@ export default function Analytics() {
     const nextResolved = resolvedEvents.includes(key) ? resolvedEvents : [...resolvedEvents, key];
 
     const currentAction = RESOLUTION_QUICK_ACTIONS.find(a => a.id === selectedActionId) || RESOLUTION_QUICK_ACTIONS[0];
+
+    // Nếu chọn Biện pháp khác nhưng không nhập ghi chú thì yêu cầu nhập
+    if (selectedActionId === 'OTHER' && !resolutionNote.trim()) {
+      setResolutionError(language === 'vi' ? 'Vui lòng nhập nội dung ghi chú cho biện pháp khác.' : 'Please enter notes for other action.');
+      return;
+    }
+
     const finalNote = resolutionNote.trim() || currentAction.label;
 
     const newRecord: ResolutionRecord = {
       eventId: pendingEvent.id,
       actionId: selectedActionId,
-      actionLabel: currentAction.label,
+      actionLabel: currentAction.shortLabel || currentAction.label,
       note: finalNote,
       resolvedAt: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) + ' ' + new Date().toLocaleDateString('vi-VN'),
       resolvedBy: userName
@@ -1314,7 +1295,7 @@ export default function Analytics() {
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
                   Biện pháp can thiệp / xử lý nhanh <span className="text-rose-500">*</span>:
                 </label>
-                <div className="grid grid-cols-1 gap-2">
+                <div className="grid grid-cols-1 gap-2.5">
                   {RESOLUTION_QUICK_ACTIONS.map(action => {
                     const isSelected = selectedActionId === action.id;
                     const IconComp = action.icon;
@@ -1324,37 +1305,37 @@ export default function Analytics() {
                         type="button"
                         onClick={() => {
                           setSelectedActionId(action.id);
-                          const isDefaultOrPreset = !resolutionNote.trim() || RESOLUTION_QUICK_ACTIONS.some(a => a.label === resolutionNote.trim());
-                          if (isDefaultOrPreset) {
-                            setResolutionNote(action.label);
+                          if (action.id === 'OTHER') {
+                            if (!resolutionNote.trim() || resolutionNote === RESOLUTION_QUICK_ACTIONS[0].label) {
+                              setResolutionNote('');
+                            }
+                          } else {
+                            if (!resolutionNote.trim() || resolutionNote === 'Biện pháp khác') {
+                              setResolutionNote(action.label);
+                            }
                           }
                         }}
-                        className={`flex items-start gap-3 p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                        className={`flex items-center gap-3 p-3 rounded-xl border text-left transition-all cursor-pointer ${
                           isSelected
                             ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600 shadow-xs'
                             : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 hover:border-slate-300'
                         }`}
                       >
-                        <div className={`p-2 rounded-lg shrink-0 mt-0.5 ${
+                        <div className={`p-2 rounded-lg shrink-0 ${
                           isSelected ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'
                         }`}>
                           <IconComp className="w-4 h-4" />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-center justify-between">
-                            <p className={`text-xs font-bold ${isSelected ? 'text-emerald-900' : 'text-slate-800'}`}>
-                              {action.label}
-                            </p>
-                            {isSelected && (
-                              <span className="text-[10px] font-bold text-emerald-600 bg-emerald-100/80 px-2 py-0.5 rounded-full">
-                                Đang chọn
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
-                            {action.description}
+                          <p className={`text-xs font-bold leading-snug ${isSelected ? 'text-emerald-900' : 'text-slate-800'}`}>
+                            {action.label}
                           </p>
                         </div>
+                        {isSelected && (
+                          <span className="text-[10px] font-bold text-emerald-600 bg-emerald-100/80 px-2.5 py-0.5 rounded-full shrink-0">
+                            Đang chọn
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -1364,13 +1345,23 @@ export default function Analytics() {
               {/* Ghi chú chi tiết / Tình trạng bổ sung */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                  Ghi chú chi tiết &amp; Tình trạng cụ thể:
+                  {selectedActionId === 'OTHER' ? (
+                    <span>
+                      Ghi chú chi tiết biện pháp khác <span className="text-rose-500">*</span>:
+                    </span>
+                  ) : (
+                    <span>Ghi chú chi tiết &amp; Tình trạng cụ thể:</span>
+                  )}
                 </label>
                 <textarea
                   rows={3}
                   value={resolutionNote}
                   onChange={e => setResolutionNote(e.target.value)}
-                  placeholder="Nhập ghi chú chi tiết (ví dụ: Đã gọi người đi cùng lúc 14:35, phụ xe xác nhận tài xế đã tỉnh táo hoặc đã bật còi cabin...)"
+                  placeholder={
+                    selectedActionId === 'OTHER'
+                      ? "Nhập biện pháp xử lý hoặc tình trạng can thiệp thực tế tại đây..."
+                      : "Nhập thêm thông tin nếu có (ví dụ: Đã gọi người đi cùng lúc 14:35, xác nhận tài xế đã tỉnh táo...)"
+                  }
                   className="w-full text-xs p-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent text-slate-800 placeholder:text-slate-400 resize-none bg-slate-50/50 hover:bg-white focus:bg-white transition-colors"
                 />
               </div>
