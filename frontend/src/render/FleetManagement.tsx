@@ -1116,7 +1116,7 @@ export default function FleetManagement() {
                         type="text"
                         value={formData.model}
                         onChange={e => setFormData({ ...formData, model: e.target.value })}
-                        placeholder={t('fleet.formModelPlaceholder') || 'VD: Accent, Vios, CX-5...'}
+                        placeholder="VD: Accent, Vios, CX-5..."
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium outline-none focus:border-sky-500 focus:bg-white transition"
                       />
                     </div>
@@ -1130,7 +1130,7 @@ export default function FleetManagement() {
                         type="number"
                         value={formData.year || ''}
                         onChange={e => setFormData({ ...formData, year: e.target.value ? Number(e.target.value) : ('' as any) })}
-                        placeholder={t('fleet.formYearPlaceholder') || 'VD: 2024'}
+                        placeholder="VD: 2024"
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium outline-none focus:border-sky-500 focus:bg-white transition"
                       />
                     </div>
@@ -1144,7 +1144,7 @@ export default function FleetManagement() {
                         type="text"
                         value={formData.payload}
                         onChange={e => setFormData({ ...formData, payload: e.target.value })}
-                        placeholder={t('fleet.formPayloadPlaceholder') || 'VD: 5 Chỗ, 7 Chỗ...'}
+                        placeholder="VD: 5 Chỗ, 7 Chỗ..."
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium outline-none focus:border-sky-500 focus:bg-white transition"
                       />
                     </div>
