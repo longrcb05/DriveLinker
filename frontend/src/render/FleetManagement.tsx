@@ -462,17 +462,24 @@ export default function FleetManagement() {
    * Phương thức: handleSubmitForm
    * Mục đích: Xử lý lưu dữ liệu Form cho cả 2 luồng: Thêm mới (Create) và Cập nhật (Edit) phương tiện.
    * 
+   * Cơ chế phân quyền (RBAC):
+   * - Quản lý (isManager = true): Có toàn quyền chỉnh sửa tất cả thông số, bao gồm cả thiết bị phần cứng GPS & Camera.
+   * - Nhân viên (Staff - isManager = false): Được phép cập nhật tình trạng thuê xe (AVAILABLE, RENTED, RESERVED, v.v.),
+   *   tài xế, số điện thoại và ghi chú vận hành. Tuy nhiên, toàn bộ thông số phần cứng GPS & Camera được bảo toàn 100%
+   *   từ dữ liệu gốc của xe (editingVehicle), ngăn chặn tuyệt đối việc can thiệp hoặc thay đổi trái phép.
+   * 
    * Chi tiết luồng xử lý và các điều kiện ràng buộc:
    * 1. Bước 1 - Kiểm tra Biển số xe: Biển số là trường định danh bắt buộc, không được để trống hoặc chỉ chứa khoảng trắng.
    * 2. Bước 2 - Kiểm tra Số điện thoại tài xế (nếu có nhập): Phải tuân theo định dạng 10 chữ số và bắt đầu bằng số 0.
    * 3. Bước 3 - Phân luồng nghiệp vụ:
    *    - Trường hợp Cập nhật (editingVehicle !== null):
-   *      + Bảo toàn tuyệt đối giá trị `firstImageReceivedAt` đã ghi nhận ban đầu từ thiết bị, ngăn chặn việc bị ghi đè
-   *        khi người dùng chỉ muốn cập nhật thông tin biển số, tài xế hoặc ngày lắp đặt.
+   *      + Nếu là Staff: Giữ nguyên tuyệt đối các trường gpsImei, gpsSerial, gpsInstallDate, cameraImei, cameraSerial,
+   *        cameraInstallDate và firstImageReceivedAt của xe gốc.
+   *      + Nếu là Manager: Cho phép cập nhật cả thông số thiết bị phần cứng theo biểu mẫu đã chọn.
    *      + Gọi `vehicleService.updateVehicle` để đồng bộ dữ liệu.
    *    - Trường hợp Thêm mới (editingVehicle === null):
-   *      + Khởi tạo phương tiện với `firstImageReceivedAt = ''` (rỗng) vì xe mới tạo chưa lắp đặt xong thiết bị
-   *        và chưa chụp bức ảnh đầu tiên về hệ thống.
+   *      + Chỉ Manager mới có quyền tạo phương tiện mới vào đội xe.
+   *      + Khởi tạo phương tiện với `firstImageReceivedAt = ''` (rỗng) vì xe mới tạo chưa lắp đặt xong thiết bị.
    *      + Gọi `vehicleService.createVehicle` để lưu mới.
    * 4. Bước 4 - Hoàn tất: Đóng modal, xóa thông báo lỗi và tải lại danh sách đội xe để cập nhật giao diện người dùng.
    */
@@ -494,11 +501,37 @@ export default function FleetManagement() {
       if (editingVehicle) {
         // Bảo toàn tuyệt đối mốc thời gian nhận hình ảnh đầu tiên đã ghi nhận từ trước
         const preservedFirstImage = editingVehicle.firstImageReceivedAt || formData.firstImageReceivedAt || '';
+
+        // Phân quyền RBAC bảo vệ thiết bị phần cứng:
+        // Nhân viên chỉ được thay đổi trạng thái xe và thông tin cơ bản; phần cứng GPS & Camera được bảo toàn nguyên gốc.
+        const hardwareFields = !isManager
+          ? {
+              gpsImei: editingVehicle.gpsImei,
+              gpsSerial: editingVehicle.gpsSerial,
+              gpsInstallDate: editingVehicle.gpsInstallDate,
+              cameraImei: editingVehicle.cameraImei,
+              cameraSerial: editingVehicle.cameraSerial,
+              cameraInstallDate: editingVehicle.cameraInstallDate,
+              firstImageReceivedAt: editingVehicle.firstImageReceivedAt || '',
+            }
+          : {
+              gpsImei: formData.gpsImei,
+              gpsSerial: formData.gpsSerial,
+              gpsInstallDate: formData.gpsInstallDate,
+              cameraImei: formData.cameraImei,
+              cameraSerial: formData.cameraSerial,
+              cameraInstallDate: formData.cameraInstallDate,
+              firstImageReceivedAt: preservedFirstImage,
+            };
+
         await vehicleService.updateVehicle(tenantId, editingVehicle.id, {
           ...formData,
-          firstImageReceivedAt: preservedFirstImage
+          ...hardwareFields,
         });
       } else {
+        if (!isManager) {
+          throw new Error('Chỉ Quản lý (Manager) mới có quyền tạo mới phương tiện vào đội xe.');
+        }
         await vehicleService.createVehicle(tenantId, {
           ...formData,
           firstImageReceivedAt: '', // Khi tạo mới chưa có ảnh, sẽ tính khi lắp đặt xong và chụp về
@@ -951,29 +984,29 @@ export default function FleetManagement() {
                           <Eye className="w-4 h-4" />
                         </button>
 
-                        {isManager && (
-                          <>
-                            <button
-                              onClick={() => handleOpenEditModal(v)}
-                              title={t('common.edit')}
-                              className="p-1.5 text-slate-400 hover:text-sky-600 hover:bg-sky-50 rounded-lg transition"
-                            >
-                              <Edit3 className="w-4 h-4" />
-                            </button>
+                        {/* Nút Sửa: Cấp quyền cho cả Quản lý và Nhân viên mở modal để cập nhật tình trạng thuê xe & thông tin vận hành */}
+                        <button
+                          onClick={() => handleOpenEditModal(v)}
+                          title={isManager ? t('common.edit') : (language === 'vi' ? 'Cập nhật tình trạng xe' : 'Update Vehicle Status')}
+                          className="p-1.5 text-slate-400 hover:text-sky-600 hover:bg-sky-50 rounded-lg transition"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
 
-                            <button
-                              onClick={() => setDeletingVehicle(v)}
-                              title={t('common.delete')}
-                              disabled={v.status === 'RENTED'}
-                              className={`p-1.5 rounded-lg transition ${
-                                v.status === 'RENTED'
-                                  ? 'text-slate-200 cursor-not-allowed'
-                                  : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
-                              }`}
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </>
+                        {/* Nút Xóa: Chỉ Quản lý (Manager) mới có quyền xóa phương tiện khỏi đội xe */}
+                        {isManager && (
+                          <button
+                            onClick={() => setDeletingVehicle(v)}
+                            title={t('common.delete')}
+                            disabled={v.status === 'RENTED'}
+                            className={`p-1.5 rounded-lg transition ${
+                              v.status === 'RENTED'
+                                ? 'text-slate-200 cursor-not-allowed'
+                                : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
+                            }`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
                         )}
                       </div>
                     </td>
@@ -997,11 +1030,15 @@ export default function FleetManagement() {
                 </div>
                 <div>
                   <h3 className="font-bold text-slate-900 text-base leading-tight">
-                    {editingVehicle ? t('fleet.editVehicle') : t('fleet.addVehicle')}
+                    {editingVehicle
+                      ? (isManager ? t('fleet.editVehicle') : (language === 'vi' ? 'Cập nhật tình trạng & thông tin xe' : 'Update Vehicle Status & Info'))
+                      : t('fleet.addVehicle')}
                   </h3>
                   <p className="text-[11px] text-slate-400 mt-0.5">
                     {editingVehicle
-                      ? (t('fleet.editVehicleSubtitle') || 'Cập nhật thông tin phương tiện, thiết bị phần cứng và mốc kích hoạt nhận diện')
+                      ? (!isManager
+                          ? (language === 'vi' ? 'Cập nhật tình trạng thuê xe, tài xế phụ trách và xem thông số thiết bị phần cứng' : 'Update rental status, driver info and view hardware telemetry')
+                          : (t('fleet.editVehicleSubtitle') || 'Cập nhật thông tin phương tiện, thiết bị phần cứng và mốc kích hoạt nhận diện'))
                       : (t('fleet.addVehicleSubtitle') || 'Mã định danh phần cứng (IMEI, Serial) và ngày lắp đặt thiết bị')}
                   </p>
                 </div>
@@ -1110,7 +1147,7 @@ export default function FleetManagement() {
                       />
                     </div>
 
-                    {/* Trạng thái ban đầu */}
+                    {/* Trạng thái phương tiện */}
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">
                         {t('fleet.formStatus')}
@@ -1118,9 +1155,10 @@ export default function FleetManagement() {
                       <select
                         value={formData.status}
                         onChange={e => setFormData({ ...formData, status: e.target.value as VehicleStatus })}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-700 outline-none focus:border-sky-500 focus:bg-white transition"
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-700 outline-none focus:border-sky-500 focus:bg-white transition cursor-pointer"
                       >
                         <option value="AVAILABLE">{t('fleet.statusAvailable')}</option>
+                        <option value="RENTED">{t('fleet.statusRented')}</option>
                         <option value="RESERVED">{t('fleet.statusReserved')}</option>
                         <option value="MAINTENANCE">{t('fleet.statusMaintenance')}</option>
                         <option value="PENDING_INSPECTION">{t('fleet.statusPendingInspection')}</option>
@@ -1175,6 +1213,23 @@ export default function FleetManagement() {
                     </div>
                   </div>
 
+                  {/* Thông báo quyền hạn cho Nhân viên (Staff): chỉ xem thông số phần cứng, không chỉnh sửa như Manager */}
+                  {!isManager && (
+                    <div className="p-3 bg-amber-50/90 border border-amber-200/80 rounded-xl flex items-start gap-2.5 text-xs text-amber-800">
+                      <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <div className="leading-relaxed">
+                        <span className="font-bold block">
+                          {language === 'vi' ? 'Quyền hạn Nhân viên (Staff):' : 'Staff Role Permissions:'}
+                        </span>
+                        <span>
+                          {language === 'vi'
+                            ? 'Bạn có quyền thay đổi tình trạng thuê xe và thông tin vận hành. Các thông số thiết bị phần cứng (GPS, Camera) ở trạng thái chỉ đọc (Read-only) để tra cứu, chỉ Quản lý mới có quyền gán hoặc đổi thiết bị.'
+                            : 'You are authorized to update vehicle rental status and operational details. Hardware device parameters (GPS, Camera) are view-only and can only be assigned or modified by a Manager.'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
                   {/* 2 Cột song song: Bên trái GPS, Bên phải Camera */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
 
@@ -1187,7 +1242,7 @@ export default function FleetManagement() {
                         </span>
                       </div>
 
-                      {/* Mã IMEI Thiết bị định vị (Tự động đồng bộ từ Admin) */}
+                      {/* Mã IMEI Thiết bị định vị */}
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">
                           {t('fleet.gpsImei')}
@@ -1201,40 +1256,60 @@ export default function FleetManagement() {
                         />
                       </div>
 
-                      {/* Số Serial định vị (Combobox lấy từ thiết bị Admin) */}
+                      {/* Số Serial định vị: Manager chọn combobox, Staff xem chỉ đọc */}
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">
-                          {t('fleet.gpsSerial')}
+                          {t('fleet.gpsSerial')} {!isManager && <span className="text-slate-400 font-normal">(Chỉ xem)</span>}
                         </label>
-                        <select
-                          value={formData.gpsSerial}
-                          onChange={e => handleSelectGpsSerial(e.target.value)}
-                          className="w-full px-3 py-2 bg-white border border-sky-200 rounded-lg text-xs font-mono font-bold uppercase text-slate-800 outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-200 cursor-pointer"
-                        >
-                          <option value="">
-                            {activeGpsOptions.length > 0
-                              ? `-- ${t('fleet.selectGpsPlaceholder') || 'Chọn Serial định vị từ Admin...'} --`
-                              : `-- ${t('fleet.noGpsAvailable') || 'Không có thiết bị định vị khả dụng (đã gắn hết)'} --`}
-                          </option>
-                          {activeGpsOptions.map(dev => (
-                            <option key={dev.id || dev.serial} value={dev.serial}>
-                              {dev.serial} {dev.imei ? `(IMEI: ${dev.imei})` : ''}
+                        {isManager ? (
+                          <select
+                            value={formData.gpsSerial}
+                            onChange={e => handleSelectGpsSerial(e.target.value)}
+                            className="w-full px-3 py-2 bg-white border border-sky-200 rounded-lg text-xs font-mono font-bold uppercase text-slate-800 outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-200 cursor-pointer"
+                          >
+                            <option value="">
+                              {activeGpsOptions.length > 0
+                                ? `-- ${t('fleet.selectGpsPlaceholder') || 'Chọn Serial định vị từ Admin...'} --`
+                                : `-- ${t('fleet.noGpsAvailable') || 'Không có thiết bị định vị khả dụng (đã gắn hết)'} --`}
                             </option>
-                          ))}
-                        </select>
+                            {activeGpsOptions.map(dev => (
+                              <option key={dev.id || dev.serial} value={dev.serial}>
+                                {dev.serial} {dev.imei ? `(IMEI: ${dev.imei})` : ''}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            readOnly
+                            disabled
+                            value={formData.gpsSerial ? `${formData.gpsSerial}` : (language === 'vi' ? 'Chưa gán thiết bị định vị' : 'No GPS assigned')}
+                            className="w-full px-3 py-2 bg-slate-100/90 border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-600 outline-none cursor-not-allowed select-all"
+                          />
+                        )}
                       </div>
 
-                      {/* Ngày lắp đặt định vị */}
+                      {/* Ngày lắp đặt định vị: Manager được sửa ngày, Staff chỉ xem */}
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">
-                          {t('fleet.gpsInstallDate')}
+                          {t('fleet.gpsInstallDate')} {!isManager && <span className="text-slate-400 font-normal">(Chỉ xem)</span>}
                         </label>
-                        <input
-                          type="date"
-                          value={formData.gpsInstallDate}
-                          onChange={e => setFormData({ ...formData, gpsInstallDate: e.target.value })}
-                          className="w-full px-3 py-2 bg-white border border-sky-200 rounded-lg text-xs font-medium text-slate-800 outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-200"
-                        />
+                        {isManager ? (
+                          <input
+                            type="date"
+                            value={formData.gpsInstallDate}
+                            onChange={e => setFormData({ ...formData, gpsInstallDate: e.target.value })}
+                            className="w-full px-3 py-2 bg-white border border-sky-200 rounded-lg text-xs font-medium text-slate-800 outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-200"
+                          />
+                        ) : (
+                          <input
+                            type="text"
+                            readOnly
+                            disabled
+                            value={formData.gpsInstallDate || (language === 'vi' ? 'Chưa ghi nhận' : 'Not recorded')}
+                            className="w-full px-3 py-2 bg-slate-100/90 border border-slate-200 rounded-lg text-xs font-medium text-slate-600 outline-none cursor-not-allowed"
+                          />
+                        )}
                       </div>
                     </div>
 
@@ -1247,7 +1322,7 @@ export default function FleetManagement() {
                         </span>
                       </div>
 
-                      {/* Mã IMEI Camera AI (Tự động đồng bộ từ Admin) */}
+                      {/* Mã IMEI Camera AI */}
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">
                           {t('fleet.cameraImei')}
@@ -1261,40 +1336,60 @@ export default function FleetManagement() {
                         />
                       </div>
 
-                      {/* Số Serial Camera AI (Combobox lấy từ thiết bị Admin) */}
+                      {/* Số Serial Camera AI: Manager chọn combobox, Staff xem chỉ đọc */}
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">
-                          {t('fleet.cameraSerial')}
+                          {t('fleet.cameraSerial')} {!isManager && <span className="text-slate-400 font-normal">(Chỉ xem)</span>}
                         </label>
-                        <select
-                          value={formData.cameraSerial}
-                          onChange={e => handleSelectCameraSerial(e.target.value)}
-                          className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-lg text-xs font-mono font-bold uppercase text-slate-800 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-200 cursor-pointer"
-                        >
-                          <option value="">
-                            {activeCameraOptions.length > 0
-                              ? `-- ${t('fleet.selectCameraPlaceholder') || 'Chọn Serial Camera từ Admin...'} --`
-                              : `-- ${t('fleet.noCameraAvailable') || 'Không có Camera khả dụng (đã gắn hết)'} --`}
-                          </option>
-                          {activeCameraOptions.map(dev => (
-                            <option key={dev.id || dev.serial} value={dev.serial}>
-                              {dev.serial} {dev.imei ? `(IMEI: ${dev.imei})` : ''}
+                        {isManager ? (
+                          <select
+                            value={formData.cameraSerial}
+                            onChange={e => handleSelectCameraSerial(e.target.value)}
+                            className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-lg text-xs font-mono font-bold uppercase text-slate-800 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-200 cursor-pointer"
+                          >
+                            <option value="">
+                              {activeCameraOptions.length > 0
+                                ? `-- ${t('fleet.selectCameraPlaceholder') || 'Chọn Serial Camera từ Admin...'} --`
+                                : `-- ${t('fleet.noCameraAvailable') || 'Không có Camera khả dụng (đã gắn hết)'} --`}
                             </option>
-                          ))}
-                        </select>
+                            {activeCameraOptions.map(dev => (
+                              <option key={dev.id || dev.serial} value={dev.serial}>
+                                {dev.serial} {dev.imei ? `(IMEI: ${dev.imei})` : ''}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            readOnly
+                            disabled
+                            value={formData.cameraSerial ? `${formData.cameraSerial}` : (language === 'vi' ? 'Chưa gán Camera' : 'No Camera assigned')}
+                            className="w-full px-3 py-2 bg-slate-100/90 border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-600 outline-none cursor-not-allowed select-all"
+                          />
+                        )}
                       </div>
 
-                      {/* Ngày lắp đặt Camera */}
+                      {/* Ngày lắp đặt Camera: Manager được sửa ngày, Staff chỉ xem */}
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">
-                          {t('fleet.cameraInstallDate')}
+                          {t('fleet.cameraInstallDate')} {!isManager && <span className="text-slate-400 font-normal">(Chỉ xem)</span>}
                         </label>
-                        <input
-                          type="date"
-                          value={formData.cameraInstallDate}
-                          onChange={e => setFormData({ ...formData, cameraInstallDate: e.target.value })}
-                          className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-lg text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-200"
-                        />
+                        {isManager ? (
+                          <input
+                            type="date"
+                            value={formData.cameraInstallDate}
+                            onChange={e => setFormData({ ...formData, cameraInstallDate: e.target.value })}
+                            className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-lg text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-200"
+                          />
+                        ) : (
+                          <input
+                            type="text"
+                            readOnly
+                            disabled
+                            value={formData.cameraInstallDate || (language === 'vi' ? 'Chưa ghi nhận' : 'Not recorded')}
+                            className="w-full px-3 py-2 bg-slate-100/90 border border-slate-200 rounded-lg text-xs font-medium text-slate-600 outline-none cursor-not-allowed"
+                          />
+                        )}
                       </div>
 
                       {/* 
@@ -1305,7 +1400,7 @@ export default function FleetManagement() {
                           trạng thái "Camera hoạt động ổn định" với biểu tượng tích xanh.
                         - Phân nhánh 2 - Chưa có mốc ảnh: Hiển thị khung cảnh báo màu vàng giải thích quy trình tự động:
                           khi lắp đặt xong, bức ảnh đầu tiên chụp gửi về sẽ tự động ghi nhận làm mốc kích hoạt,
-                          kèm nút bấm thử nghiệm cho phép người dùng mô phỏng quá trình này nếu muốn.
+                          kèm nút bấm thử nghiệm cho phép người dùng mô phỏng quá trình này nếu muốn (chỉ hiển thị cho Manager).
                       */}
                       {editingVehicle && (
                         <div>
@@ -1333,17 +1428,19 @@ export default function FleetManagement() {
                                 <span className="text-amber-700">
                                   {t('fleet.firstImagePendingDesc') || 'Khi lắp đặt xong, hình ảnh đầu tiên Camera chụp gửi về sẽ tự động được tính làm mốc kích hoạt ban đầu.'}
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const nowIso = new Date().toISOString().slice(0, 16);
-                                    setFormData(prev => ({ ...prev, firstImageReceivedAt: nowIso }));
-                                  }}
-                                  className="mt-2 text-[11px] font-bold text-indigo-700 hover:text-indigo-900 flex items-center gap-1 cursor-pointer bg-white/80 hover:bg-white px-2 py-1 rounded border border-amber-200 transition"
-                                >
-                                  <Camera className="w-3 h-3 text-indigo-600" />
-                                  <span>Ghi nhận mốc ảnh đầu tiên ngay (Thử nghiệm)</span>
-                                </button>
+                                {isManager && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nowIso = new Date().toISOString().slice(0, 16);
+                                      setFormData(prev => ({ ...prev, firstImageReceivedAt: nowIso }));
+                                    }}
+                                    className="mt-2 text-[11px] font-bold text-indigo-700 hover:text-indigo-900 flex items-center gap-1 cursor-pointer bg-white/80 hover:bg-white px-2 py-1 rounded border border-amber-200 transition"
+                                  >
+                                    <Camera className="w-3 h-3 text-indigo-600" />
+                                    <span>Ghi nhận mốc ảnh đầu tiên ngay (Thử nghiệm)</span>
+                                  </button>
+                                )}
                               </div>
                             </div>
                           )}
@@ -1638,7 +1735,20 @@ export default function FleetManagement() {
               )}
             </div>
 
-            <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-100 flex justify-end">
+            <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-100 flex justify-between items-center">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = viewingVehicle;
+                  setViewingVehicle(null);
+                  handleOpenEditModal(target);
+                }}
+                className="px-4 py-2 bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-1.5 border border-sky-200 active:scale-95 shadow-2xs"
+              >
+                <Edit3 className="w-3.5 h-3.5 text-sky-600" />
+                <span>{language === 'vi' ? 'Cập nhật tình trạng / thông tin xe' : 'Update Status / Info'}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setViewingVehicle(null)}
