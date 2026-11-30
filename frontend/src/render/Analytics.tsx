@@ -61,33 +61,33 @@ interface RawEventItem {
 
 const RAW_EVENTS: RawEventItem[] = [
   // --- Dữ liệu ngày hiện tại (Hôm nay - COMPANY_A) ---
-  { id: 'EVT-017', tenantId: 'COMPANY_A', date: todayStr, time: '21:15:00', vehicle: '15C-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'UNRESOLVED' },
-  { id: 'EVT-016', tenantId: 'COMPANY_A', date: todayStr, time: '19:40:00', vehicle: '51D-987.65', driver: 'Trần Thị B', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-017', tenantId: 'COMPANY_A', date: todayStr, time: '21:15:00', vehicle: '15A-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'UNRESOLVED' },
+  { id: 'EVT-016', tenantId: 'COMPANY_A', date: todayStr, time: '19:40:00', vehicle: '51A-987.65', driver: 'Trần Thị B', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
   { id: 'EVT-015', tenantId: 'COMPANY_A', date: todayStr, time: '17:20:00', vehicle: '43A-112.22', driver: 'Hoàng Văn D', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
-  { id: 'EVT-014', tenantId: 'COMPANY_A', date: todayStr, time: '15:10:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'RESOLVED' },
-  { id: 'EVT-013', tenantId: 'COMPANY_A', date: todayStr, time: '14:35:00', vehicle: '51D-987.65', driver: 'Trần Thị B', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'UNRESOLVED' },
-  { id: 'EVT-012', tenantId: 'COMPANY_A', date: todayStr, time: '14:05:00', vehicle: '15C-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
-  { id: 'EVT-011', tenantId: 'COMPANY_A', date: todayStr, time: '11:20:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-014', tenantId: 'COMPANY_A', date: todayStr, time: '15:10:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'RESOLVED' },
+  { id: 'EVT-013', tenantId: 'COMPANY_A', date: todayStr, time: '14:35:00', vehicle: '51A-987.65', driver: 'Trần Thị B', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'UNRESOLVED' },
+  { id: 'EVT-012', tenantId: 'COMPANY_A', date: todayStr, time: '14:05:00', vehicle: '15A-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
+  { id: 'EVT-011', tenantId: 'COMPANY_A', date: todayStr, time: '11:20:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
   { id: 'EVT-010', tenantId: 'COMPANY_A', date: todayStr, time: '09:15:00', vehicle: '43A-112.22', driver: 'Hoàng Văn D', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
-  { id: 'EVT-009', tenantId: 'COMPANY_A', date: todayStr, time: '07:50:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
+  { id: 'EVT-009', tenantId: 'COMPANY_A', date: todayStr, time: '07:50:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
 
   // --- Dữ liệu test ngày 30/10 ---
-  { id: 'EVT-008', tenantId: 'COMPANY_A', date: '2026-10-30', time: '16:45:00', vehicle: '15C-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'UNRESOLVED' },
-  { id: 'EVT-007', tenantId: 'COMPANY_A', date: '2026-10-30', time: '11:20:00', vehicle: '51D-987.65', driver: 'Trần Thị B', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
-  { id: 'EVT-006', tenantId: 'COMPANY_A', date: '2026-10-30', time: '08:15:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-008', tenantId: 'COMPANY_A', date: '2026-10-30', time: '16:45:00', vehicle: '15A-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'UNRESOLVED' },
+  { id: 'EVT-007', tenantId: 'COMPANY_A', date: '2026-10-30', time: '11:20:00', vehicle: '51A-987.65', driver: 'Trần Thị B', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-006', tenantId: 'COMPANY_A', date: '2026-10-30', time: '08:15:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
 
   // --- Dữ liệu test ngày 29/10 ---
   { id: 'EVT-005', tenantId: 'COMPANY_A', date: '2026-10-29', time: '14:30:00', vehicle: '43A-112.22', driver: 'Hoàng Văn D', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'UNRESOLVED' },
-  { id: 'EVT-004', tenantId: 'COMPANY_A', date: '2026-10-29', time: '09:10:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-004', tenantId: 'COMPANY_A', date: '2026-10-29', time: '09:10:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
 
   // --- Dữ liệu cũ ---
-  { id: 'EVT-001', tenantId: 'COMPANY_A', date: '2026-10-28', time: '10:15:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'UNRESOLVED' },
-  { id: 'EVT-002', tenantId: 'COMPANY_A', date: '2026-10-28', time: '09:30:00', vehicle: '51D-987.65', driver: 'Trần Thị B', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
-  { id: 'EVT-003', tenantId: 'COMPANY_A', date: '2026-10-27', time: '14:20:00', vehicle: '29C-123.45', driver: 'Nguyễn Văn A', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
+  { id: 'EVT-001', tenantId: 'COMPANY_A', date: '2026-10-28', time: '10:15:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'UNRESOLVED' },
+  { id: 'EVT-002', tenantId: 'COMPANY_A', date: '2026-10-28', time: '09:30:00', vehicle: '51A-987.65', driver: 'Trần Thị B', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-003', tenantId: 'COMPANY_A', date: '2026-10-27', time: '14:20:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
 
   // --- COMPANY_B ---
-  { id: 'EVT-101', tenantId: 'COMPANY_B', date: todayStr, time: '14:20:00', vehicle: '51F-888.11', driver: 'Phạm Văn D', type: 'Ngáp liên tục', severity: 'LOW', status: 'UNRESOLVED' },
-  { id: 'EVT-102', tenantId: 'COMPANY_B', date: todayStr, time: '11:15:00', vehicle: '51G-999.22', driver: 'Hoàng Thị E', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-101', tenantId: 'COMPANY_B', date: todayStr, time: '14:20:00', vehicle: '51A-888.11', driver: 'Phạm Văn D', type: 'Ngáp liên tục', severity: 'LOW', status: 'UNRESOLVED' },
+  { id: 'EVT-102', tenantId: 'COMPANY_B', date: todayStr, time: '11:15:00', vehicle: '51A-999.22', driver: 'Hoàng Thị E', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
 
   // --- COMPANY_C ---
   { id: 'EVT-201', tenantId: 'COMPANY_C', date: todayStr, time: '09:45:00', vehicle: '29A-111.11', driver: 'Vũ Thị H', type: 'Chớp mắt chậm', severity: 'LOW', status: 'UNRESOLVED' },

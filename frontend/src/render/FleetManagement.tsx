@@ -97,7 +97,7 @@ export default function FleetManagement() {
     brand: '',
     model: '',
     year: new Date().getFullYear(),
-    payload: 'Xe Tải 5 Tấn',
+    payload: '5 Chỗ',
     status: 'AVAILABLE' as VehicleStatus,
     driver: '',
     driverPhone: '',
@@ -399,9 +399,9 @@ export default function FleetManagement() {
     setFormData({
       plate: '',
       brand: 'Hyundai',
-      model: 'HD72',
+      model: 'Accent',
       year: new Date().getFullYear(),
-      payload: 'Xe Tải 3.5 Tấn',
+      payload: '5 Chỗ',
       status: 'AVAILABLE',
       driver: '',
       driverPhone: '',
@@ -1069,16 +1069,16 @@ export default function FleetManagement() {
                       />
                     </div>
 
-                    {/* Dòng xe / Model */}
+                    {/* Dòng xe */}
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">
-                        {t('fleet.formModel')}
+                        {t('fleet.formModel') || 'Dòng xe'}
                       </label>
                       <input
                         type="text"
                         value={formData.model}
                         onChange={e => setFormData({ ...formData, model: e.target.value })}
-                        placeholder={t('fleet.formModelPlaceholder') || 'VD: Solati, Hino 500...'}
+                        placeholder={t('fleet.formModelPlaceholder') || 'VD: Accent, Vios, CX-5...'}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium outline-none focus:border-sky-500 focus:bg-white transition"
                       />
                     </div>
@@ -1105,7 +1105,7 @@ export default function FleetManagement() {
                         type="text"
                         value={formData.payload}
                         onChange={e => setFormData({ ...formData, payload: e.target.value })}
-                        placeholder={t('fleet.formPayloadPlaceholder') || 'VD: Xe Tải 3.5 Tấn...'}
+                        placeholder={t('fleet.formPayloadPlaceholder') || 'VD: 5 Chỗ, 7 Chỗ...'}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium outline-none focus:border-sky-500 focus:bg-white transition"
                       />
                     </div>
