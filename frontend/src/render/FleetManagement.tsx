@@ -895,10 +895,9 @@ export default function FleetManagement() {
                       </div>
                     </td>
 
-                    {/* Cột 2: Loại xe & Tải trọng */}
+                    {/* Cột 2: Tải trọng quy định */}
                     <td className="p-4">
                       <p className="font-bold text-slate-800">{v.payload}</p>
-                      <p className="text-[10px] text-slate-400 font-mono">ID: {v.id}</p>
                     </td>
 
                     {/* Cột 3: Trạng thái */}
@@ -1039,7 +1038,7 @@ export default function FleetManagement() {
                       ? (!isManager
                           ? (language === 'vi' ? 'Cập nhật tình trạng thuê xe, tài xế phụ trách và xem thông số thiết bị phần cứng' : 'Update rental status, driver info and view hardware telemetry')
                           : (t('fleet.editVehicleSubtitle') || 'Cập nhật thông tin phương tiện, thiết bị phần cứng và mốc kích hoạt nhận diện'))
-                      : (t('fleet.addVehicleSubtitle') || 'Mã định danh phần cứng (IMEI, Serial) và ngày lắp đặt thiết bị')}
+                      : (t('fleet.addVehicleSubtitle') || 'Mã định danh phần cứng IMEI, Serial và ngày lắp đặt thiết bị')}
                   </p>
                 </div>
               </div>
@@ -1213,18 +1212,18 @@ export default function FleetManagement() {
                     </div>
                   </div>
 
-                  {/* Thông báo quyền hạn cho Nhân viên (Staff): chỉ xem thông số phần cứng, không chỉnh sửa như Manager */}
+                  {/* Thông báo quyền hạn cho Nhân viên: chỉ xem thông số phần cứng, không chỉnh sửa như Quản lý */}
                   {!isManager && (
                     <div className="p-3 bg-amber-50/90 border border-amber-200/80 rounded-xl flex items-start gap-2.5 text-xs text-amber-800">
                       <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                       <div className="leading-relaxed">
                         <span className="font-bold block">
-                          {language === 'vi' ? 'Quyền hạn Nhân viên (Staff):' : 'Staff Role Permissions:'}
+                          {language === 'vi' ? 'Quyền hạn Nhân viên:' : 'Staff Role Permissions:'}
                         </span>
                         <span>
                           {language === 'vi'
-                            ? 'Bạn có quyền thay đổi tình trạng thuê xe và thông tin vận hành. Các thông số thiết bị phần cứng (GPS, Camera) ở trạng thái chỉ đọc (Read-only) để tra cứu, chỉ Quản lý mới có quyền gán hoặc đổi thiết bị.'
-                            : 'You are authorized to update vehicle rental status and operational details. Hardware device parameters (GPS, Camera) are view-only and can only be assigned or modified by a Manager.'}
+                            ? 'Bạn có quyền thay đổi tình trạng thuê xe và thông tin vận hành. Các thông số thiết bị phần cứng GPS và Camera ở trạng thái chỉ đọc để tra cứu, chỉ Quản lý mới có quyền gán hoặc đổi thiết bị.'
+                            : 'You are authorized to update vehicle rental status and operational details. Hardware device parameters GPS and Camera are view-only and can only be assigned or modified by a Manager.'}
                         </span>
                       </div>
                     </div>
@@ -1256,10 +1255,10 @@ export default function FleetManagement() {
                         />
                       </div>
 
-                      {/* Số Serial định vị: Manager chọn combobox, Staff xem chỉ đọc */}
+                      {/* Số Serial định vị */}
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">
-                          {t('fleet.gpsSerial')} {!isManager && <span className="text-slate-400 font-normal">(Chỉ xem)</span>}
+                          {t('fleet.gpsSerial')}
                         </label>
                         {isManager ? (
                           <select
@@ -1270,11 +1269,11 @@ export default function FleetManagement() {
                             <option value="">
                               {activeGpsOptions.length > 0
                                 ? `-- ${t('fleet.selectGpsPlaceholder') || 'Chọn Serial định vị từ Admin...'} --`
-                                : `-- ${t('fleet.noGpsAvailable') || 'Không có thiết bị định vị khả dụng (đã gắn hết)'} --`}
+                                : `-- ${t('fleet.noGpsAvailable') || 'Không có thiết bị định vị khả dụng'} --`}
                             </option>
                             {activeGpsOptions.map(dev => (
                               <option key={dev.id || dev.serial} value={dev.serial}>
-                                {dev.serial} {dev.imei ? `(IMEI: ${dev.imei})` : ''}
+                                {dev.serial} {dev.imei ? `- IMEI: ${dev.imei}` : ''}
                               </option>
                             ))}
                           </select>
@@ -1289,10 +1288,10 @@ export default function FleetManagement() {
                         )}
                       </div>
 
-                      {/* Ngày lắp đặt định vị: Manager được sửa ngày, Staff chỉ xem */}
+                      {/* Ngày lắp đặt định vị */}
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">
-                          {t('fleet.gpsInstallDate')} {!isManager && <span className="text-slate-400 font-normal">(Chỉ xem)</span>}
+                          {t('fleet.gpsInstallDate')}
                         </label>
                         {isManager ? (
                           <input
@@ -1336,10 +1335,10 @@ export default function FleetManagement() {
                         />
                       </div>
 
-                      {/* Số Serial Camera AI: Manager chọn combobox, Staff xem chỉ đọc */}
+                      {/* Số Serial Camera AI */}
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">
-                          {t('fleet.cameraSerial')} {!isManager && <span className="text-slate-400 font-normal">(Chỉ xem)</span>}
+                          {t('fleet.cameraSerial')}
                         </label>
                         {isManager ? (
                           <select
@@ -1350,11 +1349,11 @@ export default function FleetManagement() {
                             <option value="">
                               {activeCameraOptions.length > 0
                                 ? `-- ${t('fleet.selectCameraPlaceholder') || 'Chọn Serial Camera từ Admin...'} --`
-                                : `-- ${t('fleet.noCameraAvailable') || 'Không có Camera khả dụng (đã gắn hết)'} --`}
+                                : `-- ${t('fleet.noCameraAvailable') || 'Không có Camera khả dụng'} --`}
                             </option>
                             {activeCameraOptions.map(dev => (
                               <option key={dev.id || dev.serial} value={dev.serial}>
-                                {dev.serial} {dev.imei ? `(IMEI: ${dev.imei})` : ''}
+                                {dev.serial} {dev.imei ? `- IMEI: ${dev.imei}` : ''}
                               </option>
                             ))}
                           </select>
@@ -1369,10 +1368,10 @@ export default function FleetManagement() {
                         )}
                       </div>
 
-                      {/* Ngày lắp đặt Camera: Manager được sửa ngày, Staff chỉ xem */}
+                      {/* Ngày lắp đặt Camera */}
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">
-                          {t('fleet.cameraInstallDate')} {!isManager && <span className="text-slate-400 font-normal">(Chỉ xem)</span>}
+                          {t('fleet.cameraInstallDate')}
                         </label>
                         {isManager ? (
                           <input
@@ -1438,7 +1437,7 @@ export default function FleetManagement() {
                                     className="mt-2 text-[11px] font-bold text-indigo-700 hover:text-indigo-900 flex items-center gap-1 cursor-pointer bg-white/80 hover:bg-white px-2 py-1 rounded border border-amber-200 transition"
                                   >
                                     <Camera className="w-3 h-3 text-indigo-600" />
-                                    <span>Ghi nhận mốc ảnh đầu tiên ngay (Thử nghiệm)</span>
+                                    <span>Ghi nhận mốc ảnh đầu tiên ngay</span>
                                   </button>
                                 )}
                               </div>
