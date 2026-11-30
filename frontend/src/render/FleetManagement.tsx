@@ -96,8 +96,8 @@ export default function FleetManagement() {
     plate: '',
     brand: '',
     model: '',
-    year: new Date().getFullYear(),
-    payload: '5 Chỗ',
+    year: '' as unknown as number,
+    payload: '',
     status: 'AVAILABLE' as VehicleStatus,
     driver: '',
     driverPhone: '',
@@ -392,16 +392,16 @@ export default function FleetManagement() {
     });
   }, [vehicles, selectedStatus, searchTerm]);
 
-  // Mở modal thêm xe
+  // Mở modal thêm xe (để trống hoàn toàn các trường thông tin cơ bản để người dùng nhập mới)
   const handleOpenAddModal = () => {
     setEditingVehicle(null);
     const todayStr = new Date().toISOString().split('T')[0];
     setFormData({
       plate: '',
-      brand: 'Hyundai',
-      model: 'Accent',
-      year: new Date().getFullYear(),
-      payload: '5 Chỗ',
+      brand: '',
+      model: '',
+      year: '' as unknown as number,
+      payload: '',
       status: 'AVAILABLE',
       driver: '',
       driverPhone: '',
@@ -526,6 +526,7 @@ export default function FleetManagement() {
 
         await vehicleService.updateVehicle(tenantId, editingVehicle.id, {
           ...formData,
+          year: Number(formData.year) || new Date().getFullYear(),
           ...hardwareFields,
         });
       } else {
@@ -534,6 +535,7 @@ export default function FleetManagement() {
         }
         await vehicleService.createVehicle(tenantId, {
           ...formData,
+          year: Number(formData.year) || new Date().getFullYear(),
           firstImageReceivedAt: '', // Khi tạo mới chưa có ảnh, sẽ tính khi lắp đặt xong và chụp về
         });
       }
@@ -1114,7 +1116,7 @@ export default function FleetManagement() {
                         type="text"
                         value={formData.model}
                         onChange={e => setFormData({ ...formData, model: e.target.value })}
-                        placeholder={t('fleet.formModelPlaceholder') || 'VD: Accent, Vios, CX-5...'}
+                        placeholder="VD: Accent, Vios, CX-5..."
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium outline-none focus:border-sky-500 focus:bg-white transition"
                       />
                     </div>
@@ -1126,8 +1128,9 @@ export default function FleetManagement() {
                       </label>
                       <input
                         type="number"
-                        value={formData.year}
-                        onChange={e => setFormData({ ...formData, year: Number(e.target.value) })}
+                        value={formData.year || ''}
+                        onChange={e => setFormData({ ...formData, year: e.target.value ? Number(e.target.value) : ('' as any) })}
+                        placeholder="VD: 2024"
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium outline-none focus:border-sky-500 focus:bg-white transition"
                       />
                     </div>
@@ -1141,7 +1144,7 @@ export default function FleetManagement() {
                         type="text"
                         value={formData.payload}
                         onChange={e => setFormData({ ...formData, payload: e.target.value })}
-                        placeholder={t('fleet.formPayloadPlaceholder') || 'VD: 5 Chỗ, 7 Chỗ...'}
+                        placeholder="VD: 5 Chỗ, 7 Chỗ..."
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium outline-none focus:border-sky-500 focus:bg-white transition"
                       />
                     </div>

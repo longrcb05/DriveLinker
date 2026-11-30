@@ -1,8 +1,8 @@
 /**
  * @file Analytics.tsx
  * @description Phân hệ Phân tích và Báo cáo (Analytics & Alerts).
- * Tích hợp Sơ đồ Burndown (Burn Chart) và Biểu đồ Cột (Bar Chart) phân phối sự cố theo thời gian.
- * Theo dõi tần suất rủi ro, tiến độ triệt tiêu cảnh báo an toàn và kết xuất báo cáo CSV.
+ * Tích hợp Biểu đồ Đường (Line Chart) và Biểu đồ Cột (Bar Chart) phân phối sự cố theo thời gian.
+ * Theo dõi tần suất rủi ro, tiến độ xử lý cảnh báo an toàn và kết xuất báo cáo Excel.
  * Dữ liệu được cách ly theo định danh doanh nghiệp (tenantId).
  */
 
@@ -15,8 +15,42 @@ import axiosClient from '../api/axiosClient';
 import {
   Download, ChevronRight, AlertTriangle, ShieldCheck,
   Activity, BarChart3, PieChart, FileText, Loader2,
-  TrendingDown, Flame, CheckCircle2, Clock, FileSpreadsheet, X, Building2
+  TrendingDown, Flame, CheckCircle2, Clock, FileSpreadsheet, X, Building2,
+  Users, MessageSquare
 } from 'lucide-react';
+
+/**
+ * Cấu trúc bản ghi chi tiết tình trạng xử lý sự cố an toàn
+ */
+export interface ResolutionRecord {
+  eventId: string;
+  actionId: string;
+  actionLabel: string;
+  note: string;
+  resolvedAt: string;
+  resolvedBy: string;
+}
+
+/**
+ * Danh mục các biện pháp can thiệp an toàn nhanh dành cho điều phối viên
+ * Bao gồm:
+ * 1. Liên hệ với người đi chung được ghi trong hợp đồng để nhắc nhở tài xế
+ * 2. Biện pháp khác (nhập ghi chú chi tiết)
+ */
+export const RESOLUTION_QUICK_ACTIONS = [
+  {
+    id: 'CALL_COMPANION',
+    label: 'Liên hệ với người đi chung được ghi trong hợp đồng để nhắc nhở tài xế',
+    shortLabel: 'Liên hệ người đi chung',
+    icon: Users,
+  },
+  {
+    id: 'OTHER',
+    label: 'Biện pháp khác',
+    shortLabel: 'Biện pháp khác',
+    icon: MessageSquare,
+  }
+];
 
 const todayStr = new Date().toISOString().split('T')[0];
 
@@ -97,13 +131,22 @@ export default function Analytics() {
   const { language, t } = useLanguage();
   // Trang dùng dữ liệu mẫu; lưu các dữ liệu đã xử lý theo doanh nghiệp trên trình duyệt.
   const resolutionKey = `analytics_resolved_events:${localStorage.getItem('tenantId') || 'default'}`;
+  const resolutionNotesKey = `analytics_resolution_notes:${localStorage.getItem('tenantId') || 'default'}`;
   const [resolvedEvents, setResolvedEvents] = useState<string[]>(() => {
     try {
       const saved: unknown = JSON.parse(localStorage.getItem(resolutionKey) || '[]');
       return Array.isArray(saved) ? saved.filter((item): item is string => typeof item === 'string') : [];
     } catch { return []; }
   });
+  const [resolutionNotes, setResolutionNotes] = useState<Record<string, ResolutionRecord>>(() => {
+    try {
+      const saved = localStorage.getItem(resolutionNotesKey);
+      return saved ? JSON.parse(saved) : {};
+    } catch { return {}; }
+  });
   const [pendingEvent, setPendingEvent] = useState<(typeof RAW_EVENTS)[number] | null>(null);
+  const [selectedActionId, setSelectedActionId] = useState<string>('CALL_COMPANION');
+  const [resolutionNote, setResolutionNote] = useState<string>('');
   const [resolutionError, setResolutionError] = useState('');
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [isExporting, setIsExporting] = useState(false);
@@ -331,7 +374,11 @@ export default function Analytics() {
         ${evt.severity === 'HIGH' ? 'Cao' : evt.severity === 'MEDIUM' ? 'Trung bình' : 'Thấp'}
       </td>
       <td class="td-center ${evt.status === 'RESOLVED' ? 'stt-res' : 'stt-unres'}">
-        ${evt.status === 'RESOLVED' ? 'Đã xử lý' : 'Chưa xử lý'}
+        ${evt.status === 'RESOLVED'
+          ? (resolutionNotes[`${evt.date}:${evt.id}`]
+              ? `Đã xử lý (${resolutionNotes[`${evt.date}:${evt.id}`].actionLabel})`
+              : 'Đã xử lý')
+          : 'Chưa xử lý'}
       </td>
     </tr>
     `;
@@ -437,22 +484,71 @@ export default function Analytics() {
       );
   }, [selectedDate, plateSearch, typeFilter, statusFilter, resolvedEvents, backendEvents, tenantId]);
 
-  // Chỉ lưu khi người dùng chọn OK; hộp thoại này không gửi thông báo tới tài xế.
+  /**
+   * Phương thức: handleOpenResolutionModal
+   * Mục đích: Mở modal xử lý vi phạm an toàn, tải thông tin sự cố và trạng thái/ghi chú đã ghi nhận trước đó (nếu có).
+   */
+  const handleOpenResolutionModal = (event: RawEventItem) => {
+    const key = `${event.date}:${event.id}`;
+    const existing = resolutionNotes[key];
+    if (existing) {
+      setSelectedActionId(existing.actionId || 'CALL_COMPANION');
+      setResolutionNote(existing.note || existing.actionLabel || '');
+    } else {
+      setSelectedActionId('CALL_COMPANION');
+      setResolutionNote('Liên hệ với người đi chung được ghi trong hợp đồng để nhắc nhở tài xế');
+    }
+    setResolutionError('');
+    setPendingEvent(event);
+  };
+
+  /**
+   * Phương thức: confirmResolution
+   * Mục đích: Lưu trữ xác nhận xử lý sự cố vi phạm an toàn kèm biện pháp can thiệp và ghi chú chi tiết.
+   * Đồng bộ lên LocalStorage và gửi cập nhật lên Backend API (nếu có kết nối).
+   */
   const confirmResolution = async () => {
     if (!pendingEvent) return;
     const key = `${pendingEvent.date}:${pendingEvent.id}`;
-    const next = resolvedEvents.includes(key) ? resolvedEvents : [...resolvedEvents, key];
+    const nextResolved = resolvedEvents.includes(key) ? resolvedEvents : [...resolvedEvents, key];
+
+    const currentAction = RESOLUTION_QUICK_ACTIONS.find(a => a.id === selectedActionId) || RESOLUTION_QUICK_ACTIONS[0];
+
+    // Nếu chọn Biện pháp khác nhưng không nhập ghi chú thì yêu cầu nhập
+    if (selectedActionId === 'OTHER' && !resolutionNote.trim()) {
+      setResolutionError(language === 'vi' ? 'Vui lòng nhập nội dung ghi chú cho biện pháp khác.' : 'Please enter notes for other action.');
+      return;
+    }
+
+    const finalNote = resolutionNote.trim() || currentAction.label;
+
+    const newRecord: ResolutionRecord = {
+      eventId: pendingEvent.id,
+      actionId: selectedActionId,
+      actionLabel: currentAction.shortLabel || currentAction.label,
+      note: finalNote,
+      resolvedAt: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) + ' ' + new Date().toLocaleDateString('vi-VN'),
+      resolvedBy: userName
+    };
+
+    const nextNotes = {
+      ...resolutionNotes,
+      [key]: newRecord
+    };
+
     try {
-      localStorage.setItem(resolutionKey, JSON.stringify(next));
-      setResolvedEvents(next);
+      localStorage.setItem(resolutionKey, JSON.stringify(nextResolved));
+      localStorage.setItem(resolutionNotesKey, JSON.stringify(nextNotes));
+      setResolvedEvents(nextResolved);
+      setResolutionNotes(nextNotes);
 
       // Đồng bộ giải quyết sự cố lên Backend API nếu có token và ID cảnh báo dạng số
       const token = localStorage.getItem('token');
       if (token && /^\d+$/.test(String(pendingEvent.id))) {
         await alertService.resolveAlert(
           pendingEvent.id,
-          'RESOLVED',
-          'Nhân viên giám sát xác nhận xử lý vi phạm qua màn hình phân tích'
+          selectedActionId,
+          `${currentAction.label}: ${finalNote}`
         );
       }
 
@@ -576,13 +672,15 @@ export default function Analytics() {
     }
 
     setTimeout(() => {
-      const headers = [t('analytics.colId'), 'Date', t('analytics.colTime'), t('analytics.colVehicle'), t('analytics.colDriver'), t('analytics.colType'), t('analytics.colSeverity'), t('analytics.colStatus')];
+      const headers = [t('analytics.colId'), 'Date', t('analytics.colTime'), t('analytics.colVehicle'), t('analytics.colDriver'), t('analytics.colType'), t('analytics.colSeverity'), t('analytics.colStatus'), 'Biện pháp / Ghi chú xử lý'];
       // Bao từng ô và nhân đôi dấu ngoặc kép để dấu phẩy hoặc dấu nháy không làm lệch cột CSV.
       const csvCell = (value: string) => `"${value.replace(/"/g, '""')}"`;
       const csvRows = [headers.map(csvCell).join(',')];
 
       filteredEvents.forEach((e, idx) => {
-        csvRows.push([formatIncidentCode(idx), e.date, e.time, e.vehicle, e.driver, e.type, e.severity, e.status].map(csvCell).join(','));
+        const record = resolutionNotes[`${e.date}:${e.id}`];
+        const noteDetail = record ? `${record.actionLabel}${record.note && record.note !== record.actionLabel ? ` - ${record.note}` : ''}` : '';
+        csvRows.push([formatIncidentCode(idx), e.date, e.time, e.vehicle, e.driver, e.type, e.severity, e.status, noteDetail].map(csvCell).join(','));
       });
 
       const csvContent = "data:text/csv;charset=utf-8,﻿" + csvRows.join('\n');
@@ -697,9 +795,6 @@ export default function Analytics() {
               <div>
                 <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
                   {t('analytics.distributionTitle')}
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-600 border border-sky-200/80 font-mono">
-                    {chartMode === 'burn' ? 'BURNDOWN SLA' : 'HOURLY BAR'}
-                  </span>
                 </h3>
                 <p className="text-[11px] text-slate-400 font-medium">
                   {chartMode === 'burn'
@@ -757,16 +852,10 @@ export default function Analytics() {
             {/* Chú giải tương ứng theo chế độ */}
             <div className="flex items-center gap-3 text-[11px] font-semibold text-slate-500">
               {chartMode === 'burn' ? (
-                <>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-4 h-0.5 border-b-2 border-dashed border-slate-400 inline-block" />
-                    <span>{t('analytics.slaTarget')}</span>
-                  </span>
-                  <span className="flex items-center gap-1.5 text-sky-700">
-                    <span className="w-2.5 h-2.5 rounded-full bg-sky-500 inline-block" />
-                    <span>{t('analytics.pendingIssues')}</span>
-                  </span>
-                </>
+                <span className="flex items-center gap-1.5 text-sky-700">
+                  <span className="w-2.5 h-2.5 rounded-full bg-sky-500 inline-block" />
+                  <span>{t('analytics.pendingIssues')}</span>
+                </span>
               ) : (
                 <>
                   <span className="flex items-center gap-1.5 text-rose-600">
@@ -837,28 +926,17 @@ export default function Analytics() {
                 );
               })}
 
-              {/* TRƯỜNG HỢP 1: SƠ ĐỒ BURNDOWN (BURN CHART) */}
+              {/* TRƯỜNG HỢP 1: BIỂU ĐỒ ĐƯỜNG (LINE CHART) */}
               {chartMode === 'burn' && (
                 <>
-                  {/* Đường chuẩn mục tiêu lý tưởng (Ideal Burndown Baseline) */}
-                  <line
-                    x1="55"
-                    y1={20 + ((12 - 12) / 12) * 155}
-                    x2="600"
-                    y2={20 + ((12 - 0) / 12) * 155}
-                    stroke="#94A3B8"
-                    strokeWidth="2"
-                    strokeDasharray="5 5"
-                  />
-
-                  {/* Vùng diện tích Gradient thực tế (Actual Burndown Area) */}
+                  {/* Vùng diện tích Gradient thực tế */}
                   <path
                     d={burnAreaPath}
                     fill="url(#burnAreaGrad)"
                     className="transition-all duration-700"
                   />
 
-                  {/* Đường nối thực tế (Actual Burndown Line) */}
+                  {/* Đường nối thực tế */}
                   <path
                     d={burnLinePath}
                     fill="none"
@@ -981,10 +1059,6 @@ export default function Analytics() {
                       <span className="text-slate-300">{t('analytics.actualPending')}:</span>
                       <strong className="text-amber-400 font-mono">{chartPoints[hoveredSlot].actual} {t('analytics.casesCount')}</strong>
                     </p>
-                    <p className="flex justify-between gap-4">
-                      <span className="text-slate-400">{t('analytics.idealSla')}:</span>
-                      <span className="text-slate-300 font-mono">{chartPoints[hoveredSlot].ideal} {t('analytics.casesCount')}</span>
-                    </p>
                     <p className="text-[10px] text-emerald-400 pt-0.5">
                       {t('analytics.resolvedShift', { count: chartPoints[hoveredSlot].count })}
                     </p>
@@ -1095,9 +1169,39 @@ export default function Analytics() {
                         {e.severity}
                       </span>
                     </td>
-                    {/* chức năng " Chưa xử lý " */}
+                    {/* chức năng " Chưa xử lý " & " Đã xử lý " */}
                     <td className="p-4 text-center">
-                      {e.status === 'RESOLVED' ? <span className="inline-flex px-2 py-1 text-[10px] font-bold rounded-full bg-emerald-100 text-emerald-700">{t('analytics.resolved')}</span> : <button type="button" onClick={() => { setResolutionError(''); setPendingEvent(e); }} aria-label={`${t('analytics.unresolved')}: ${e.id}`} className="inline-flex px-2 py-1 text-[10px] font-bold rounded-full bg-amber-100 text-amber-700 hover:bg-amber-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600">{t('analytics.unresolved')}</button>}
+                      {e.status === 'RESOLVED' ? (
+                        <div className="flex flex-col items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenResolutionModal(e)}
+                            title={language === 'vi' ? 'Bấm để xem lại hoặc cập nhật ghi chú xử lý' : 'Click to view or edit resolution note'}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold rounded-full bg-emerald-100 text-emerald-700 hover:bg-emerald-200 transition-colors cursor-pointer group shadow-2xs"
+                          >
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                            <span>{t('analytics.resolved')}</span>
+                          </button>
+                          {resolutionNotes[`${e.date}:${e.id}`] && (
+                            <span
+                              className="text-[10px] text-slate-500 font-medium max-w-[140px] truncate block text-center"
+                              title={resolutionNotes[`${e.date}:${e.id}`].note || resolutionNotes[`${e.date}:${e.id}`].actionLabel}
+                            >
+                              {resolutionNotes[`${e.date}:${e.id}`].actionLabel}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenResolutionModal(e)}
+                          aria-label={`${t('analytics.unresolved')}: ${e.id}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold rounded-full bg-amber-100 text-amber-700 hover:bg-amber-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600 cursor-pointer transition-all active:scale-95 shadow-2xs"
+                        >
+                          <AlertTriangle className="w-3 h-3 text-amber-600" />
+                          <span>{t('analytics.unresolved')}</span>
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -1117,14 +1221,179 @@ export default function Analytics() {
           </div>
         </div>
       </div>
-      {/* Hộp xác nhận xử lý */}
-      {pendingEvent && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onKeyDown={event => { if (event.key === 'Escape') { setPendingEvent(null); setResolutionError(''); } }}>
-        <section role="dialog" aria-modal="true" aria-labelledby="resolution-title" className="w-full max-w-sm rounded-xl bg-white p-6 shadow-xl">
-          <h3 id="resolution-title" className="text-lg font-semibold text-slate-900">Đã xử lý &amp; nhắc nhở tài xế</h3>
-          {resolutionError && <p role="alert" className="mt-3 text-sm text-red-700">{resolutionError}</p>}
-          <div className="mt-6 flex justify-end gap-3"><button type="button" onClick={() => { setPendingEvent(null); setResolutionError(''); }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancel</button><button type="button" onClick={confirmResolution} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">OK</button></div>
-        </section>
-      </div>}
+      {/* Hộp thoại xử lý sự cố & ghi nhận biện pháp nghiệp vụ / ghi chú can thiệp tài xế */}
+      {pendingEvent && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-in fade-in duration-200"
+          onKeyDown={event => {
+            if (event.key === 'Escape') {
+              setPendingEvent(null);
+              setResolutionError('');
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="resolution-title"
+            className="w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col"
+          >
+            {/* Header modal */}
+            <div className="px-6 py-4 bg-gradient-to-r from-slate-50 via-slate-100/70 to-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shadow-xs">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id="resolution-title" className="text-base font-bold text-slate-900">
+                    {language === 'vi' ? 'Xử lý sự cố & Nhắc nhở an toàn' : 'Resolve Incident & Driver Safety Intervention'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {language === 'vi' ? 'Ghi nhận biện pháp can thiệp và tình trạng xử lý vi phạm của tài xế' : 'Record operational actions and intervention notes for driver safety'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => { setPendingEvent(null); setResolutionError(''); }}
+                className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-200/60 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Nội dung modal */}
+            <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+              {/* Thẻ tóm tắt thông tin vi phạm */}
+              <div className="bg-slate-50/80 rounded-xl p-3.5 border border-slate-200/90 grid grid-cols-2 gap-2.5 text-xs">
+                <div>
+                  <span className="text-slate-400 block font-medium">Biển số &amp; Tài xế:</span>
+                  <span className="font-bold text-slate-900">{pendingEvent.vehicle}</span>
+                  <span className="text-slate-600 ml-1.5">({pendingEvent.driver})</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block font-medium">Thời gian ghi nhận:</span>
+                  <span className="font-semibold text-slate-700 font-mono">{pendingEvent.date} {pendingEvent.time}</span>
+                </div>
+                <div className="col-span-2 flex items-center justify-between pt-2 border-t border-slate-200/60 mt-0.5">
+                  <span className="text-slate-500 font-medium">Hành vi vi phạm:</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-slate-800">{getEventTypeName(pendingEvent.type)}</span>
+                    <span className={`text-[10px] px-2 py-0.5 rounded font-bold border ${
+                      pendingEvent.severity === 'HIGH' ? 'bg-rose-50 text-rose-600 border-rose-200' :
+                      pendingEvent.severity === 'MEDIUM' ? 'bg-amber-50 text-amber-600 border-amber-200' :
+                      'bg-sky-50 text-sky-600 border-sky-200'
+                    }`}>
+                      {pendingEvent.severity === 'HIGH' ? 'Mức độ Cao' : pendingEvent.severity === 'MEDIUM' ? 'Trung bình' : 'Thấp'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Biện pháp can thiệp / xử lý nhanh */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                  Biện pháp can thiệp / xử lý nhanh <span className="text-rose-500">*</span>:
+                </label>
+                <div className="grid grid-cols-1 gap-2.5">
+                  {RESOLUTION_QUICK_ACTIONS.map(action => {
+                    const isSelected = selectedActionId === action.id;
+                    const IconComp = action.icon;
+                    return (
+                      <button
+                        key={action.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedActionId(action.id);
+                          if (action.id === 'OTHER') {
+                            if (!resolutionNote.trim() || resolutionNote === RESOLUTION_QUICK_ACTIONS[0].label) {
+                              setResolutionNote('');
+                            }
+                          } else {
+                            if (!resolutionNote.trim() || resolutionNote === 'Biện pháp khác') {
+                              setResolutionNote(action.label);
+                            }
+                          }
+                        }}
+                        className={`flex items-center gap-3 p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                          isSelected
+                            ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600 shadow-xs'
+                            : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        <div className={`p-2 rounded-lg shrink-0 ${
+                          isSelected ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'
+                        }`}>
+                          <IconComp className="w-4 h-4" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className={`text-xs font-bold leading-snug ${isSelected ? 'text-emerald-900' : 'text-slate-800'}`}>
+                            {action.label}
+                          </p>
+                        </div>
+                        {isSelected && (
+                          <span className="text-[10px] font-bold text-emerald-600 bg-emerald-100/80 px-2.5 py-0.5 rounded-full shrink-0">
+                            Đang chọn
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Ghi chú chi tiết / Tình trạng bổ sung */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                  {selectedActionId === 'OTHER' ? (
+                    <span>
+                      Ghi chú chi tiết biện pháp khác <span className="text-rose-500">*</span>:
+                    </span>
+                  ) : (
+                    <span>Ghi chú chi tiết &amp; Tình trạng cụ thể:</span>
+                  )}
+                </label>
+                <textarea
+                  rows={3}
+                  value={resolutionNote}
+                  onChange={e => setResolutionNote(e.target.value)}
+                  placeholder={
+                    selectedActionId === 'OTHER'
+                      ? "Nhập biện pháp xử lý hoặc tình trạng can thiệp thực tế tại đây..."
+                      : "Nhập thêm thông tin nếu có (ví dụ: Đã gọi người đi cùng lúc 14:35, xác nhận tài xế đã tỉnh táo...)"
+                  }
+                  className="w-full text-xs p-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent text-slate-800 placeholder:text-slate-400 resize-none bg-slate-50/50 hover:bg-white focus:bg-white transition-colors"
+                />
+              </div>
+
+              {resolutionError && (
+                <div role="alert" className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 font-medium">
+                  {resolutionError}
+                </div>
+              )}
+            </div>
+
+            {/* Footer hành động */}
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => { setPendingEvent(null); setResolutionError(''); }}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                onClick={confirmResolution}
+                className="rounded-xl bg-emerald-600 px-5 py-2 text-xs font-bold text-white hover:bg-emerald-700 shadow-sm transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Xác nhận đã xử lý</span>
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
 
       {/* =========================================================================
           MODAL XUẤT BÁO CÁO CHUYÊN NGHIỆP & IN / XUẤT PDF CHUẨN DOANH NGHIỆP
@@ -1317,6 +1586,11 @@ export default function Analytics() {
                                 }`}>
                                   {evt.status === 'RESOLVED' ? 'Đã xử lý' : 'Chưa xử lý'}
                                 </span>
+                                {evt.status === 'RESOLVED' && resolutionNotes[`${evt.date}:${evt.id}`] && (
+                                  <p className="text-[9px] text-slate-500 mt-0.5 truncate max-w-[130px] mx-auto font-medium">
+                                    {resolutionNotes[`${evt.date}:${evt.id}`].actionLabel}
+                                  </p>
+                                )}
                               </td>
                             </tr>
                           ))
