@@ -30,6 +30,7 @@ import {
   TrendingUp
 } from 'lucide-react';
 import coreAdminService from '../../api/coreAdminService';
+import { hasRealCoreToken } from '../../api/axiosClient';
 import {
   readAdminAuditLogs,
   recordAdminAction,
@@ -410,8 +411,9 @@ export default function AdminTenantList() {
           counts[tenant.id] = 0;
         }
       } else {
-        const fallbackCount =
-          tenant.id === 'COMPANY_A'
+        const fallbackCount = hasRealCoreToken()
+          ? 0
+          : tenant.id === 'COMPANY_A'
             ? 5
             : tenant.id === 'COMPANY_B'
               ? 2
@@ -432,21 +434,101 @@ export default function AdminTenantList() {
   useEffect(() => {
     loadData();
     const fetchBackendTenants = async () => {
-      if (!sessionStorage.getItem('sys_core_token')) return;
+      if (!hasRealCoreToken()) return;
       try {
         const res = await coreAdminService.getTenants();
         const list = res?.data || res;
         if (Array.isArray(list)) {
           const map: Record<string, { id: number; totalVehicles: number }> = {};
+          const byCode = new Map<string, any>();
           list.forEach((item: any) => {
             if (item?.companyCode && item?.id) {
-              map[String(item.companyCode).toUpperCase()] = {
+              const codeU = String(item.companyCode).toUpperCase();
+              map[codeU] = {
                 id: Number(item.id),
                 totalVehicles: Number(item.totalVehicles || 0),
               };
+              byCode.set(codeU, item);
             }
           });
           setBackendTenantMap(map);
+
+          const aliasMap: Record<string, string> = {
+            CTYA26: 'CTA2026',
+            COMPANY_A: 'CTA2026',
+            CTYB26: 'CTB2026',
+            COMPANY_B: 'CTB2026',
+            CTYC26: 'CTC2026',
+            COMPANY_C: 'CTC2026',
+          };
+
+          const synced = syncUnifiedPlatformData();
+          const currentTenants = [...synced.tenants];
+          const seenCodes = new Set(currentTenants.map((t) => String(t.code || '').toUpperCase()));
+          let addedNew = false;
+
+          list.forEach((item: any) => {
+            const codeU = String(item?.companyCode || '').toUpperCase();
+            if (!codeU || codeU === 'ORG_1') return;
+            const hasMatch =
+              seenCodes.has(codeU) ||
+              (codeU === 'CTA2026' && seenCodes.has('CTYA26')) ||
+              (codeU === 'CTB2026' && seenCodes.has('CTYB26')) ||
+              (codeU === 'CTC2026' && seenCodes.has('CTYC26'));
+            if (!hasMatch) {
+              const newId = `ORG_${item.id}`;
+              const tierVal: ServiceTier =
+                item.plan === 'ENTERPRISE'
+                  ? 'ENTERPRISE'
+                  : item.plan === 'PRO'
+                    ? 'PRO'
+                    : 'BASIC';
+              const createdDate = item.createdAt
+                ? String(item.createdAt).slice(0, 10)
+                : todayStr;
+              const expiresDate = item.planExpiresAt
+                ? String(item.planExpiresAt).slice(0, 10)
+                : addMonthsISO(createdDate, 6);
+              const pkgPrice = getTierPlanPrice(tierVal, 'PKG_6M');
+              currentTenants.push({
+                id: newId,
+                name: item.name,
+                code: codeU,
+                ownerName: Number(item.totalUsers || 0) === 0 ? 'Chưa khởi tạo' : 'Đã khởi tạo',
+                phone: item.contactPhone || '',
+                email: item.contactEmail || '',
+                address: item.address || tr('admin.unassigned'),
+                status: item.status === 'ACTIVE' ? 'ACTIVE' : 'SUSPENDED',
+                tier: tierVal,
+                plan: 'PKG_6M',
+                packagePrice: pkgPrice,
+                monthlyFee: Math.round(pkgPrice / 6),
+                paidAmount: pkgPrice,
+                remainingAmount: 0,
+                activatedAt: createdDate,
+                expiresAt: expiresDate,
+                evidenceHistory: [],
+                notes: 'Đồng bộ từ máy chủ Backend',
+                updatedAt: item.createdAt || new Date().toISOString(),
+              });
+              addedNew = true;
+            }
+          });
+
+          if (addedNew) {
+            commitUnifiedPlatformData(currentTenants, synced.invoices);
+            setTenants(currentTenants);
+          }
+
+          setVehicleCountMap((prev) => {
+            const next = { ...prev };
+            currentTenants.forEach((t) => {
+              const cU = String(t.code || '').toUpperCase();
+              const matched = byCode.get(cU) || byCode.get(aliasMap[cU] || '');
+              next[t.id] = matched ? Number(matched.totalVehicles || 0) : 0;
+            });
+            return next;
+          });
         }
       } catch {
         // fallback giữ nguyên dữ liệu local
@@ -825,7 +907,7 @@ export default function AdminTenantList() {
     if (formError) setFormError('');
   };
 
-  const handleSaveTenant = (e: React.FormEvent) => {
+  const handleSaveTenant = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = formValues.name.trim();
     const cleanCode = formValues.code.trim().toUpperCase();
@@ -1021,7 +1103,45 @@ export default function AdminTenantList() {
         `Cập nhật doanh nghiệp: ${cleanName} • Mã: ${cleanCode} • Hạng ${tierOpt.label} (${pkgCfg.label}) • Đã thu ${rawPaidNum.toLocaleString('vi-VN')} ₫ / ${pkgPrice.toLocaleString('vi-VN')} ₫`
       );
     } else {
-      const newId = `COMPANY_${Date.now()}`;
+      let createdBackendId: number | undefined;
+      let newId = `COMPANY_${Date.now()}`;
+      if (hasRealCoreToken()) {
+        try {
+          const bePlan =
+            formValues.tier === 'ENTERPRISE'
+              ? 'ENTERPRISE'
+              : formValues.tier === 'BASIC'
+                ? 'STARTER'
+                : 'PRO';
+          const beCreated = await coreAdminService.createTenant({
+            name: cleanName,
+            companyCode: cleanCode,
+            contactEmail: formValues.email.trim() || undefined,
+            contactPhone: cleanPhone || undefined,
+            address: cleanAddress || undefined,
+            tier: formValues.tier,
+            plan: bePlan,
+            planExpiresAt: formValues.expiresAt,
+            totalAmount: pkgPrice,
+            paidAmount: rawPaidNum,
+          });
+          const createdOrg = beCreated?.data || beCreated;
+          if (createdOrg?.id) {
+            createdBackendId = Number(createdOrg.id);
+            newId = `ORG_${createdBackendId}`;
+          }
+        } catch (beErr: any) {
+          setFormError(
+            beErr?.response?.data?.message ||
+              beErr?.message ||
+              (adminLang === 'en'
+                ? 'Failed to create organization on server.'
+                : 'Không thể khởi tạo doanh nghiệp trên máy chủ.')
+          );
+          return;
+        }
+      }
+
       const initialEvidence: ContractEvidenceItem = {
         id: `ev-${Date.now()}`,
         type: 'INITIAL',
@@ -1039,7 +1159,7 @@ export default function AdminTenantList() {
         id: newId,
         name: cleanName,
         code: cleanCode,
-        ownerName: cleanOwner,
+        ownerName: cleanOwner || (hasRealCoreToken() ? 'Chưa khởi tạo' : ''),
         phone: cleanPhone,
         email: formValues.email.trim(),
         address: cleanAddress || tr('admin.unassigned'),
@@ -1082,6 +1202,12 @@ export default function AdminTenantList() {
       };
 
       persistAll([...tenants, newTenant], [newInvoice, ...currentInvoices]);
+      if (createdBackendId) {
+        setBackendTenantMap((prev) => ({
+          ...prev,
+          [cleanCode]: { id: createdBackendId!, totalVehicles: 0 },
+        }));
+      }
       setVehicleCountMap((prev) => ({ ...prev, [newId]: 0 }));
       logAction(
         adminLang === 'en' ? 'CREATE' : 'THÊM MỚI',

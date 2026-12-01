@@ -209,11 +209,14 @@ export default function Overview() {
     });
   };
 
-  // Dữ liệu xe thực tế từ vehicleService & MOCK_DATA
+  // Dữ liệu xe thực tế từ vehicleService & MOCK_DATA (không rò rỉ dữ liệu mẫu vào công ty mới/đang kết nối BE)
+  const isStrictEmptyTenant =
+    Boolean(localStorage.getItem('token') && !localStorage.getItem('token')?.startsWith('dl_')) ||
+    !MOCK_DATA_BY_TENANT[tenantId];
   const defaultTenantData = MOCK_DATA_BY_TENANT[tenantId] || DEFAULT_DATA;
   const [mapCenter, setMapCenter] = useState<[number, number]>(defaultTenantData.center);
-  const [vehicles, setVehicles] = useState<OverviewVehicle[]>(defaultTenantData.vehicles);
-  const [alerts, setAlerts] = useState<OverviewAlert[]>(defaultTenantData.alerts);
+  const [vehicles, setVehicles] = useState<OverviewVehicle[]>(isStrictEmptyTenant ? [] : defaultTenantData.vehicles);
+  const [alerts, setAlerts] = useState<OverviewAlert[]>(isStrictEmptyTenant ? [] : defaultTenantData.alerts);
   const [mapType, setMapType] = useState<'m' | 'y'>('m');
   const [backendSummary, setBackendSummary] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -226,7 +229,10 @@ export default function Overview() {
     try {
       // 1. Truy xuất danh sách xe thực tế từ vehicleService (kèm sync backend nếu có token)
       const fleet = await vehicleService.getFleetList(tenantId);
-      const baseData = MOCK_DATA_BY_TENANT[tenantId] || DEFAULT_DATA;
+      const token = localStorage.getItem('token');
+      const isRealToken = Boolean(token && !token.startsWith('dl_'));
+      const demoTenantData = MOCK_DATA_BY_TENANT[tenantId];
+      const baseData = demoTenantData || DEFAULT_DATA;
       setMapCenter(baseData.center);
 
       if (fleet && fleet.length > 0) {
@@ -270,13 +276,16 @@ export default function Overview() {
         });
         setVehicles(mappedVehicles);
       } else {
-        setVehicles(baseData.vehicles);
+        setVehicles(!isRealToken && demoTenantData ? demoTenantData.vehicles : []);
       }
 
-      // 2. Đồng bộ số liệu KPI và Alerts từ backend API nếu có token xác thực
+      if (isRealToken || !demoTenantData) {
+        setAlerts([]);
+      }
+
+      // 2. Đồng bộ số liệu KPI và Alerts từ backend API nếu có token xác thực thực
       try {
-        const token = localStorage.getItem('token');
-        if (token) {
+        if (isRealToken) {
           const [summaryRes, alertsRes] = await Promise.allSettled([
             dashboardService.getSummary(),
             alertService.getAlerts('NEW')
@@ -289,7 +298,7 @@ export default function Overview() {
 
           if (alertsRes.status === 'fulfilled' && alertsRes.value) {
             const list = alertsRes.value.data || alertsRes.value;
-            if (Array.isArray(list) && list.length > 0) {
+            if (Array.isArray(list)) {
               const mappedAlerts: OverviewAlert[] = list.map((a: any) => ({
                 id: String(a.id || a.eventId || Math.random()),
                 type: a.alertType === 'DROWSINESS' ? 'Cảnh báo Ngủ gật' : (a.alertType || 'Cảnh báo an toàn'),
@@ -371,8 +380,10 @@ export default function Overview() {
 
   // Tính toán số liệu Hiệu suất Doanh thu dựa trên tháng được chọn (currentViewDate) và dữ liệu thực tế
   const revenueData = useMemo(() => {
+    const token = localStorage.getItem('token');
+    const isRealOrCustom = Boolean(token && !token.startsWith('dl_')) || !MOCK_DATA_BY_TENANT[tenantId];
     const baseRevenue = (MOCK_DATA_BY_TENANT[tenantId] || DEFAULT_DATA).revenue;
-    const baseAmountNum = parseFloat(baseRevenue.amount) || 128.5;
+    const baseAmountNum = isRealOrCustom ? 0 : (parseFloat(baseRevenue.amount) || 128.5);
 
     const viewYear = currentViewDate.getFullYear();
     const viewMonth = currentViewDate.getMonth();
@@ -422,6 +433,10 @@ export default function Overview() {
         finalGrowthPercent = '+12.4%';
         finalGrowthText = 'Tăng 12%';
       }
+    } else if (isRealOrCustom) {
+      finalAmount = 0;
+      finalGrowthPercent = '0.0%';
+      finalGrowthText = 'Chưa phát sinh doanh thu';
     } else {
       // Hệ số tăng trưởng theo tháng lịch sử (tháng trước thấp hơn, tạo xu hướng tăng trưởng thực tế)
       const factor = Math.max(0.65, 1 + monthDiff * 0.08);
@@ -436,9 +451,9 @@ export default function Overview() {
     const servicePart = (finalAmount * 0.25).toFixed(1);
 
     const rentingCount = vehicles.filter(v => v.status === 'RENTING' || v.status === 'RENTED').length;
-    const totalCount = vehicles.length || 5;
-    const currentUtil = Math.round((rentingCount / totalCount) * 100);
-    const historicalUtil = Math.max(40, Math.min(95, currentUtil + monthDiff * 4));
+    const totalCount = vehicles.length;
+    const currentUtil = totalCount > 0 ? Math.round((rentingCount / totalCount) * 100) : 0;
+    const historicalUtil = totalCount > 0 ? Math.max(40, Math.min(95, currentUtil + monthDiff * 4)) : 0;
 
     return {
       amount: finalAmount.toFixed(1),

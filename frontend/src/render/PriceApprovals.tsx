@@ -96,11 +96,11 @@ export default function PriceApprovals() {
 
     const [requests, setRequests] = useState<PriceRequest[]>(() => {
         const all = safeParseStorage<PriceRequest[]>('sys_price_requests', []);
-        return all.filter(r => !r.tenantId || r.tenantId === tenantId);
+        return all.filter(r => r.tenantId === tenantId);
     });
     const [contracts, setContracts] = useState<EContract[]>(() => {
         const all = safeParseStorage<EContract[]>('sys_e_contracts', []);
-        return all.filter(c => (c as any).tenantId === tenantId || !(c as any).tenantId);
+        return all.filter(c => (c as any).tenantId === tenantId);
     });
     const [activeTab, setActiveTab] = useState<'PENDING' | 'HISTORY'>('PENDING');
 
@@ -146,49 +146,42 @@ export default function PriceApprovals() {
         });
         allRequests = uniqueRequests;
 
-        // Đồng bộ từ Backend API nếu có token
+        // Đồng bộ từ Backend API nếu có token thực
         try {
             const token = localStorage.getItem('token');
-            if (token) {
+            const isRealToken = Boolean(token && !token.startsWith('dl_'));
+            if (isRealToken) {
                 const res = await priceService.getRequests();
                 const beList = res?.data || res;
-                if (Array.isArray(beList) && beList.length > 0) {
-                    let hasNew = false;
-                    beList.forEach((beReq: any) => {
+                if (Array.isArray(beList)) {
+                    const syncedForTenant: PriceRequest[] = beList.map((beReq: any) => {
                         const beIdStr = String(beReq.id);
                         const cIdStr = `HD-${beReq.contractId}`;
-                        const exists = allRequests.some((r) => 
-                            String(r.id) === beIdStr || 
-                            String(r.id) === `REQ-${beIdStr}` ||
-                            String(r.contractId) === cIdStr
-                        );
-                        if (!exists) {
-                            hasNew = true;
-                            allRequests.unshift({
-                                id: beIdStr,
-                                tenantId,
-                                contractId: cIdStr,
-                                staff: beReq.requester?.fullName || beReq.requester?.username || 'Nhân viên',
-                                reason: beReq.reason || 'Đổi giá hợp đồng',
-                                suggestedPrice: beReq.proposedPrice || 0,
-                                status: beReq.status === 'PENDING' ? 'PENDING' : beReq.status === 'APPROVED' ? 'APPROVED' : 'REJECTED',
-                                managerNote: beReq.managerNote || '',
-                                processedAt: beReq.processedAt
-                            });
-                            seenIds.add(beIdStr);
-                        }
+                        return {
+                            id: beIdStr,
+                            tenantId,
+                            contractId: cIdStr,
+                            staff: beReq.requester?.fullName || beReq.requester?.username || 'Nhân viên',
+                            reason: beReq.reason || 'Đổi giá hợp đồng',
+                            suggestedPrice: beReq.proposedPrice || 0,
+                            status: beReq.status === 'PENDING' ? 'PENDING' : beReq.status === 'APPROVED' ? 'APPROVED' : 'REJECTED',
+                            managerNote: beReq.managerNote || '',
+                            processedAt: beReq.processedAt
+                        };
                     });
-                    if (hasNew) {
-                        localStorage.setItem('sys_price_requests', JSON.stringify(allRequests));
-                    }
+                    allRequests = [
+                        ...allRequests.filter(r => r.tenantId !== tenantId),
+                        ...syncedForTenant
+                    ];
+                    localStorage.setItem('sys_price_requests', JSON.stringify(allRequests));
                 }
             }
         } catch (err) {
             console.warn('Backend price requests sync fallback:', err);
         }
 
-        const filteredReqs = allRequests.filter(r => !r.tenantId || r.tenantId === tenantId);
-        const filteredContracts = safeParseStorage<EContract[]>('sys_e_contracts', []).filter(c => (c as any).tenantId === tenantId || !(c as any).tenantId);
+        const filteredReqs = allRequests.filter(r => r.tenantId === tenantId);
+        const filteredContracts = safeParseStorage<EContract[]>('sys_e_contracts', []).filter(c => (c as any).tenantId === tenantId);
         setRequests(filteredReqs);
         setContracts(filteredContracts);
     }, [tenantId]);

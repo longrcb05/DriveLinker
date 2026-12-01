@@ -109,12 +109,25 @@ export class TenantController {
   }
 
   /**
+   * Cho phép Tenant Admin (ADMIN) hoặc System Admin đang Impersonate khởi tạo/quản lý nhân sự chi nhánh.
+   */
+  private static requireTenantUserManager(user: {
+    role: string;
+    isImpersonating?: boolean;
+  }) {
+    if (user.role === 'SUPER_ADMIN_VIEW' && user.isImpersonating) {
+      return;
+    }
+    RoleGuard.requireTenantAdmin(user as Parameters<typeof RoleGuard.requireTenantAdmin>[0]);
+  }
+
+  /**
    * POST /api/tenant/users
    */
   static async createUser(request: NextRequest) {
     try {
       const user = await RoleGuard.requireAuth(request);
-      RoleGuard.requireTenantAdmin(user);
+      TenantController.requireTenantUserManager(user);
 
       const body = await request.json();
       const created = await TenantService.createUser(user.organizationId, user.userId, body);
@@ -130,14 +143,15 @@ export class TenantController {
   static async updateUserStatus(request: NextRequest, targetUserId: number) {
     try {
       const user = await RoleGuard.requireAuth(request);
-      RoleGuard.requireTenantAdmin(user);
+      TenantController.requireTenantUserManager(user);
 
       const body = await request.json();
       const updated = await TenantService.updateUserStatus(
         user.organizationId,
         user.userId,
         targetUserId,
-        body
+        body,
+        Boolean(user.isImpersonating)
       );
       return ApiResponse.success(updated, 'Cập nhật tài khoản nhân sự thành công.');
     } catch (error: unknown) {

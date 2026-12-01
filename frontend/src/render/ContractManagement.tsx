@@ -11,6 +11,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { isManagerRole } from '../utils/roleUtils';
 import contractService from '../api/contractService';
 import priceService from '../api/priceService';
+import { hasRealTenantToken } from '../api/axiosClient';
 
 export default function ContractManagement() {
   const { t } = useLanguage();
@@ -35,24 +36,31 @@ export default function ContractManagement() {
 
     let allContracts = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
 
-    // Đồng bộ từ Backend API nếu có token xác thực
+    // Đồng bộ từ Backend API nếu có token xác thực thực
     try {
-      const token = localStorage.getItem('token');
-      if (token) {
+      if (hasRealTenantToken()) {
         const beRes = await contractService.getAll();
         const beList = beRes?.data || beRes;
-        if (Array.isArray(beList) && beList.length > 0) {
-          let hasNew = false;
-          beList.forEach((bc: any) => {
+        if (Array.isArray(beList)) {
+          const prevById = new Map<string, any>();
+          allContracts
+            .filter((c: any) => c.tenantId === tenantId)
+            .forEach((c: any) => {
+              if (c.backendId) prevById.set(String(c.backendId), c);
+              if (c.id) prevById.set(String(c.id), c);
+            });
+
+          const syncedForTenant = beList.map((bc: any) => {
             const cId = `HD-${bc.id}`;
-            const existingIdx = allContracts.findIndex((c: any) => c.id === cId || c.backendId === bc.id);
-            const normalizedEntry = {
+            const cur = prevById.get(String(bc.id)) || prevById.get(cId) || {};
+            return {
+              ...cur,
               id: cId,
               backendId: bc.id,
               tenantId,
-              partnerName: bc.customerName || bc.customer?.fullName || 'Khách hàng',
-              partnerPhone: bc.customerPhone || bc.customer?.phone || '',
-              carPlate: bc.licensePlate || bc.vehicle?.licensePlate || 'Xe hệ thống',
+              partnerName: bc.customerName || bc.customer?.fullName || cur.partnerName || 'Khách hàng',
+              partnerPhone: bc.customerPhone || bc.customer?.phone || cur.partnerPhone || '',
+              carPlate: bc.licensePlate || bc.vehicle?.licensePlate || cur.carPlate || 'Xe hệ thống',
               type: 'E_CONTRACT',
               status: bc.status || 'DRAFT',
               recallStatus: bc.recallStatus,
@@ -65,31 +73,13 @@ export default function ContractManagement() {
               vehicle: bc.vehicle,
               customer: bc.customer
             };
-            if (existingIdx < 0) {
-              hasNew = true;
-              allContracts.unshift(normalizedEntry);
-            } else {
-              const cur = allContracts[existingIdx];
-              if (
-                cur.status !== normalizedEntry.status ||
-                Number(cur.price || 0) !== Number(normalizedEntry.price || 0) ||
-                cur.recallStatus !== normalizedEntry.recallStatus
-              ) {
-                allContracts[existingIdx] = {
-                  ...cur,
-                  status: normalizedEntry.status,
-                  recallStatus: normalizedEntry.recallStatus ?? cur.recallStatus,
-                  price: normalizedEntry.price,
-                  totalRentalAmount: normalizedEntry.totalRentalAmount || cur.totalRentalAmount,
-                  value: normalizedEntry.value,
-                };
-                hasNew = true;
-              }
-            }
           });
-          if (hasNew) {
-            localStorage.setItem('sys_e_contracts', JSON.stringify(allContracts));
-          }
+
+          allContracts = [
+            ...allContracts.filter((c: any) => c.tenantId !== tenantId),
+            ...syncedForTenant
+          ];
+          localStorage.setItem('sys_e_contracts', JSON.stringify(allContracts));
         }
       }
     } catch (err) {
@@ -106,7 +96,7 @@ export default function ContractManagement() {
     });
     const merged = Array.from(draftMap.values());
     localStorage.setItem('sys_contract_drafts', JSON.stringify(merged));
-    setDrafts(merged.filter((d: any) => d.tenantId === tenantId || !d.tenantId).reverse());
+    setDrafts(merged.filter((d: any) => d.tenantId === tenantId).reverse());
   }, [tenantId]);
 
   useEffect(() => {

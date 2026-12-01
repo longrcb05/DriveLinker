@@ -25,7 +25,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { isManagerRole } from '../utils/roleUtils';
 import tenantService from '../api/tenantService';
-import axiosClient from '../api/axiosClient';
+import axiosClient, { hasRealTenantToken, isKnownDemoTenant } from '../api/axiosClient';
 import { recordAdminAction } from './admin/adminAudit';
 import {
   Key,
@@ -373,20 +373,18 @@ export default function Settings() {
         ]);
 
         const rawUsers = Array.isArray(usersRes.data?.data) ? usersRes.data.data : [];
-        if (rawUsers.length > 0) {
-          setAccountList(
-            rawUsers.map((u: any) => ({
-              id: String(u.id),
-              tenantId,
-              username: u.username,
-              fullName: u.fullName,
-              email: u.email || '',
-              role: u.role,
-              status: u.status,
-              createdAt: u.createdAt ? String(u.createdAt).slice(0, 10) : '',
-            }))
-          );
-        }
+        setAccountList(
+          rawUsers.map((u: any) => ({
+            id: String(u.id),
+            tenantId,
+            username: u.username,
+            fullName: u.fullName,
+            email: u.email || '',
+            role: u.role === 'ADMIN' || u.role === 'TENANT_ADMIN' ? 'TENANT_ADMIN' : 'TENANT_STAFF',
+            status: u.status,
+            createdAt: u.createdAt ? String(u.createdAt).slice(0, 10) : '',
+          }))
+        );
 
         const rawDevices = Array.isArray(devicesRes?.data) ? devicesRes.data : [];
         setDeviceList(
@@ -428,6 +426,13 @@ export default function Settings() {
       }
     }
 
+    if (hasRealTenantToken() || !isKnownDemoTenant(tenantId)) {
+      setActivityLogs([]);
+      setAccountList([]);
+      setDeviceList([]);
+      return;
+    }
+
     const allLogs = safeParse<AuditLogItem[]>('sys_logs', []);
     setActivityLogs(
       allLogs
@@ -443,9 +448,11 @@ export default function Settings() {
   }, [tenantId]);
 
   useEffect(() => {
-    ensureSeedData();
+    if (!hasRealTenantToken() && isKnownDemoTenant(tenantId)) {
+      ensureSeedData();
+    }
     void loadData();
-  }, [loadData]);
+  }, [loadData, tenantId]);
 
   // Đóng nhanh modal bằng phím ESC
   useEffect(() => {
@@ -1313,7 +1320,7 @@ export default function Settings() {
                         </td>
                         <td className="p-4 text-slate-600 text-xs">{acc.email}</td>
                         <td className="p-4">
-                          {acc.role === 'TENANT_ADMIN' ? (
+                          {acc.role === 'TENANT_ADMIN' || acc.role === 'ADMIN' ? (
                             <span className="px-2.5 py-1 text-xs font-bold rounded-md bg-purple-50 text-purple-700 border border-purple-200">
                               {t('settings.roleAdmin')}
                             </span>

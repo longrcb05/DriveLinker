@@ -139,6 +139,9 @@ export class CoreAdminService {
       contactPhone: t.phone,
       address: t.address,
       status: t.status,
+      plan: t.plan,
+      planExpiresAt: t.planExpiresAt ? t.planExpiresAt.toISOString() : null,
+      coreServicesJson: t.coreServicesJson || null,
       totalVehicles: t._count.vehicles,
       totalUsers: t._count.users,
       totalContracts: t._count.rentalContracts,
@@ -146,8 +149,16 @@ export class CoreAdminService {
     }));
   }
 
+  private static normalizeOrganizationPlan(rawPlan?: string): string {
+    const upper = String(rawPlan || '').trim().toUpperCase();
+    if (upper === 'ENTERPRISE') return 'ENTERPRISE';
+    if (upper === 'PRO' || upper === 'PROFESSIONAL') return 'PRO';
+    if (upper === 'STARTER' || upper === 'BASIC') return 'STARTER';
+    return 'TRIAL_14D';
+  }
+
   /**
-   * Tạo doanh nghiệp (Tenant) mới cùng tài khoản Quản trị viên khởi tạo.
+   * Tạo doanh nghiệp (Tenant) mới (mặc định trắng trơn: 0 xe, 0 hợp đồng, 0 Manager/Staff; chỉ tạo user nếu request chủ động truyền đủ adminUsername + adminPassword).
    */
   static async createTenant(data: {
     name: string;
@@ -155,6 +166,15 @@ export class CoreAdminService {
     contactEmail?: string;
     contactPhone?: string;
     address?: string;
+    status?: string;
+    plan?: string;
+    tier?: string;
+    planExpiresAt?: string;
+    expiresAt?: string;
+    activatedAt?: string;
+    paidAmount?: number;
+    totalAmount?: number;
+    invoiceCode?: string;
     adminUsername?: string;
     adminPassword?: string;
     adminFullName?: string;
@@ -178,19 +198,31 @@ export class CoreAdminService {
       throw new Error(`Mã doanh nghiệp "${code}" đã tồn tại trên hệ thống.`);
     }
 
+    const normalizedPlan = CoreAdminService.normalizeOrganizationPlan(data.plan || data.tier);
+    const expiryInput = data.planExpiresAt || data.expiresAt;
+    const parsedExpiry = expiryInput ? new Date(expiryInput) : null;
+    const validExpiry =
+      parsedExpiry && !Number.isNaN(parsedExpiry.getTime()) ? parsedExpiry : null;
+
+    const orgStatus = data.status && ['ACTIVE', 'SUSPENDED', 'LOCKED'].includes(data.status.toUpperCase())
+      ? data.status.toUpperCase()
+      : 'ACTIVE';
+
     return await prisma.$transaction(async (tx) => {
       const org = await tx.organization.create({
         data: {
-          name: data.name,
+          name: data.name.trim(),
           companyCode: code,
           email: data.contactEmail || null,
           phone: data.contactPhone || null,
           address: data.address || null,
-          status: 'ACTIVE',
+          status: orgStatus,
+          plan: normalizedPlan,
+          planExpiresAt: validExpiry,
         },
       });
 
-      // Tạo tài khoản admin mặc định cho công ty nếu có thông tin
+      // Chỉ khởi tạo user ban đầu nếu caller chủ động yêu cầu (tạo từ Admin Portal để trống hoàn toàn để System Admin Impersonate khởi tạo sau)
       if (data.adminUsername && data.adminPassword) {
         const adminRole = await tx.role.findFirst({
           where: { name: { in: ['ADMIN', 'TENANT_ADMIN'] } },
@@ -203,12 +235,47 @@ export class CoreAdminService {
             roleId: adminRole ? adminRole.id : 1,
             username: data.adminUsername,
             passwordHash: hash,
-            fullName: data.adminFullName || `${data.name} Admin`,
+            fullName: data.adminFullName || `${data.name.trim()} Admin`,
             email: data.contactEmail || `${data.adminUsername}@${code.toLowerCase()}.vn`,
             status: 'ACTIVE',
           },
         });
       }
+
+      const invoiceAmount = Number(data.totalAmount ?? data.paidAmount ?? 0);
+      if (invoiceAmount > 0 || data.invoiceCode) {
+        const now = new Date();
+        const billingPeriod = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        const paidVal = Number(data.paidAmount || 0);
+        const invStatus = paidVal >= invoiceAmount && invoiceAmount > 0 ? 'PAID' : 'PENDING';
+        await tx.billingInvoice.create({
+          data: {
+            invoiceCode: data.invoiceCode || `INV-${code}-${billingPeriod}-${Date.now().toString().slice(-4)}`,
+            organizationId: org.id,
+            plan: normalizedPlan,
+            vehicleCount: 0,
+            amount: invoiceAmount > 0 ? invoiceAmount : 0,
+            status: invStatus,
+            billingPeriod,
+            dueDate: new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000),
+            paidAt: invStatus === 'PAID' ? now : null,
+          },
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          organizationId: org.id,
+          action: 'CREATE_TENANT',
+          entityType: 'Organization',
+          entityId: String(org.id),
+          metadata: JSON.stringify({
+            companyCode: code,
+            plan: normalizedPlan,
+            blankAccountInit: !(data.adminUsername && data.adminPassword),
+          }),
+        },
+      });
 
       return org;
     });

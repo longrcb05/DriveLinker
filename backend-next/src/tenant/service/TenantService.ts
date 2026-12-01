@@ -255,7 +255,8 @@ export class TenantService {
     organizationId: number,
     actorUserId: number,
     targetUserId: number,
-    data: { status?: string; role?: string; newPassword?: string }
+    data: { status?: string; role?: string; newPassword?: string },
+    isImpersonating = false
   ) {
     const target = await prisma.user.findFirst({
       where: { id: targetUserId, organizationId },
@@ -266,7 +267,7 @@ export class TenantService {
       throw new Error('Không tìm thấy tài khoản nhân sự.');
     }
 
-    if (target.id === actorUserId && data.status === 'LOCKED') {
+    if (!isImpersonating && target.id === actorUserId && data.status === 'LOCKED') {
       throw new Error('Không thể tự khóa tài khoản của chính mình.');
     }
 
