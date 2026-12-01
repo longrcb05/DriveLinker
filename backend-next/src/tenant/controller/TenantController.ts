@@ -35,8 +35,9 @@ export class TenantController {
   static async getAccessDevices(request: NextRequest) {
     try {
       const user = await RoleGuard.requireAuth(request);
-      if (user.role !== TENANT_ROLES.ADMIN && user.role !== 'TENANT_ADMIN' && user.role !== TENANT_ROLES.SUPER_ADMIN_VIEW) {
-        return ApiResponse.forbidden('Chỉ Quản lý (ADMIN) mới có quyền xem danh sách thiết bị truy cập.');
+      const allowed = [TENANT_ROLES.ADMIN, 'TENANT_ADMIN', TENANT_ROLES.MANAGER, 'TENANT_MANAGER', TENANT_ROLES.SUPER_ADMIN_VIEW];
+      if (!allowed.includes(user.role as any)) {
+        return ApiResponse.forbidden('Chỉ Quản trị viên (Admin / Manage) mới có quyền xem danh sách thiết bị truy cập.');
       }
       const devices = await TenantService.getAccessDevices(user.organizationId);
       return ApiResponse.success(devices);
@@ -82,8 +83,9 @@ export class TenantController {
   static async getAuditLogs(request: NextRequest) {
     try {
       const user = await RoleGuard.requireAuth(request);
-      if (user.role !== TENANT_ROLES.ADMIN && user.role !== 'TENANT_ADMIN' && user.role !== TENANT_ROLES.SUPER_ADMIN_VIEW) {
-        return ApiResponse.forbidden('Chỉ Quản lý (ADMIN) mới có quyền xem nhật ký thao tác.');
+      const allowed = [TENANT_ROLES.ADMIN, 'TENANT_ADMIN', TENANT_ROLES.MANAGER, 'TENANT_MANAGER', TENANT_ROLES.SUPER_ADMIN_VIEW];
+      if (!allowed.includes(user.role as any)) {
+        return ApiResponse.forbidden('Chỉ Quản trị viên (Admin / Manage) mới có quyền xem nhật ký thao tác.');
       }
       const logs = await TenantService.getAuditLogs(user.organizationId);
       return ApiResponse.success(logs);
@@ -98,8 +100,9 @@ export class TenantController {
   static async getUsers(request: NextRequest) {
     try {
       const user = await RoleGuard.requireAuth(request);
-      if (user.role !== TENANT_ROLES.ADMIN && user.role !== 'TENANT_ADMIN' && user.role !== TENANT_ROLES.SUPER_ADMIN_VIEW) {
-        return ApiResponse.forbidden('Chỉ Quản lý (ADMIN) mới có quyền xem danh sách nhân sự.');
+      const allowed = [TENANT_ROLES.ADMIN, 'TENANT_ADMIN', TENANT_ROLES.MANAGER, 'TENANT_MANAGER', TENANT_ROLES.SUPER_ADMIN_VIEW];
+      if (!allowed.includes(user.role as any)) {
+        return ApiResponse.forbidden('Chỉ Quản trị viên (Admin / Manage) mới có quyền xem danh sách nhân sự.');
       }
       const users = await TenantService.getUsers(user.organizationId);
       return ApiResponse.success(users);
@@ -130,7 +133,13 @@ export class TenantController {
       TenantController.requireTenantUserManager(user);
 
       const body = await request.json();
-      const created = await TenantService.createUser(user.organizationId, user.userId, body);
+      const created = await TenantService.createUser(
+        user.organizationId,
+        user.userId,
+        body,
+        user.role,
+        Boolean(user.isImpersonating)
+      );
       return ApiResponse.success(created, 'Tạo tài khoản nhân sự thành công.');
     } catch (error: unknown) {
       return handleApiError(error, 'Lỗi tạo tài khoản nhân sự.');
@@ -151,6 +160,7 @@ export class TenantController {
         user.userId,
         targetUserId,
         body,
+        user.role,
         Boolean(user.isImpersonating)
       );
       return ApiResponse.success(updated, 'Cập nhật tài khoản nhân sự thành công.');

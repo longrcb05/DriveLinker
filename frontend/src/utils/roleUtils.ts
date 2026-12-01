@@ -4,10 +4,18 @@
  * Giúp tương thích 100% giữa Backend (ADMIN, STAFF) và Frontend (TENANT_ADMIN, TENANT_STAFF, SUPER_ADMIN_VIEW).
  */
 
-export type UserRole = 'ADMIN' | 'STAFF' | 'TENANT_ADMIN' | 'TENANT_STAFF' | 'SUPER_ADMIN_VIEW';
+export type UserRole =
+  | 'ADMIN'
+  | 'MANAGER'
+  | 'STAFF'
+  | 'TENANT_ADMIN'
+  | 'TENANT_MANAGER'
+  | 'TENANT_STAFF'
+  | 'SUPER_ADMIN_VIEW';
 
 /**
- * Chuẩn hóa role về dạng thống nhất.
+ * Chuẩn hóa role về dạng thống nhất phục vụ phân quyền màn hình.
+ * Lưu ý: TENANT_MANAGER / MANAGER có toàn bộ quyền vận hành tương đương ADMIN.
  */
 export function normalizeRole(rawRole?: string | null): 'ADMIN' | 'STAFF' | 'SUPER_ADMIN_VIEW' {
   if (!rawRole) return 'STAFF';
@@ -15,10 +23,41 @@ export function normalizeRole(rawRole?: string | null): 'ADMIN' | 'STAFF' | 'SUP
   if (role === 'SUPER_ADMIN_VIEW' || role === 'SUPER_ADMIN') {
     return 'SUPER_ADMIN_VIEW';
   }
-  if (role === 'ADMIN' || role === 'TENANT_ADMIN' || role === 'SYS_ADMIN' || role === 'MANAGER') {
+  if (
+    role === 'ADMIN' ||
+    role === 'TENANT_ADMIN' ||
+    role === 'SYS_ADMIN' ||
+    role === 'MANAGER' ||
+    role === 'TENANT_MANAGER' ||
+    role === 'MANAGE'
+  ) {
     return 'ADMIN';
   }
   return 'STAFF';
+}
+
+/**
+ * Kiểm tra xem có phải tài khoản Admin gốc của doanh nghiệp (không phải Manage) hay không.
+ */
+export function isStrictAdminRole(rawRole?: string | null): boolean {
+  if (!rawRole) return false;
+  const role = rawRole.trim().toUpperCase();
+  return (
+    role === 'ADMIN' ||
+    role === 'TENANT_ADMIN' ||
+    role === 'SYS_ADMIN' ||
+    role === 'SUPER_ADMIN_VIEW' ||
+    role === 'SUPER_ADMIN'
+  );
+}
+
+/**
+ * Kiểm tra xem có phải tài khoản Manage (quyền như Admin nhưng không được khóa Admin) hay không.
+ */
+export function isTenantManagerRole(rawRole?: string | null): boolean {
+  if (!rawRole) return false;
+  const role = rawRole.trim().toUpperCase();
+  return role === 'MANAGER' || role === 'TENANT_MANAGER' || role === 'MANAGE';
 }
 
 /**

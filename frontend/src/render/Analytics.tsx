@@ -710,9 +710,9 @@ export default function Analytics() {
       {/* KHU VỰC 1: HEADER & CÔNG CỤ BỘ LỌC */}
       <div className="px-6 pt-5 pb-3">
         <div className="flex items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">
-          <span className="hover:text-slate-800 cursor-pointer transition-colors">{t('analytics.breadcrumbMenu')}</span>
+          <span>{t('analytics.breadcrumbMenu')}</span>
           <ChevronRight className="w-3 h-3 mx-2" />
-          <span className="text-sky-600 cursor-pointer">{t('nav.analytics')}</span>
+          <span className="text-sky-600">{t('nav.analytics')}</span>
         </div>
 
         <div className="flex items-end justify-between">

@@ -5,6 +5,7 @@ import { AlertDetailResponse } from '@/alert/dto/AlertDetailResponse';
 import { resolveOrCreateMonitoringSession } from '@/monitoring/service/MonitoringSessionHelper';
 import { ResolutionStatus } from '@/alert/enums/ResolutionStatus';
 import { ConflictError } from '@/common/errors/ApiErrorHandler';
+import AiLiveStateManager from '@/ai/service/AiLiveStateManager';
 
 /**
  * Service lưu trữ, truy vấn và xử lý Cảnh báo (Alerts).
@@ -15,66 +16,86 @@ export class AlertService {
    * Lưu Cảnh báo từ Thiết bị IoT gửi lên
    */
   public static async saveAlert(request: AlertRequest, deviceId: number): Promise<void> {
-    // Idempotency check: Tránh trùng lặp sự kiện
-    const existingAlert = await prisma.alert.findUnique({
-      where: { eventId: request.eventId },
+    // Luôn cập nhật bộ nhớ đệm trạng thái thời gian thực tức thì cho LiveTracking
+    AiLiveStateManager.updateAlert({
+      eventId: request.eventId,
+      alertType: request.alertType,
+      severityLevel: request.severityLevel,
+      drowsinessScore: request.drowsinessScore,
+      reason: request.reason,
+      folder: request.folder,
+      ear: (request as any).ear,
+      mar: (request as any).mar,
+      occurredAt: request.occurredAt ? new Date(request.occurredAt).toISOString() : undefined,
     });
-    if (existingAlert) {
-      return;
+    if (process.env.VERCEL || process.env.RENDER) {
+      await AiLiveStateManager.persistToDb();
     }
+    try {
+      // Idempotency check: Tránh trùng lặp sự kiện
+      const existingAlert = await prisma.alert.findUnique({
+        where: { eventId: request.eventId },
+      });
+      if (existingAlert) {
+        return;
+      }
 
-    const device = await prisma.device.findUnique({
-      where: { id: deviceId },
-      include: {
-        vehicle: true,
-        organization: true,
-      },
-    });
+      const device = await prisma.device.findUnique({
+        where: { id: deviceId },
+        include: {
+          vehicle: true,
+          organization: true,
+        },
+      });
 
-    if (!device || !device.vehicle || !device.organizationId) {
-      throw new Error('Thiết bị không tồn tại hoặc chưa được gán vào doanh nghiệp/xe');
+      if (!device || !device.vehicle || !device.organizationId) {
+        console.warn(`[Alert] Thiết bị ${deviceId} chưa gắn xe, bỏ qua ghi DB`);
+        return;
+      }
+
+      const vehicle = device.vehicle;
+
+      const activeSession = await resolveOrCreateMonitoringSession(
+        vehicle.id,
+        device.organizationId,
+        'Cảnh báo'
+      );
+
+      const occurredAtDate = new Date(request.occurredAt);
+
+      const savedAlert = await prisma.alert.create({
+        data: {
+          eventId: request.eventId,
+          organizationId: device.organizationId,
+          vehicleId: vehicle.id,
+          monitoringSessionId: activeSession.id,
+          alertType: request.alertType,
+          severityLevel: request.severityLevel,
+          drowsinessScore: request.drowsinessScore ?? null,
+          latitude: request.latitude ?? vehicle.lastLatitude ?? null,
+          longitude: request.longitude ?? vehicle.lastLongitude ?? null,
+          resolutionStatus: 'NEW',
+          occurredAt: occurredAtDate,
+        },
+      });
+
+      // Realtime Alert Event
+      const realtimeEvent = new RealtimeAlertEvent(
+        savedAlert.id.toString(),
+        savedAlert.alertType,
+        savedAlert.severityLevel,
+        vehicle.id,
+        savedAlert.latitude,
+        savedAlert.longitude,
+        occurredAtDate
+      );
+
+      console.log(
+        `[Alert] Triggered ${savedAlert.severityLevel} Alert: ${savedAlert.alertType} for vehicle ${vehicle.licensePlate} (${vehicle.id})`
+      );
+    } catch (dbErr: any) {
+      console.warn(`[Alert] Ghi nhận cảnh báo (bộ nhớ tạm / DB offline): [${request.severityLevel}] ${request.alertType}`);
     }
-
-    const vehicle = device.vehicle;
-
-    const activeSession = await resolveOrCreateMonitoringSession(
-      vehicle.id,
-      device.organizationId,
-      'Cảnh báo'
-    );
-
-    const occurredAtDate = new Date(request.occurredAt);
-
-    const savedAlert = await prisma.alert.create({
-      data: {
-        eventId: request.eventId,
-        organizationId: device.organizationId,
-        vehicleId: vehicle.id,
-        monitoringSessionId: activeSession.id,
-        alertType: request.alertType,
-        severityLevel: request.severityLevel,
-        drowsinessScore: request.drowsinessScore ?? null,
-        latitude: request.latitude ?? vehicle.lastLatitude ?? null,
-        longitude: request.longitude ?? vehicle.lastLongitude ?? null,
-        resolutionStatus: 'NEW',
-        occurredAt: occurredAtDate,
-      },
-    });
-
-    // Realtime Alert Event
-    const realtimeEvent = new RealtimeAlertEvent(
-      savedAlert.id.toString(),
-      savedAlert.alertType,
-      savedAlert.severityLevel,
-      vehicle.id,
-      savedAlert.latitude,
-      savedAlert.longitude,
-      occurredAtDate
-    );
-
-    console.log(
-      `[Alert] Triggered ${savedAlert.severityLevel} Alert: ${savedAlert.alertType} for vehicle ${vehicle.licensePlate} (${vehicle.id})`
-    );
   }
 
   /**

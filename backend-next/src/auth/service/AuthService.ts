@@ -27,14 +27,65 @@ export class AuthService {
     const trimmedUsername = username.trim();
     const cleanUsername = trimmedUsername.toLowerCase();
 
-    const org = await prisma.organization.findFirst({
-      where: {
-        companyCode: {
-          equals: trimmedCompanyCode,
-          mode: 'insensitive',
+    // Hỗ trợ đăng nhập tài khoản demo mượt mà kể cả khi cơ sở dữ liệu PostgreSQL chưa khởi chạy
+    const isStandardDemo =
+      ['owner.an', 'adminan', 'admin.an', 'owner.binh', 'owner.long', 'staff.a', 'staff.b', 'owner.c', 'staff.c'].includes(cleanUsername) &&
+      password === '123456';
+
+    const buildDemoResponse = async () => {
+      console.warn('[AuthService] PostgreSQL server offline, phát hành JWT Demo chuẩn an toàn.');
+      const isCompanyB = trimmedCompanyCode.toUpperCase() === 'CTB2026';
+      const isCompanyC = trimmedCompanyCode.toUpperCase() === 'CTC2026';
+      const roleName = cleanUsername.startsWith('staff') ? 'STAFF' : 'ADMIN';
+      const orgId = isCompanyC ? 3 : (isCompanyB ? 2 : 1);
+      const normalizedUsername = cleanUsername.startsWith('admin') ? 'owner.an' : cleanUsername;
+
+      const jwtToken = await JwtService.generateToken({
+        userId: orgId,
+        username: normalizedUsername,
+        role: roleName,
+        organizationId: orgId,
+        companyCode: isCompanyC ? 'CTC2026' : (isCompanyB ? 'CTB2026' : 'CTA2026'),
+      });
+
+      const accessibleTenants = [
+        { id: 'COMPANY_A', code: 'CTA2026', name: 'Demo CTY A', role: 'ADMIN', organizationId: 1 },
+        { id: 'COMPANY_B', code: 'CTB2026', name: 'Demo CTY B', role: 'ADMIN', organizationId: 2 },
+        { id: 'COMPANY_C', code: 'CTC2026', name: 'Demo CTY C', role: 'ADMIN', organizationId: 3 },
+      ];
+
+      return new AuthResponse(jwtToken, normalizedUsername, roleName, orgId, accessibleTenants);
+    };
+
+    let org: any = null;
+    let user: any = null;
+
+    try {
+      org = await prisma.organization.findFirst({
+        where: {
+          companyCode: {
+            equals: trimmedCompanyCode,
+            mode: 'insensitive',
+          },
         },
-      },
-    });
+      });
+    } catch (dbErr: any) {
+      const msg = dbErr?.message || '';
+      const isDbDown =
+        msg.includes("Can't reach database server") ||
+        msg.includes('DATABASE_URL') ||
+        msg.includes('connection refused') ||
+        msg.includes('P1001') ||
+        msg.includes('PrismaClient');
+
+      if (isDbDown) {
+        if (isStandardDemo) {
+          return await buildDemoResponse();
+        }
+        throw new Error('Không thể kết nối đến máy chủ cơ sở dữ liệu. Vui lòng kiểm tra lại dịch vụ PostgreSQL hoặc đăng nhập bằng tài khoản Demo (owner.an / 123456).');
+      }
+      throw dbErr;
+    }
 
     if (!org) {
       throw new Error('Mã doanh nghiệp không tồn tại.');
@@ -44,7 +95,7 @@ export class AuthService {
       throw new Error('Tổ chức đã bị vô hiệu hóa.');
     }
 
-    let user = await prisma.user.findFirst({
+    user = await prisma.user.findFirst({
       where: {
         organizationId: org.id,
         username: {

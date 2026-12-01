@@ -23,11 +23,12 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useLanguage } from '../context/LanguageContext';
-import { isManagerRole } from '../utils/roleUtils';
+import { isManagerRole, isStrictAdminRole, isTenantManagerRole } from '../utils/roleUtils';
 import tenantService from '../api/tenantService';
 import axiosClient, { hasRealTenantToken, isKnownDemoTenant } from '../api/axiosClient';
 import { recordAdminAction } from './admin/adminAudit';
 import {
+  ChevronRight,
   Key,
   CheckCircle2,
   AlertCircle,
@@ -71,7 +72,7 @@ interface AccountItem {
   username: string;
   fullName: string;
   email: string;
-  role: 'TENANT_ADMIN' | 'TENANT_STAFF' | string;
+  role: 'TENANT_ADMIN' | 'TENANT_MANAGER' | 'TENANT_STAFF' | string;
   status: 'ACTIVE' | 'LOCKED';
   password?: string;
   passwordHash?: string;
@@ -300,6 +301,7 @@ export default function Settings() {
   const [tenantId] = useState(() => localStorage.getItem('tenantId') || 'COMPANY_A');
   const currentUserEmail = localStorage.getItem('username') || 'admin@drivelinker.vn';
   const isAdminImpersonating = localStorage.getItem('isAdminImpersonating') === 'true' && userRole === 'SUPER_ADMIN_VIEW';
+  const isCurrentActorManager = !isAdminImpersonating && isTenantManagerRole(userRole);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('GENERAL');
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -380,7 +382,12 @@ export default function Settings() {
             username: u.username,
             fullName: u.fullName,
             email: u.email || '',
-            role: u.role === 'ADMIN' || u.role === 'TENANT_ADMIN' ? 'TENANT_ADMIN' : 'TENANT_STAFF',
+            role:
+              u.role === 'ADMIN' || u.role === 'TENANT_ADMIN'
+                ? 'TENANT_ADMIN'
+                : u.role === 'MANAGER' || u.role === 'TENANT_MANAGER' || u.role === 'MANAGE'
+                  ? 'TENANT_MANAGER'
+                  : 'TENANT_STAFF',
             status: u.status,
             createdAt: u.createdAt ? String(u.createdAt).slice(0, 10) : '',
           }))
@@ -700,15 +707,32 @@ export default function Settings() {
 
     const cleanUsername = accountForm.username.trim().toLowerCase();
     const cleanEmail = accountForm.email.trim().toLowerCase();
+
+    const hasTenantAdminAlready = accountList.some((a) => isStrictAdminRole(a.role));
+    if (isStrictAdminRole(accountForm.role) && (!isAdminImpersonating || hasTenantAdminAlready)) {
+      setAccountFormError(
+        language === 'vi'
+          ? 'Mỗi công ty chỉ được phép có 1 tài khoản Admin duy nhất.'
+          : 'Each company is allowed only 1 Admin account.'
+      );
+      return;
+    }
+
+    const mappedBackendRole = isStrictAdminRole(accountForm.role)
+      ? 'ADMIN'
+      : isTenantManagerRole(accountForm.role)
+        ? 'MANAGER'
+        : 'STAFF';
+
     const token = localStorage.getItem('token');
-    if (token) {
+    if (token && !token.startsWith('dl_token_') && !token.startsWith('dl_impersonate_')) {
       try {
         await axiosClient.post('/tenant/users', {
           username: cleanUsername,
           password: accountForm.password,
           fullName: accountForm.fullName.trim(),
           email: cleanEmail,
-          role: accountForm.role === 'TENANT_ADMIN' || accountForm.role === 'ADMIN' ? 'ADMIN' : 'STAFF',
+          role: mappedBackendRole,
         });
         setIsAddAccountModalOpen(false);
         setAccountForm({
@@ -722,8 +746,18 @@ export default function Settings() {
         showToast('success', `Đã tạo tài khoản "${cleanUsername}" thành công.`);
         return;
       } catch (err: any) {
-        setAccountFormError(err?.response?.data?.message || 'Lỗi tạo tài khoản trên hệ thống.');
-        return;
+        const msg = err?.response?.data?.message || err?.message || '';
+        const isDbOffline =
+          !err?.response ||
+          msg.includes("Can't reach database server") ||
+          msg.includes('P1001') ||
+          msg.includes('Prisma') ||
+          msg.includes('DATABASE_URL');
+        if (!isDbOffline) {
+          setAccountFormError(msg || 'Lỗi tạo tài khoản trên hệ thống.');
+          return;
+        }
+        // Fallback xuống lưu cục bộ sys_accounts khi PostgreSQL chưa chạy
       }
     }
 
@@ -766,10 +800,13 @@ export default function Settings() {
     localStorage.setItem('sys_accounts', JSON.stringify(updatedAll));
     setAccountList((prev) => [newAccount, ...prev]);
 
-    logActivity(
-      'Tạo tài khoản mới',
-      `${cleanUsername} (${accountForm.role === 'TENANT_ADMIN' ? 'Quản trị viên' : 'Nhân viên'})`
-    );
+    const roleDisplay = isStrictAdminRole(accountForm.role)
+      ? 'Admin'
+      : isTenantManagerRole(accountForm.role)
+        ? 'Manage'
+        : 'Nhân viên';
+
+    logActivity('Tạo tài khoản mới', `${cleanUsername} (${roleDisplay})`);
 
     setIsAddAccountModalOpen(false);
     setAccountForm({
@@ -779,13 +816,38 @@ export default function Settings() {
       password: '',
       role: 'TENANT_STAFF'
     });
-    showToast('success', `Đã tạo tài khoản "${cleanUsername}" thành công.`);
+    showToast('success', `Đã tạo tài khoản "${cleanUsername}" (${roleDisplay}) thành công.`);
   };
 
   const handleToggleAccountStatus = async (account: AccountItem) => {
     const nextStatus = account.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE';
+
+    // Bảo vệ tuyệt đối: Tài khoản Manage KHÔNG ĐƯỢC PHÉP khóa hoặc thay đổi trạng thái tài khoản Admin
+    if (isCurrentActorManager && isStrictAdminRole(account.role)) {
+      setConfirmAccountId(null);
+      showToast(
+        'error',
+        language === 'vi'
+          ? 'Tài khoản Manage không có quyền khóa tài khoản Admin.'
+          : 'Manage accounts cannot lock Admin accounts.'
+      );
+      return;
+    }
+
+    // Chặn tự khóa tài khoản đang đăng nhập
+    if (account.username.toLowerCase() === currentUserEmail.toLowerCase() && nextStatus === 'LOCKED') {
+      setConfirmAccountId(null);
+      showToast(
+        'error',
+        language === 'vi'
+          ? 'Không thể tự khóa tài khoản đang đăng nhập.'
+          : 'You cannot lock your own active account.'
+      );
+      return;
+    }
+
     const token = localStorage.getItem('token');
-    if (token && /^\d+$/.test(String(account.id))) {
+    if (token && !token.startsWith('dl_token_') && !token.startsWith('dl_impersonate_') && /^\d+$/.test(String(account.id))) {
       try {
         await axiosClient.patch(`/tenant/users/${account.id}/status`, { status: nextStatus });
         setConfirmAccountId(null);
@@ -798,8 +860,16 @@ export default function Settings() {
         );
         return;
       } catch (err: any) {
-        showToast('error', err?.response?.data?.message || 'Lỗi cập nhật trạng thái tài khoản.');
-        return;
+        const msg = err?.response?.data?.message || err?.message || '';
+        const isDbOffline =
+          !err?.response ||
+          msg.includes("Can't reach database server") ||
+          msg.includes('P1001') ||
+          msg.includes('Prisma');
+        if (!isDbOffline) {
+          showToast('error', msg || 'Lỗi cập nhật trạng thái tài khoản.');
+          return;
+        }
       }
     }
 
@@ -869,6 +939,11 @@ export default function Settings() {
         {/* Header trang */}
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
+            <div className="flex items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">
+              <span>{t('common.menu')}</span>
+              <ChevronRight className="w-3 h-3 mx-2" />
+              <span className="text-sky-600">{t('nav.settings')}</span>
+            </div>
             <h2 className="text-2xl font-bold text-slate-800">{t('settings.title')}</h2>
             <p className="text-sm text-slate-500 mt-1">{t('settings.subtitle')}</p>
           </div>
@@ -1320,9 +1395,13 @@ export default function Settings() {
                         </td>
                         <td className="p-4 text-slate-600 text-xs">{acc.email}</td>
                         <td className="p-4">
-                          {acc.role === 'TENANT_ADMIN' || acc.role === 'ADMIN' ? (
+                          {isStrictAdminRole(acc.role) ? (
                             <span className="px-2.5 py-1 text-xs font-bold rounded-md bg-purple-50 text-purple-700 border border-purple-200">
                               {t('settings.roleAdmin')}
+                            </span>
+                          ) : isTenantManagerRole(acc.role) ? (
+                            <span className="px-2.5 py-1 text-xs font-bold rounded-md bg-amber-50 text-amber-700 border border-amber-200">
+                              {t('settings.roleManager')}
                             </span>
                           ) : (
                             <span className="px-2.5 py-1 text-xs font-bold rounded-md bg-sky-50 text-sky-700 border border-sky-200">
@@ -1345,7 +1424,22 @@ export default function Settings() {
                           {acc.createdAt || '---'}
                         </td>
                         <td className="p-4 text-right">
-                          {confirmAccountId === acc.id ? (
+                          {isCurrentActorManager && isStrictAdminRole(acc.role) ? (
+                            <span
+                              className="inline-flex items-center px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed"
+                              title={
+                                language === 'vi'
+                                  ? 'Tài khoản Manage không có quyền khóa tài khoản Admin'
+                                  : 'Manage accounts cannot lock Admin accounts'
+                              }
+                            >
+                              {language === 'vi' ? 'Không thể khóa' : 'Protected'}
+                            </span>
+                          ) : acc.username.toLowerCase() === currentUserEmail.toLowerCase() ? (
+                            <span className="inline-flex items-center px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-50 text-slate-400 border border-slate-200">
+                              {language === 'vi' ? 'Tài khoản hiện tại' : 'Current account'}
+                            </span>
+                          ) : confirmAccountId === acc.id ? (
                             <div className="inline-flex items-center gap-1.5">
                               <button
                                 type="button"
@@ -1932,7 +2026,10 @@ export default function Settings() {
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-800 outline-none focus:border-sky-500 focus:bg-white font-medium"
                 >
                   <option value="TENANT_STAFF">{t('settings.roleStaffDesc')}</option>
-                  <option value="TENANT_ADMIN">{t('settings.roleAdminDesc')}</option>
+                  <option value="TENANT_MANAGER">{t('settings.roleManagerDesc')}</option>
+                  {isAdminImpersonating && !accountList.some((a) => isStrictAdminRole(a.role)) && (
+                    <option value="TENANT_ADMIN">{t('settings.roleAdminDesc')}</option>
+                  )}
                 </select>
               </div>
 

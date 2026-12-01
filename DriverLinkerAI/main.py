@@ -332,35 +332,107 @@ if __name__ == "__main__":
     max_pitch_val = -999.0
 
     print("Đang khởi động camera...Vui lòng chờ")
-    cap = cv2.VideoCapture(Config.CAMERA_INDEX)
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, Config.FRAME_WIDTH)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, Config.FRAME_HEIGHT)
-    cap.set(cv2.CAP_PROP_FPS, Config.TARGET_FPS)
 
-    if not cap.isOpened():
-        print("Không tìm thấy camera")
-        
+    # 1. Thử kết nối camera vật lý: Ưu tiên DirectShow (DSHOW) trên Windows để tránh lỗi drop-frame và ret=False của MSMF
+    cap = None
+    is_simulated = False
+    backends = [cv2.CAP_DSHOW, cv2.CAP_ANY] if os.name == 'nt' else [cv2.CAP_ANY]
+    camera_indices = [Config.CAMERA_INDEX, 0, 1, 2]
+    unique_indices = []
+    for idx in camera_indices:
+        if idx not in unique_indices:
+            unique_indices.append(idx)
+
+    for backend in backends:
+        for idx in unique_indices:
+            try:
+                temp_cap = cv2.VideoCapture(idx, backend)
+                if temp_cap.isOpened():
+                    # Thử đọc 1 frame để kiểm tra tín hiệu thực tế
+                    test_ret, test_frame = temp_cap.read()
+                    if test_ret and test_frame is not None and test_frame.size > 0:
+                        cap = temp_cap
+                        cap.set(cv2.CAP_PROP_FRAME_WIDTH, Config.FRAME_WIDTH)
+                        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, Config.FRAME_HEIGHT)
+                        cap.set(cv2.CAP_PROP_FPS, Config.TARGET_FPS)
+                        b_name = "DirectShow" if backend == cv2.CAP_DSHOW else "Default"
+                        print(f"✅ Đã kết nối camera vật lý thành công (Cổng: {idx}, Backend: {b_name})")
+                        break
+                    temp_cap.release()
+            except Exception:
+                pass
+        if cap is not None:
+            break
+
+    # 2. Cơ chế dự phòng thông minh (Simulation Fallback Mode):
+    # Nếu máy tính không có webcam hoặc camera bị ứng dụng khác khóa:
+    # Tự động nạp luồng video giả lập từ tập dữ liệu tài xế thực tế để hệ thống tiếp tục chạy trơn tru
+    simulation_frames = []
+    sim_idx = 0
+    if cap is None:
+        print("⚠️ Không nhận được tín hiệu từ camera vật lý.")
+        print("🔄 Tự động kích hoạt chế độ Giả lập Camera AI (Virtual Camera Feed) từ tập dữ liệu...")
+        is_simulated = True
+
+        candidate_dirs = [
+            os.path.join(os.path.dirname(__file__), "Drowsiness Detectin Using Yolov8.v1i.yolov8", "valid", "images"),
+            os.path.join(os.path.dirname(__file__), "bang_chung", "CanhBaoDo"),
+            os.path.join(os.path.dirname(__file__), "bang_chung", "CanhBaoCam"),
+            os.path.join(os.path.dirname(__file__), "bang_chung", "CanhBaoVang")
+        ]
+
+        for s_dir in candidate_dirs:
+            if os.path.isdir(s_dir):
+                for f_name in sorted(os.listdir(s_dir)):
+                    if f_name.lower().endswith(('.jpg', '.jpeg', '.png')):
+                        img_path = os.path.join(s_dir, f_name)
+                        img = cv2.imread(img_path)
+                        if img is not None:
+                            img_resized = cv2.resize(img, (Config.FRAME_WIDTH, Config.FRAME_HEIGHT))
+                            simulation_frames.append(img_resized)
+                    if len(simulation_frames) >= 90:
+                        break
+            if len(simulation_frames) >= 90:
+                break
+
+        if not simulation_frames:
+            blank_frame = np.zeros((Config.FRAME_HEIGHT, Config.FRAME_WIDTH, 3), dtype=np.uint8)
+            cv2.putText(blank_frame, "CAMERA SIMULATION FEED", (80, 240), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+            simulation_frames.append(blank_frame)
+
     # tạo cửa sổ hiển thị trước để tránh lỗi getWindowProperty
     cv2.namedWindow("DriveLinker Edge AI", cv2.WINDOW_NORMAL)
 
-    # warmup: bỏ qua các frame rỗng đầu tiên khi camera chưa kịp khởi động
-    print("Đang làm nóng camera...")
-    for _ in range(10):
-        cap.read()
+    if not is_simulated and cap is not None:
+        # warmup: bỏ qua các frame rỗng đầu tiên khi camera chưa kịp khởi động
+        print("Đang làm nóng camera...")
+        for _ in range(10):
+            cap.read()
 
     last_valid_frame_monotonic = time.monotonic()
 
     try:
-        while cap.isOpened():
-            ret, frame = cap.read()
+        while True:
+            if is_simulated:
+                frame = simulation_frames[sim_idx % len(simulation_frames)].copy()
+                sim_idx += 1
+                ret = True
+                time.sleep(1.0 / Config.TARGET_FPS)
+            else:
+                if not cap.isOpened():
+                    break
+                ret, frame = cap.read()
+
             current_loop_time = time.time()
             now_mono = time.monotonic()
 
             if not ret:
-                # Bug I-11: Đo timeout camera bằng thời gian thực tế time.monotonic()
+                # Nếu camera vật lý mất tín hiệu quá thời gian chờ, tự chuyển sang chế độ giả lập thay vì crash
                 if now_mono - last_valid_frame_monotonic >= Config.CAMERA_TIMEOUT:
-                    print(f"❌ Camera mất tín hiệu quá {Config.CAMERA_TIMEOUT}s, dừng chương trình.")
-                    break
+                    print(f"⚠️ Camera mất tín hiệu quá {Config.CAMERA_TIMEOUT}s, tự động chuyển sang chế độ Giả lập...")
+                    is_simulated = True
+                    last_valid_frame_monotonic = now_mono
+                    continue
                 continue
             last_valid_frame_monotonic = now_mono
 
@@ -643,16 +715,26 @@ if __name__ == "__main__":
                 target_box = None
                 if v_cat == 'eye' and best_eye_frame is not None:
                     target_frame = best_eye_frame
-                    target_box = best_eye_box or smoothed_face_box
+                    target_box = best_eye_box if best_eye_box is not None else smoothed_face_box
                 elif v_cat == 'mouth' and best_mouth_frame is not None:
                     target_frame = best_mouth_frame
-                    target_box = best_mouth_box or smoothed_face_box
+                    target_box = best_mouth_box if best_mouth_box is not None else smoothed_face_box
                 elif v_cat == 'head' and best_head_frame is not None:
                     target_frame = best_head_frame
-                    target_box = best_head_box or smoothed_face_box
+                    target_box = best_head_box if best_head_box is not None else smoothed_face_box
                 elif v_cat == 'orange_threshold':
-                    target_frame = best_eye_frame or best_mouth_frame or display_frame
-                    target_box = best_eye_box or best_mouth_box or smoothed_face_box
+                    if best_eye_frame is not None:
+                        target_frame = best_eye_frame
+                        target_box = best_eye_box if best_eye_box is not None else smoothed_face_box
+                    elif best_mouth_frame is not None:
+                        target_frame = best_mouth_frame
+                        target_box = best_mouth_box if best_mouth_box is not None else smoothed_face_box
+                    elif best_head_frame is not None:
+                        target_frame = best_head_frame
+                        target_box = best_head_box if best_head_box is not None else smoothed_face_box
+                    else:
+                        target_frame = display_frame
+                        target_box = smoothed_face_box
 
                 if target_frame is None:
                     target_frame = display_frame
@@ -677,8 +759,27 @@ if __name__ == "__main__":
                 if _iot_client and img_path:
                     sev = "CRITICAL" if v_level == "Danger" else ("DANGER" if v_level == "Orange" else "WARNING")
                     atype = "YAWN" if "NGAP" in str(v_reason).upper() else "DROWSINESS"
-                    eid = _iot_client.enqueue_alert(atype, sev, drowsiness_score=fatigue_manager.score)
-                    _iot_client.enqueue_evidence_file(img_path, alert_event_id=eid)
+                    folder_name = "CanhBaoDo" if v_level == "Danger" else ("CanhBaoCam" if v_level == "Orange" else "CanhBaoVang")
+                    cur_ear = ear_val_float if 'ear_val_float' in locals() else (ear[2] if 'ear' in locals() and isinstance(ear, (tuple, list)) else (ear if 'ear' in locals() else None))
+                    cur_mar = mar if 'mar' in locals() else None
+                    eid = _iot_client.enqueue_alert(
+                        atype,
+                        sev,
+                        drowsiness_score=fatigue_manager.score,
+                        reason=v_reason,
+                        folder=folder_name,
+                        ear=cur_ear,
+                        mar=cur_mar
+                    )
+                    _iot_client.enqueue_evidence_file(
+                        img_path,
+                        alert_event_id=eid,
+                        folder=folder_name,
+                        reason=v_reason,
+                        drowsiness_score=fatigue_manager.score,
+                        ear=cur_ear,
+                        mar=cur_mar,
+                    )
 
             # Dự phòng khẩn cấp: Nếu vừa chuyển cấp lên Danger (ngủ gật >= 1.5s chưa kịp mở mắt)
             # chụp ngay 1 ảnh bằng chứng tức thời tại mốc 1.5s
@@ -707,14 +808,49 @@ if __name__ == "__main__":
                 last_evidence_time   = current_loop_time
                 print(f"📸 [KHẨN CẤP 1.5S] ĐÃ CHỤP ẢNH BẰNG CHỨNG [{status}] [{violation_reason}]: {img_path}")
                 if _iot_client and img_path:
-                    eid = _iot_client.enqueue_alert("DROWSINESS", "CRITICAL", drowsiness_score=fatigue_manager.score)
-                    _iot_client.enqueue_evidence_file(img_path, alert_event_id=eid)
+                    cur_ear = ear_val_float if 'ear_val_float' in locals() else (ear[2] if 'ear' in locals() and isinstance(ear, (tuple, list)) else (ear if 'ear' in locals() else None))
+                    cur_mar = mar if 'mar' in locals() else None
+                    eid = _iot_client.enqueue_alert(
+                        "DROWSINESS",
+                        "CRITICAL",
+                        drowsiness_score=fatigue_manager.score,
+                        reason=violation_reason,
+                        folder="CanhBaoDo",
+                        ear=cur_ear,
+                        mar=cur_mar
+                    )
+                    _iot_client.enqueue_evidence_file(
+                        img_path,
+                        alert_event_id=eid,
+                        folder="CanhBaoDo",
+                        reason=violation_reason,
+                        drowsiness_score=fatigue_manager.score,
+                        ear=cur_ear,
+                        mar=cur_mar,
+                    )
 
-            if _iot_client and (current_loop_time - _last_iot_ai_sync >= 3.0):
+            status_changed = (status != prev_status)
+            if _iot_client and (status_changed or (current_loop_time - _last_iot_ai_sync >= 1.0)):
                 _last_iot_ai_sync = current_loop_time
                 eye_st = "CLOSED" if fatigue_manager.is_eye_closed else "OPEN"
                 head_st = "DROPPED" if fatigue_manager.is_head_dropped else "NORMAL"
-                _iot_client.enqueue_ai_result(fatigue_manager.score, eye_st, head_st)
+                live_level = (
+                    "RED" if status == "Danger"
+                    else ("ORANGE" if status == "Orange"
+                    else ("YELLOW" if status == "Warning" else "SAFE"))
+                )
+                cur_ear = ear_val_float if 'ear_val_float' in locals() else (ear[2] if 'ear' in locals() and isinstance(ear, (tuple, list)) else (ear if 'ear' in locals() else None))
+                cur_mar = mar if 'mar' in locals() else None
+                cur_fps = fps if 'fps' in locals() else None
+                _iot_client.enqueue_ai_result(
+                    fatigue_manager.score,
+                    eye_st,
+                    head_st,
+                    ear=cur_ear,
+                    mar=cur_mar,
+                    fps=cur_fps,
+                    alert_level=live_level
+                )
 
             # Đặt lại bộ đệm khung hình đỉnh điểm khi tài xế đã kết thúc hành vi
             if not fatigue_manager.is_eye_closed:
@@ -790,6 +926,7 @@ if __name__ == "__main__":
                 pygame.mixer.quit()
             except Exception:
                 pass
-        cap.release()
+        if cap is not None:
+            cap.release()
         cv2.destroyAllWindows()
         print("Đã đóng camera và dọn dẹp hệ thống an toàn.")

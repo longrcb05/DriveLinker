@@ -37,6 +37,8 @@ function monthCode(monthsBack: number): string {
 
 async function resetDatabase() {
   console.log('🧹 Đang dọn sạch dữ liệu cũ theo đúng thứ tự khóa ngoại...');
+  await prisma.aiEvidenceImage.deleteMany();
+  await prisma.aiLiveState.deleteMany();
   await prisma.alertAction.deleteMany();
   await prisma.alert.deleteMany();
   await prisma.aiResult.deleteMany();
@@ -77,6 +79,8 @@ async function resetDatabase() {
     ['coreadmins', 'adminid'],
     ['billinginvoices', 'invoiceid'],
     ['systempatches', 'patchid'],
+    ['ailivestates', 'stateid'],
+    ['aievidenceimages', 'evidenceid'],
   ];
 
   for (const [table, col] of sequences) {
@@ -103,6 +107,10 @@ async function main() {
   // =========================================================================
   const roleAdmin = await prisma.role.create({
     data: { name: 'ADMIN' },
+  });
+
+  await prisma.role.create({
+    data: { name: 'MANAGER' },
   });
 
   const roleStaff = await prisma.role.create({

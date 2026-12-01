@@ -536,10 +536,10 @@ export default function Overview() {
         {/* HEADER BREADCRUMB & LIVE CONTROLS */}
         <div className="flex flex-col sm:flex-row justify-between sm:items-end gap-4">
           <div>
-            <div className="flex items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5">
-              <span className="hover:text-slate-800 cursor-pointer transition-colors">{t('overview.breadcrumbHome')}</span>
-              <ChevronRight className="w-3.5 h-3.5 mx-1.5 text-slate-400" />
-              <span className="text-sky-600 font-extrabold">{t('overview.breadcrumbOverview')}</span>
+            <div className="flex items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">
+              <span>{t('common.menu')}</span>
+              <ChevronRight className="w-3 h-3 mx-2" />
+              <span className="text-sky-600">{t('overview.breadcrumbOverview')}</span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">{t('overview.title')}</h2>
             <p className="text-xs text-slate-500 mt-1">{t('overview.subtitle')}</p>
