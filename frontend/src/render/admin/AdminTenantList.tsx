@@ -30,6 +30,7 @@ import {
   TrendingUp
 } from 'lucide-react';
 import coreAdminService from '../../api/coreAdminService';
+import { hasRealCoreToken } from '../../api/axiosClient';
 import {
   readAdminAuditLogs,
   recordAdminAction,
@@ -416,8 +417,9 @@ export default function AdminTenantList() {
           counts[tenant.id] = 0;
         }
       } else {
-        const fallbackCount =
-          tenant.id === 'COMPANY_A'
+        const fallbackCount = hasRealCoreToken()
+          ? 0
+          : tenant.id === 'COMPANY_A'
             ? 5
             : tenant.id === 'COMPANY_B'
               ? 2
@@ -438,21 +440,101 @@ export default function AdminTenantList() {
   useEffect(() => {
     loadData();
     const fetchBackendTenants = async () => {
-      if (!sessionStorage.getItem('sys_core_token')) return;
+      if (!hasRealCoreToken()) return;
       try {
         const res = await coreAdminService.getTenants();
         const list = res?.data || res;
         if (Array.isArray(list)) {
           const map: Record<string, { id: number; totalVehicles: number }> = {};
+          const byCode = new Map<string, any>();
           list.forEach((item: any) => {
             if (item?.companyCode && item?.id) {
-              map[String(item.companyCode).toUpperCase()] = {
+              const codeU = String(item.companyCode).toUpperCase();
+              map[codeU] = {
                 id: Number(item.id),
                 totalVehicles: Number(item.totalVehicles || 0),
               };
+              byCode.set(codeU, item);
             }
           });
           setBackendTenantMap(map);
+
+          const aliasMap: Record<string, string> = {
+            CTYA26: 'CTA2026',
+            COMPANY_A: 'CTA2026',
+            CTYB26: 'CTB2026',
+            COMPANY_B: 'CTB2026',
+            CTYC26: 'CTC2026',
+            COMPANY_C: 'CTC2026',
+          };
+
+          const synced = syncUnifiedPlatformData();
+          const currentTenants = [...synced.tenants];
+          const seenCodes = new Set(currentTenants.map((t) => String(t.code || '').toUpperCase()));
+          let addedNew = false;
+
+          list.forEach((item: any) => {
+            const codeU = String(item?.companyCode || '').toUpperCase();
+            if (!codeU || codeU === 'ORG_1') return;
+            const hasMatch =
+              seenCodes.has(codeU) ||
+              (codeU === 'CTA2026' && seenCodes.has('CTYA26')) ||
+              (codeU === 'CTB2026' && seenCodes.has('CTYB26')) ||
+              (codeU === 'CTC2026' && seenCodes.has('CTYC26'));
+            if (!hasMatch) {
+              const newId = `ORG_${item.id}`;
+              const tierVal: ServiceTier =
+                item.plan === 'ENTERPRISE'
+                  ? 'ENTERPRISE'
+                  : item.plan === 'PRO'
+                    ? 'PRO'
+                    : 'BASIC';
+              const createdDate = item.createdAt
+                ? String(item.createdAt).slice(0, 10)
+                : todayStr;
+              const expiresDate = item.planExpiresAt
+                ? String(item.planExpiresAt).slice(0, 10)
+                : addMonthsISO(createdDate, 6);
+              const pkgPrice = getTierPlanPrice(tierVal, 'PKG_6M');
+              currentTenants.push({
+                id: newId,
+                name: item.name,
+                code: codeU,
+                ownerName: Number(item.totalUsers || 0) === 0 ? 'Chưa khởi tạo' : 'Đã khởi tạo',
+                phone: item.contactPhone || '',
+                email: item.contactEmail || '',
+                address: item.address || tr('admin.unassigned'),
+                status: item.status === 'ACTIVE' ? 'ACTIVE' : 'SUSPENDED',
+                tier: tierVal,
+                plan: 'PKG_6M',
+                packagePrice: pkgPrice,
+                monthlyFee: Math.round(pkgPrice / 6),
+                paidAmount: pkgPrice,
+                remainingAmount: 0,
+                activatedAt: createdDate,
+                expiresAt: expiresDate,
+                evidenceHistory: [],
+                notes: 'Đồng bộ từ máy chủ Backend',
+                updatedAt: item.createdAt || new Date().toISOString(),
+              });
+              addedNew = true;
+            }
+          });
+
+          if (addedNew) {
+            commitUnifiedPlatformData(currentTenants, synced.invoices);
+            setTenants(currentTenants);
+          }
+
+          setVehicleCountMap((prev) => {
+            const next = { ...prev };
+            currentTenants.forEach((t) => {
+              const cU = String(t.code || '').toUpperCase();
+              const matched = byCode.get(cU) || byCode.get(aliasMap[cU] || '');
+              next[t.id] = matched ? Number(matched.totalVehicles || 0) : 0;
+            });
+            return next;
+          });
         }
       } catch {
         // fallback giữ nguyên dữ liệu local
@@ -837,7 +919,7 @@ export default function AdminTenantList() {
     if (formError) setFormError('');
   };
 
-  const handleSaveTenant = (e: React.FormEvent) => {
+  const handleSaveTenant = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = formValues.name.trim();
     const cleanCode = formValues.code.trim().toUpperCase();
@@ -1036,33 +1118,81 @@ export default function AdminTenantList() {
         `Cập nhật doanh nghiệp: ${cleanName} • Mã: ${cleanCode} • Hạng ${tierOpt.label} (${pkgCfg.label}) • Đã thu ${rawPaidNum.toLocaleString('vi-VN')} ₫ / ${pkgPrice.toLocaleString('vi-VN')} ₫`
       );
     } else {
-      // Kiểm tra thông tin tài khoản Admin cấp cho công ty mới
-      if (!cleanAdminGmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanAdminGmail)) {
-        setFormError(
-          adminLang === 'en'
-            ? 'Please enter a valid Gmail address for the company Admin account.'
-            : 'Vui lòng nhập Gmail hợp lệ cho tài khoản Admin của công ty.'
-        );
-        return;
-      }
-      if (!/^[a-zA-Z0-9_.-]{3,50}$/.test(cleanAdminUsername)) {
-        setFormError(
-          adminLang === 'en'
-            ? 'Admin username must be 3–50 characters (letters, numbers, ., _, -).'
-            : 'Tên đăng nhập Admin phải từ 3–50 ký tự (chữ, số, ., _, -).'
-        );
-        return;
-      }
-      if (!cleanAdminPassword || cleanAdminPassword.length < 6) {
-        setFormError(
-          adminLang === 'en'
-            ? 'Admin password must be at least 6 characters.'
-            : 'Mật khẩu tài khoản Admin phải có tối thiểu 6 ký tự.'
-        );
-        return;
+      const hasAnyAdminInput = Boolean(
+        cleanAdminGmail || cleanAdminUsername || cleanAdminPassword
+      );
+      if (hasAnyAdminInput) {
+        if (!cleanAdminGmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanAdminGmail)) {
+          setFormError(
+            adminLang === 'en'
+              ? 'Please enter a valid Gmail address for the company Admin account.'
+              : 'Vui lòng nhập Gmail hợp lệ cho tài khoản Admin của công ty.'
+          );
+          return;
+        }
+        if (!/^[a-zA-Z0-9_.-]{3,50}$/.test(cleanAdminUsername)) {
+          setFormError(
+            adminLang === 'en'
+              ? 'Admin username must be 3–50 characters (letters, numbers, ., _, -).'
+              : 'Tên đăng nhập Admin phải từ 3–50 ký tự (chữ, số, ., _, -).'
+          );
+          return;
+        }
+        if (!cleanAdminPassword || cleanAdminPassword.length < 6) {
+          setFormError(
+            adminLang === 'en'
+              ? 'Admin password must be at least 6 characters.'
+              : 'Mật khẩu tài khoản Admin phải có tối thiểu 6 ký tự.'
+          );
+          return;
+        }
       }
 
-      const newId = `COMPANY_${Date.now()}`;
+      let createdBackendId: number | undefined;
+      let newId = `COMPANY_${Date.now()}`;
+      if (hasRealCoreToken()) {
+        try {
+          const bePlan =
+            formValues.tier === 'ENTERPRISE'
+              ? 'ENTERPRISE'
+              : formValues.tier === 'BASIC'
+                ? 'STARTER'
+                : 'PRO';
+          const beCreated = await coreAdminService.createTenant({
+            name: cleanName,
+            companyCode: cleanCode,
+            contactEmail: formValues.email.trim() || cleanAdminGmail || undefined,
+            contactPhone: cleanPhone || undefined,
+            address: cleanAddress || undefined,
+            tier: formValues.tier,
+            plan: bePlan,
+            planExpiresAt: formValues.expiresAt,
+            totalAmount: pkgPrice,
+            paidAmount: rawPaidNum,
+            ...(hasAnyAdminInput
+              ? {
+                  adminUsername: cleanAdminUsername,
+                  adminPassword: cleanAdminPassword,
+                  adminFullName: cleanOwner || cleanAdminUsername,
+                }
+              : {}),
+          });
+          const createdOrg = beCreated?.data || beCreated;
+          if (createdOrg?.id) {
+            createdBackendId = Number(createdOrg.id);
+            newId = `ORG_${createdBackendId}`;
+          }
+        } catch (beErr: any) {
+          setFormError(
+            beErr?.response?.data?.message ||
+              beErr?.message ||
+              (adminLang === 'en'
+                ? 'Failed to create organization on server.'
+                : 'Không thể khởi tạo doanh nghiệp trên máy chủ.')
+          );
+          return;
+        }
+      }
       const initialEvidence: ContractEvidenceItem = {
         id: `ev-${Date.now()}`,
         type: 'INITIAL',
@@ -1080,7 +1210,7 @@ export default function AdminTenantList() {
         id: newId,
         name: cleanName,
         code: cleanCode,
-        ownerName: cleanOwner,
+        ownerName: cleanOwner || (hasRealCoreToken() ? 'Chưa khởi tạo' : ''),
         phone: cleanPhone,
         email: formValues.email.trim() || cleanAdminGmail,
         address: cleanAddress || tr('admin.unassigned'),
@@ -1122,32 +1252,42 @@ export default function AdminTenantList() {
         updatedAt: nowIso
       };
 
-      // Tự động khởi tạo tài khoản Admin (TENANT_ADMIN) cho công ty mới trong sys_accounts
-      try {
-        const existingAccounts = JSON.parse(localStorage.getItem('sys_accounts') || '[]');
-        const passwordHash = btoa(unescape(encodeURIComponent(cleanAdminPassword)));
-        const adminAccount = {
-          id: `ACC-${Date.now().toString().slice(-6)}`,
-          tenantId: newId,
-          username: cleanAdminUsername,
-          fullName: cleanOwner || cleanAdminUsername,
-          email: cleanAdminGmail,
-          password: cleanAdminPassword,
-          passwordHash,
-          role: 'TENANT_ADMIN',
-          status: 'ACTIVE',
-          createdAt: new Date().toISOString().slice(0, 10)
-        };
-        localStorage.setItem('sys_accounts', JSON.stringify([adminAccount, ...existingAccounts]));
-      } catch {
-        // Bỏ qua lỗi parse localStorage nếu có
+      // Chỉ lưu tạm tài khoản Admin cục bộ sys_accounts khi chạy chế độ offline và có nhập thông tin Admin
+      if (!hasRealCoreToken() && hasAnyAdminInput) {
+        try {
+          const existingAccounts = JSON.parse(localStorage.getItem('sys_accounts') || '[]');
+          const passwordHash = btoa(unescape(encodeURIComponent(cleanAdminPassword)));
+          const adminAccount = {
+            id: `ACC-${Date.now().toString().slice(-6)}`,
+            tenantId: newId,
+            username: cleanAdminUsername,
+            fullName: cleanOwner || cleanAdminUsername,
+            email: cleanAdminGmail,
+            password: cleanAdminPassword,
+            passwordHash,
+            role: 'TENANT_ADMIN',
+            status: 'ACTIVE',
+            createdAt: new Date().toISOString().slice(0, 10)
+          };
+          localStorage.setItem('sys_accounts', JSON.stringify([adminAccount, ...existingAccounts]));
+        } catch {
+          // Bỏ qua lỗi parse localStorage nếu có
+        }
       }
 
       persistAll([...tenants, newTenant], [newInvoice, ...currentInvoices]);
+      if (createdBackendId) {
+        setBackendTenantMap((prev) => ({
+          ...prev,
+          [cleanCode]: { id: createdBackendId!, totalVehicles: 0 },
+        }));
+      }
       setVehicleCountMap((prev) => ({ ...prev, [newId]: 0 }));
       logAction(
         adminLang === 'en' ? 'CREATE' : 'THÊM MỚI',
-        `Tạo doanh nghiệp: ${cleanName} • Mã: ${cleanCode} • Admin: ${cleanAdminUsername} (${cleanAdminGmail}) • Hạng ${tierOpt.label} (${pkgCfg.label}) • Đã thu ${rawPaidNum.toLocaleString('vi-VN')} ₫ / ${pkgPrice.toLocaleString('vi-VN')} ₫`
+        `Tạo doanh nghiệp: ${cleanName} • Mã: ${cleanCode} • ${
+          hasAnyAdminInput ? `Admin: ${cleanAdminUsername} (${cleanAdminGmail})` : 'Khởi tạo trắng (0 tài khoản)'
+        } • Hạng ${tierOpt.label} (${pkgCfg.label}) • Đã thu ${rawPaidNum.toLocaleString('vi-VN')} ₫ / ${pkgPrice.toLocaleString('vi-VN')} ₫`
       );
     }
 
@@ -2648,13 +2788,13 @@ export default function AdminTenantList() {
                     <div>
                       <h4 className="text-xs font-bold text-slate-800">
                         {adminLang === 'en'
-                          ? 'Company Admin Account'
-                          : 'Tài khoản Admin của công ty'}
+                          ? 'Company Admin Account (Optional)'
+                          : 'Tài khoản Admin của công ty (Tùy chọn)'}
                       </h4>
                       <p className="text-[11px] text-slate-500 mt-0.5">
                         {adminLang === 'en'
-                          ? 'Automatically assigned Admin role inside the company portal.'
-                          : 'Tự động hiển thị với vai trò Admin trong mục Tài khoản & Phân quyền của doanh nghiệp.'}
+                          ? 'Leave empty for a 100% blank company (System Admin can impersonate to create Admin/Manage/Staff later).'
+                          : 'Để trống nếu muốn tạo công ty trắng 100% (Manage, Staff đều trống — System Admin có thể Impersonate vào tạo sau).'}
                       </p>
                     </div>
                     <span className="px-2 py-0.5 rounded-md bg-purple-100 text-purple-700 text-[10px] font-bold border border-purple-200 shrink-0">
@@ -2665,11 +2805,10 @@ export default function AdminTenantList() {
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Gmail <span className="text-rose-500">*</span>
+                        Gmail
                       </label>
                       <input
                         type="email"
-                        required
                         placeholder="admin@gmail.com"
                         value={formValues.adminGmail}
                         onChange={(e) => {
@@ -2682,12 +2821,10 @@ export default function AdminTenantList() {
 
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {adminLang === 'en' ? 'Username' : 'Tên đăng nhập'}{' '}
-                        <span className="text-rose-500">*</span>
+                        {adminLang === 'en' ? 'Username' : 'Tên đăng nhập'}
                       </label>
                       <input
                         type="text"
-                        required
                         placeholder="vd: admin.cty"
                         value={formValues.adminUsername}
                         onChange={(e) => {
@@ -2700,12 +2837,10 @@ export default function AdminTenantList() {
 
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {adminLang === 'en' ? 'Password' : 'Mật khẩu'}{' '}
-                        <span className="text-rose-500">*</span>
+                        {adminLang === 'en' ? 'Password' : 'Mật khẩu'}
                       </label>
                       <input
                         type="password"
-                        required
                         minLength={6}
                         placeholder={adminLang === 'en' ? 'Min 6 chars' : 'Tối thiểu 6 ký tự'}
                         value={formValues.adminPassword}

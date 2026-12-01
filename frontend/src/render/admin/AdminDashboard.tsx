@@ -22,6 +22,8 @@ import type {
 } from './AdminBillingManagement';
 import { vi } from '../../locales/vi';
 import { en } from '../../locales/en';
+import coreAdminService from '../../api/coreAdminService';
+import { hasRealCoreToken } from '../../api/axiosClient';
 
 export type AdminLang = 'vi' | 'en';
 export const ADMIN_LANG_STORAGE_KEY = 'sys_admin_lang_v1';
@@ -180,6 +182,7 @@ const getTenantLifecycle = (tenant: TenantRecord): TenantLifecycleStatus => {
 };
 
 const getDefaultVehicleCountForTenant = (tenantId: string): number => {
+    if (hasRealCoreToken()) return 0;
     if (tenantId === 'COMPANY_A') return 5;
     if (tenantId === 'COMPANY_B') return 2;
     if (tenantId === 'COMPANY_C') return 1;
@@ -278,7 +281,7 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
 
             const rawDevices = localStorage.getItem(INVENTORY_STORAGE_KEY);
             if (!rawDevices) {
-                setDevices(FALLBACK_DEVICES);
+                setDevices(hasRealCoreToken() ? [] : FALLBACK_DEVICES);
             } else {
                 const parsedDevices: unknown = JSON.parse(rawDevices);
                 setDevices(
@@ -295,6 +298,121 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                         }))
                         : []
                 );
+            }
+
+            if (hasRealCoreToken()) {
+                Promise.allSettled([
+                    coreAdminService.getTenants(),
+                    coreAdminService.getDevices(),
+                ]).then(([tenantsRes, devicesRes]) => {
+                    if (tenantsRes.status === 'fulfilled') {
+                        const beOrgs = Array.isArray(tenantsRes.value?.data)
+                            ? tenantsRes.value.data
+                            : [];
+                        const byCode = new Map<string, any>();
+                        beOrgs.forEach((o: any) => {
+                            if (o.companyCode) {
+                                byCode.set(String(o.companyCode).toUpperCase(), o);
+                            }
+                        });
+
+                        const aliasMap: Record<string, string> = {
+                            CTYA26: 'CTA2026',
+                            COMPANY_A: 'CTA2026',
+                            CTYB26: 'CTB2026',
+                            COMPANY_B: 'CTB2026',
+                            CTYC26: 'CTC2026',
+                            COMPANY_C: 'CTC2026',
+                        };
+
+                        const nextCounts: Record<string, number> = { ...counts };
+                        const nextTenantList = [...(synced.tenants as unknown as TenantRecord[])];
+                        const seenCodes = new Set(
+                            nextTenantList.map((t) => String(t.code || '').toUpperCase())
+                        );
+
+                        nextTenantList.forEach((t) => {
+                            const codeU = String(t.code || '').toUpperCase();
+                            const match = byCode.get(codeU) || byCode.get(aliasMap[codeU] || '');
+                            if (match) {
+                                nextCounts[t.id] = Number(match.totalVehicles || 0);
+                            } else {
+                                nextCounts[t.id] = 0;
+                            }
+                        });
+
+                        beOrgs.forEach((o: any) => {
+                            const codeU = String(o.companyCode || '').toUpperCase();
+                            if (!codeU || codeU === 'ORG_1') return;
+                            const hasMatch =
+                                seenCodes.has(codeU) ||
+                                (codeU === 'CTA2026' && seenCodes.has('CTYA26')) ||
+                                (codeU === 'CTB2026' && seenCodes.has('CTYB26')) ||
+                                (codeU === 'CTC2026' && seenCodes.has('CTYC26'));
+                            if (!hasMatch) {
+                                const genId = `ORG_${o.id}`;
+                                nextCounts[genId] = Number(o.totalVehicles || 0);
+                                const mappedTier =
+                                    o.plan === 'ENTERPRISE'
+                                        ? 'ENTERPRISE'
+                                        : o.plan === 'PRO'
+                                            ? 'PRO'
+                                            : 'BASIC';
+                                const createdDate = o.createdAt
+                                    ? String(o.createdAt).slice(0, 10)
+                                    : new Date().toISOString().slice(0, 10);
+                                const expDate = o.planExpiresAt
+                                    ? String(o.planExpiresAt).slice(0, 10)
+                                    : createdDate;
+                                nextTenantList.push({
+                                    id: genId,
+                                    name: o.name,
+                                    code: codeU,
+                                    ownerName: 'Chưa khởi tạo',
+                                    phone: o.contactPhone || '',
+                                    email: o.contactEmail || '',
+                                    address: o.address || '',
+                                    status: o.status === 'ACTIVE' ? 'ACTIVE' : 'SUSPENDED',
+                                    tier: mappedTier as any,
+                                    plan: 'PKG_6M',
+                                    packagePrice: 0,
+                                    monthlyFee: 0,
+                                    paidAmount: 0,
+                                    remainingAmount: 0,
+                                    activatedAt: createdDate,
+                                    expiresAt: expDate,
+                                    updatedAt: o.createdAt || new Date().toISOString(),
+                                } as TenantRecord);
+                            }
+                        });
+
+                        setTenants(nextTenantList);
+                        setVehicleCountMap(nextCounts);
+                    }
+
+                    if (devicesRes.status === 'fulfilled') {
+                        const beDevs = Array.isArray(devicesRes.value?.data)
+                            ? devicesRes.value.data
+                            : [];
+                        setDevices(
+                            beDevs.map((d: any) => ({
+                                id: String(d.id),
+                                imei: d.imei || d.deviceCode || '',
+                                serial: d.serialNumber || d.deviceCode || '',
+                                type: d.deviceType || 'Camera',
+                                received: d.createdAt ? String(d.createdAt).slice(0, 10) : '',
+                                status:
+                                    d.inventoryStatus === 'IN_USE'
+                                        ? 'Đang sử dụng'
+                                        : d.inventoryStatus === 'WARRANTY'
+                                            ? 'Bảo hành'
+                                            : 'Tồn kho',
+                                tenantId: d.organization?.companyCode || '',
+                                vehicle: d.vehicle?.licensePlate || '',
+                            }))
+                        );
+                    }
+                });
             }
         } catch (err) {
             console.error('Lỗi tải dữ liệu thống kê nền tảng:', err);

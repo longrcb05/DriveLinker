@@ -5,7 +5,7 @@
  * và tuân thủ máy trạng thái hữu hạn 6 cấp độ nghiêm ngặt.
  */
 
-import axiosClient from '../api/axiosClient';
+import axiosClient, { hasRealTenantToken, isKnownDemoTenant } from '../api/axiosClient';
 
 export type VehicleStatus =
   | 'AVAILABLE'
@@ -446,72 +446,56 @@ class VehicleService {
       console.warn('Lỗi kiểm tra hợp đồng khi đồng bộ xe:', cErr);
     }
 
-    // 2. Thử fetch từ backend API nếu có xác thực
+    // 2. Thử fetch từ backend API nếu có xác thực thực
     try {
       const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
-      if (token) {
+      if (token && hasRealTenantToken()) {
         const res = await axiosClient.get('/vehicles');
         const beData = res.data?.data || res.data;
-        if (Array.isArray(beData) && beData.length > 0) {
-          let updated = false;
+        if (Array.isArray(beData)) {
+          const prevByPlate = new Map<string, Vehicle>();
+          all
+            .filter(v => v.tenantId === tenantId)
+            .forEach(v => prevByPlate.set(v.plate.trim().toUpperCase().replace(/\./g, ''), v));
+
+          const syncedForTenant: Vehicle[] = [];
           beData.forEach((beVehicle: any) => {
             const plate = (beVehicle.licensePlate || beVehicle.plate || '').trim().toUpperCase();
             if (!plate) return;
             const normalizedBePlate = plate.replace(/\./g, '');
-            const existingIdx = all.findIndex(
-              v => v.tenantId === tenantId && v.plate.trim().toUpperCase().replace(/\./g, '') === normalizedBePlate
-            );
-            if (existingIdx >= 0) {
-              const existing = all[existingIdx];
-              const newBackendId = beVehicle.id ? Number(beVehicle.id) : existing.backendId;
-              const newStatus = (beVehicle.status as VehicleStatus) || existing.status;
-              const newBrand = beVehicle.brand || existing.brand;
-              const newModel = beVehicle.model || existing.model;
-              const newYear = Number(beVehicle.year) || existing.year;
-              const newPhone = beVehicle.driverPhone || existing.driverPhone;
+            const existing = prevByPlate.get(normalizedBePlate);
 
-              if (
-                existing.backendId !== newBackendId ||
-                existing.status !== newStatus ||
-                existing.brand !== newBrand ||
-                existing.model !== newModel ||
-                existing.year !== newYear ||
-                existing.driverPhone !== newPhone
-              ) {
-                all[existingIdx] = {
-                  ...existing,
-                  backendId: newBackendId,
-                  status: newStatus,
-                  brand: newBrand,
-                  model: newModel,
-                  year: newYear,
-                  driverPhone: newPhone,
-                  updatedAt: Date.now()
-                };
-                updated = true;
-              }
-            } else {
-              all.push({
-                id: plate,
-                backendId: beVehicle.id ? Number(beVehicle.id) : undefined,
-                plate,
-                brand: beVehicle.brand || 'Hyundai',
-                model: beVehicle.model || 'Thương mại',
-                year: Number(beVehicle.year) || new Date().getFullYear(),
-                payload: beVehicle.payload || 'Tiêu chuẩn',
-                status: (beVehicle.status as VehicleStatus) || 'AVAILABLE',
-                driver: beVehicle.driver || 'Chưa xếp tài',
-                tenantId,
-                createdAt: Date.now(),
-                updatedAt: Date.now()
-              });
-              updated = true;
-            }
+            syncedForTenant.push({
+              ...(existing || {}),
+              id: plate,
+              backendId: beVehicle.id ? Number(beVehicle.id) : existing?.backendId,
+              plate,
+              brand: beVehicle.brand || existing?.brand || 'VinFast',
+              model: beVehicle.model || existing?.model || 'Sedan',
+              year: Number(beVehicle.year) || existing?.year || new Date().getFullYear(),
+              payload: beVehicle.seats
+                ? `${beVehicle.seats} Chỗ`
+                : (beVehicle.vehicleType || existing?.payload || '5 Chỗ'),
+              status: (beVehicle.status as VehicleStatus) || existing?.status || 'AVAILABLE',
+              driver: beVehicle.driver || existing?.driver || 'Chưa xếp tài',
+              driverPhone: beVehicle.driverPhone || existing?.driverPhone || '',
+              speed: beVehicle.lastSpeed !== undefined ? `${beVehicle.lastSpeed} km/h` : (existing?.speed || '0 km/h'),
+              lat: beVehicle.lastLatitude ?? existing?.lat,
+              lng: beVehicle.lastLongitude ?? existing?.lng,
+              gpsOnline: beVehicle.lastSeenAt ? true : (existing?.gpsOnline ?? false),
+              cameraOnline: beVehicle.status === 'RENTED' ? true : (existing?.cameraOnline ?? false),
+              tenantId,
+              createdAt: beVehicle.createdAt ? new Date(beVehicle.createdAt).getTime() : (existing?.createdAt || Date.now()),
+              updatedAt: Date.now()
+            });
           });
-          if (updated) {
-            this.saveStorage(all, true);
-          }
+
+          all = [...all.filter(v => v.tenantId !== tenantId), ...syncedForTenant];
+          this.saveStorage(all, true);
         }
+      } else if (!isKnownDemoTenant(tenantId)) {
+        // Không giữ dữ liệu mẫu cho doanh nghiệp tùy biến khi chưa đăng nhập BE
+        all = all.filter(v => isKnownDemoTenant(v.tenantId) || v.tenantId === tenantId);
       }
     } catch {
       // Backend offline hoặc chưa có dữ liệu thì giữ nguyên local storage

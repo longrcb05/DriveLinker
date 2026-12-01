@@ -166,7 +166,7 @@ export default function Analytics() {
         if (token) {
           const res = await analyticsService.getEvents({ date: selectedDate });
           const list = res?.data || res;
-          if (Array.isArray(list) && list.length > 0) {
+          if (Array.isArray(list)) {
             const mapped: RawEventItem[] = list.map((item: any) => ({
               id: item.id ? String(item.id) : (item.eventId || ''),
               tenantId,
@@ -466,10 +466,16 @@ export default function Analytics() {
   const [hoveredSlot, setHoveredSlot] = useState<number | null>(null);
 
   // Áp dụng cùng bộ lọc cho bảng, thống kê, biểu đồ và CSV (Lọc sự kiện theo ngày, biển số, loại cảnh báo và trạng thái xử lý)
+  const isStrictLiveOrCustomTenant =
+    Boolean(localStorage.getItem('token') && !localStorage.getItem('token')?.startsWith('dl_')) ||
+    !['COMPANY_A', 'COMPANY_B', 'COMPANY_C'].includes(tenantId);
+
   const filteredEvents = useMemo(() => {
-    const sourceEvents = backendEvents && backendEvents.length > 0
+    const sourceEvents = backendEvents !== null
       ? backendEvents
-      : RAW_EVENTS.filter(e => !e.tenantId || e.tenantId === tenantId);
+      : isStrictLiveOrCustomTenant
+        ? []
+        : RAW_EVENTS.filter(e => e.tenantId === tenantId);
 
     // Ghép trạng thái đã lưu trước khi lọc để bảng, thống kê và CSV dùng cùng kết quả.
     return sourceEvents
@@ -482,7 +488,7 @@ export default function Analytics() {
         (typeFilter === 'ALL' || event.type === typeFilter) &&
         (statusFilter === 'ALL' || event.status === statusFilter)
       );
-  }, [selectedDate, plateSearch, typeFilter, statusFilter, resolvedEvents, backendEvents, tenantId]);
+  }, [selectedDate, plateSearch, typeFilter, statusFilter, resolvedEvents, backendEvents, tenantId, isStrictLiveOrCustomTenant]);
 
   /**
    * Phương thức: handleOpenResolutionModal
@@ -604,11 +610,12 @@ export default function Analytics() {
         return hour >= slot.start && hour < slot.end;
       });
 
-      // Chỉ burndown dùng số liệu mặc định khi khoảng giờ không có sự kiện.
-      const count = chartMode === 'burn' && slotEvents.length === 0 ? slot.defaultCount : slotEvents.length;
-      const high = chartMode === 'burn' && slotEvents.length === 0 ? slot.defaultHigh : slotEvents.filter(e => e.severity === 'HIGH').length;
-      const med = chartMode === 'burn' && slotEvents.length === 0 ? slot.defaultMed : slotEvents.filter(e => e.severity === 'MEDIUM').length;
-      const low = chartMode === 'burn' && slotEvents.length === 0 ? slot.defaultLow : slotEvents.filter(e => e.severity === 'LOW').length;
+      // Chỉ burndown dùng số liệu mặc định khi đang ở chế độ demo offline và có sự kiện nền.
+      const useDemoSlotDefaults = chartMode === 'burn' && slotEvents.length === 0 && !isStrictLiveOrCustomTenant;
+      const count = useDemoSlotDefaults ? slot.defaultCount : slotEvents.length;
+      const high = useDemoSlotDefaults ? slot.defaultHigh : slotEvents.filter(e => e.severity === 'HIGH').length;
+      const med = useDemoSlotDefaults ? slot.defaultMed : slotEvents.filter(e => e.severity === 'MEDIUM').length;
+      const low = useDemoSlotDefaults ? slot.defaultLow : slotEvents.filter(e => e.severity === 'LOW').length;
 
       // Tính tọa độ Y: thang giá trị từ 0 đến 12 (155px chiều cao biểu đồ)
       const yActual = 20 + ((12 - slot.actual) / 12) * 155;

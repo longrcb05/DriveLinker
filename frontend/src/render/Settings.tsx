@@ -25,7 +25,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { isManagerRole, isStrictAdminRole, isTenantManagerRole } from '../utils/roleUtils';
 import tenantService from '../api/tenantService';
-import axiosClient from '../api/axiosClient';
+import axiosClient, { hasRealTenantToken, isKnownDemoTenant } from '../api/axiosClient';
 import { recordAdminAction } from './admin/adminAudit';
 import {
   ChevronRight,
@@ -375,20 +375,23 @@ export default function Settings() {
         ]);
 
         const rawUsers = Array.isArray(usersRes.data?.data) ? usersRes.data.data : [];
-        if (rawUsers.length > 0) {
-          setAccountList(
-            rawUsers.map((u: any) => ({
-              id: String(u.id),
-              tenantId,
-              username: u.username,
-              fullName: u.fullName,
-              email: u.email || '',
-              role: u.role,
-              status: u.status,
-              createdAt: u.createdAt ? String(u.createdAt).slice(0, 10) : '',
-            }))
-          );
-        }
+        setAccountList(
+          rawUsers.map((u: any) => ({
+            id: String(u.id),
+            tenantId,
+            username: u.username,
+            fullName: u.fullName,
+            email: u.email || '',
+            role:
+              u.role === 'ADMIN' || u.role === 'TENANT_ADMIN'
+                ? 'TENANT_ADMIN'
+                : u.role === 'MANAGER' || u.role === 'TENANT_MANAGER' || u.role === 'MANAGE'
+                  ? 'TENANT_MANAGER'
+                  : 'TENANT_STAFF',
+            status: u.status,
+            createdAt: u.createdAt ? String(u.createdAt).slice(0, 10) : '',
+          }))
+        );
 
         const rawDevices = Array.isArray(devicesRes?.data) ? devicesRes.data : [];
         setDeviceList(
@@ -430,6 +433,13 @@ export default function Settings() {
       }
     }
 
+    if (hasRealTenantToken() || !isKnownDemoTenant(tenantId)) {
+      setActivityLogs([]);
+      setAccountList([]);
+      setDeviceList([]);
+      return;
+    }
+
     const allLogs = safeParse<AuditLogItem[]>('sys_logs', []);
     setActivityLogs(
       allLogs
@@ -445,9 +455,11 @@ export default function Settings() {
   }, [tenantId]);
 
   useEffect(() => {
-    ensureSeedData();
+    if (!hasRealTenantToken() && isKnownDemoTenant(tenantId)) {
+      ensureSeedData();
+    }
     void loadData();
-  }, [loadData]);
+  }, [loadData, tenantId]);
 
   // Đóng nhanh modal bằng phím ESC
   useEffect(() => {
@@ -696,7 +708,8 @@ export default function Settings() {
     const cleanUsername = accountForm.username.trim().toLowerCase();
     const cleanEmail = accountForm.email.trim().toLowerCase();
 
-    if (isStrictAdminRole(accountForm.role)) {
+    const hasTenantAdminAlready = accountList.some((a) => isStrictAdminRole(a.role));
+    if (isStrictAdminRole(accountForm.role) && (!isAdminImpersonating || hasTenantAdminAlready)) {
       setAccountFormError(
         language === 'vi'
           ? 'Mỗi công ty chỉ được phép có 1 tài khoản Admin duy nhất.'
@@ -705,7 +718,11 @@ export default function Settings() {
       return;
     }
 
-    const mappedBackendRole = isTenantManagerRole(accountForm.role) ? 'MANAGER' : 'STAFF';
+    const mappedBackendRole = isStrictAdminRole(accountForm.role)
+      ? 'ADMIN'
+      : isTenantManagerRole(accountForm.role)
+        ? 'MANAGER'
+        : 'STAFF';
 
     const token = localStorage.getItem('token');
     if (token && !token.startsWith('dl_token_') && !token.startsWith('dl_impersonate_')) {
@@ -2010,6 +2027,9 @@ export default function Settings() {
                 >
                   <option value="TENANT_STAFF">{t('settings.roleStaffDesc')}</option>
                   <option value="TENANT_MANAGER">{t('settings.roleManagerDesc')}</option>
+                  {isAdminImpersonating && !accountList.some((a) => isStrictAdminRole(a.role)) && (
+                    <option value="TENANT_ADMIN">{t('settings.roleAdminDesc')}</option>
+                  )}
                 </select>
               </div>
 

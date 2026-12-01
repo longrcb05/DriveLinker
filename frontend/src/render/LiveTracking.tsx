@@ -30,6 +30,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { matchesPlate } from '../services/vehicleService';
 import { trackingService, type LiveVehiclePosition } from '../api/trackingService';
 import { alertService } from '../api/dashboardService';
+import { hasRealTenantToken, isKnownDemoTenant } from '../api/axiosClient';
 import {
   ChevronRight, Search, Camera,
   AlertTriangle, Clock, X,
@@ -689,19 +690,36 @@ export default function LiveTracking() {
     return action;
   };
 
+  const EMPTY_EVIDENCE: AiEvidenceItem = {
+    id: 'EV-NONE',
+    image: '/bang_chung/BINH_THUONG.jpg',
+    time: '--:--:--',
+    date: 'Hôm nay',
+    type: 'SLOW_BLINK',
+    typeName: 'Chưa có cảnh báo',
+    severity: 'LOW',
+    alertLevel: 'SAFE',
+    ear: 0.3,
+    mar: 0.16,
+    speed: '0 km/h',
+    location: 'Chưa cập nhật GPS',
+    actionTaken: 'Đang theo dõi',
+  };
+
   const tenantId = localStorage.getItem('tenantId') || 'COMPANY_A';
+  const isStrictLiveOrCustom = hasRealTenantToken() || !isKnownDemoTenant(tenantId);
 
   const tenantFleet = useMemo(() => {
+    if (isStrictLiveOrCustom) return [];
     const list = MOCK_LIVE_FLEET.filter(v => !v.tenantId || v.tenantId === tenantId);
-    const base = list.length > 0 ? list : MOCK_LIVE_FLEET;
-    return base.map(v => ({
+    return list.map(v => ({
       ...v,
       lastUpdatedAt: v.lastUpdatedAt ?? parseInitialLastSeenMs(v.lastSeen),
     }));
-  }, [tenantId]);
+  }, [tenantId, isStrictLiveOrCustom]);
 
   const [vehicles, setVehicles] = useState<LiveVehicle[]>(tenantFleet);
-  const [selectedVehicleId, setSelectedVehicleId] = useState<string>(tenantFleet[0]?.id || 'V01');
+  const [selectedVehicleId, setSelectedVehicleId] = useState<string>(tenantFleet[0]?.id || '');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'RED' | 'ORANGE' | 'YELLOW' | 'NORMAL'>('ALL');
 
@@ -710,6 +728,8 @@ export default function LiveTracking() {
     setVehicles(tenantFleet);
     if (tenantFleet.length > 0 && !tenantFleet.some(v => v.id === selectedVehicleId)) {
       setSelectedVehicleId(tenantFleet[0].id);
+    } else if (tenantFleet.length === 0) {
+      setSelectedVehicleId('');
     }
   }, [tenantFleet]);
 
@@ -720,8 +740,7 @@ export default function LiveTracking() {
 
     const fetchLiveTelemetry = async () => {
       try {
-        const token = localStorage.getItem('token');
-        if (!token) return;
+        if (!hasRealTenantToken()) return;
 
         const [posRes, , alertRes] = await Promise.allSettled([
           trackingService.getPositions(),
@@ -753,8 +772,8 @@ export default function LiveTracking() {
         }
 
         // Gom mức cảnh báo cao nhất đang mở theo từng biển số xe từ Backend DB
-        const severityRank: Record<string, number> = { WARNING: 1, DANGER: 2, CRITICAL: 3 };
-        const alertByPlate = new Map<string, { status: LiveVehicle['status']; occurredMs: number; rank: number }>();
+        const severityRank: Record<string, number> = { WARNING: 1, DANGER: 2, CRITICAL: 3, HIGH: 3, MEDIUM: 2, LOW: 1 };
+        const alertByPlate = new Map<string, { status: LiveVehicle['status']; occurredMs: number; rank: number; list: any[] }>();
 
         for (const a of activeAlerts) {
           const plate = a.vehicle?.licensePlate || a.licensePlate || a.vehiclePlate || '';
@@ -763,45 +782,125 @@ export default function LiveTracking() {
           const sev = String(a.severityLevel || '').toUpperCase();
           const rank = severityRank[sev] || 1;
           const status: LiveVehicle['status'] =
-            sev === 'CRITICAL' ? 'ALERT_RED' : sev === 'DANGER' ? 'ALERT_ORANGE' : 'WARNING_YELLOW';
+            sev === 'CRITICAL' || sev === 'HIGH' ? 'ALERT_RED' : sev === 'DANGER' || a.alertType === 'YAWN' ? 'ALERT_ORANGE' : 'WARNING_YELLOW';
           const occurredMs = a.occurredAt ? new Date(a.occurredAt).getTime() : Date.now();
           const existing = alertByPlate.get(key);
+          const mergedList = existing ? [...existing.list, a] : [a];
           if (!existing || rank > existing.rank || (rank === existing.rank && occurredMs > existing.occurredMs)) {
-            alertByPlate.set(key, { status, occurredMs, rank });
+            alertByPlate.set(key, { status, occurredMs, rank, list: mergedList });
+          } else {
+            existing.list = mergedList;
           }
         }
 
-        if (positionList.length > 0 || alertByPlate.size > 0) {
-          setVehicles(prev =>
-            prev.map(v => {
-              const key = normalizeKey(v.plate);
-              const foundPos = positionList.find(
-                (p: any) => normalizeKey(p.plateNumber || '') === key || String(p.id) === v.id
-              );
+        if (posRes.status === 'fulfilled' && positionList.length === 0) {
+          setVehicles([]);
+          setSelectedVehicleId('');
+          return;
+        }
+
+        if (positionList.length > 0) {
+          setVehicles(prev => {
+            const prevByKey = new Map<string, LiveVehicle>();
+            prev.forEach(item => prevByKey.set(normalizeKey(item.plate), item));
+
+            const nextList: LiveVehicle[] = positionList.map((p: any) => {
+              const plate = p.plateNumber || String(p.id);
+              const key = normalizeKey(plate);
+              const existing = prevByKey.get(key);
               const foundAlert = alertByPlate.get(key);
-
-              if (!foundPos && !foundAlert) return v;
-
-              const parsedSeen = foundPos?.lastSeenAt ? new Date(foundPos.lastSeenAt).getTime() : NaN;
-              const nextStatus = foundAlert ? foundAlert.status : v.status;
-              const statusChanged = nextStatus !== v.status;
+              const parsedSeen = p?.lastSeenAt ? new Date(p.lastSeenAt).getTime() : NaN;
+              const nextStatus = foundAlert ? foundAlert.status : (existing?.status || 'NORMAL');
+              const statusChanged = Boolean(existing && nextStatus !== existing.status);
               const now = Date.now();
 
-              return {
-                ...v,
-                lat: typeof foundPos?.latitude === 'number' ? foundPos.latitude : v.lat,
-                lng: typeof foundPos?.longitude === 'number' ? foundPos.longitude : v.lng,
-                speed: typeof foundPos?.speed === 'number' ? foundPos.speed : v.speed,
-                status: nextStatus,
-                lastUpdatedAt: statusChanged
-                  ? now
-                  : !isNaN(parsedSeen)
-                    ? parsedSeen
-                    : v.lastUpdatedAt,
-                justUpdatedUntil: statusChanged ? now + 8000 : v.justUpdatedUntil,
+              const statusLabel =
+                nextStatus === 'ALERT_RED'
+                  ? 'Nguy cơ ngủ gật cao'
+                  : nextStatus === 'ALERT_ORANGE'
+                    ? 'Cảnh báo ngáp liên tục'
+                    : nextStatus === 'WARNING_YELLOW'
+                      ? 'Mất tập trung nhẹ'
+                      : 'Bình thường / An toàn';
+
+              const vehicleAlerts = foundAlert?.list || [];
+              const evidences: AiEvidenceItem[] = vehicleAlerts.map((a: any) => {
+                const sevRaw = String(a.severityLevel || '').toUpperCase();
+                const sev = sevRaw === 'CRITICAL' || sevRaw === 'HIGH' ? 'HIGH' : sevRaw === 'DANGER' || sevRaw === 'MEDIUM' ? 'MEDIUM' : 'LOW';
+                const aLevel: AiEvidenceItem['alertLevel'] =
+                  sev === 'HIGH' ? 'RED' : a.alertType === 'YAWN' || sevRaw === 'DANGER' ? 'ORANGE' : sev === 'MEDIUM' ? 'YELLOW' : 'SAFE';
+                return {
+                  id: String(a.id || a.eventId || Math.random()),
+                  image: a.evidenceImageUrl || (sev === 'HIGH' ? '/bang_chung/NGU_GAT_1.5s_20261029_100605.jpg' : '/bang_chung/NGAP_20261029_100612.jpg'),
+                  time: a.occurredAt
+                    ? new Date(a.occurredAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                    : '--:--:--',
+                  date: a.occurredAt ? String(a.occurredAt).slice(0, 10) : 'Hôm nay',
+                  type: a.alertType === 'DROWSINESS' ? 'DROWSY' : a.alertType === 'YAWN' ? 'YAWN' : 'SLOW_BLINK',
+                  typeName:
+                    a.alertType === 'DROWSINESS'
+                      ? 'Cảnh báo ngủ gật (AI DMS)'
+                      : a.alertType === 'YAWN'
+                        ? 'Ngáp sâu liên tục'
+                        : (a.alertType || 'Cảnh báo an toàn'),
+                  severity: sev,
+                  alertLevel: aLevel,
+                  ear: sev === 'HIGH' ? 0.14 : 0.25,
+                  mar: a.alertType === 'YAWN' ? 0.72 : 0.24,
+                  speed: `${Number(p.speed || 0)} km/h`,
+                  location: p.latitude && p.longitude ? `${Number(p.latitude).toFixed(4)}, ${Number(p.longitude).toFixed(4)}` : 'Đang cập nhật GPS',
+                  actionTaken: a.resolutionNote || a.resolutionStatus || 'Chờ xử lý',
+                };
+              });
+
+              const recentEv: AiEvidenceItem = evidences[0] || existing?.recentEvidence || {
+                ...EMPTY_EVIDENCE,
+                id: `EV-${p.id}`,
+                speed: `${Number(p.speed || 0)} km/h`,
+                location: p.latitude && p.longitude ? `${Number(p.latitude).toFixed(4)}, ${Number(p.longitude).toFixed(4)}` : 'Đang cập nhật GPS',
               };
-            })
-          );
+
+              if (existing) {
+                return {
+                  ...existing,
+                  lat: typeof p?.latitude === 'number' ? p.latitude : existing.lat,
+                  lng: typeof p?.longitude === 'number' ? p.longitude : existing.lng,
+                  speed: typeof p?.speed === 'number' ? p.speed : existing.speed,
+                  status: nextStatus,
+                  statusLabel,
+                  historyEvidences: evidences.length > 0 ? evidences : existing.historyEvidences,
+                  recentEvidence: recentEv,
+                  lastUpdatedAt: statusChanged ? now : !isNaN(parsedSeen) ? parsedSeen : existing.lastUpdatedAt,
+                  justUpdatedUntil: statusChanged ? now + 8000 : existing.justUpdatedUntil,
+                };
+              }
+
+              return {
+                id: plate,
+                tenantId,
+                plate,
+                model: [p.make, p.model].filter(Boolean).join(' ') || 'Xe giám sát AI',
+                driver: p.currentContract?.customerName || (p.status === 'RENTED' ? 'Đang vận hành' : 'Chưa xếp tài'),
+                driverPhone: p.currentContract?.customerPhone || '---',
+                speed: Number(p.speed || 0),
+                status: nextStatus,
+                statusLabel,
+                lat: Number(p.latitude || 10.7769),
+                lng: Number(p.longitude || 106.7009),
+                currentEar: recentEv.ear ?? 0.3,
+                currentMar: recentEv.mar ?? 0.16,
+                lastSeen: p.lastSeenAt ? new Date(p.lastSeenAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : 'Vừa xong',
+                lastUpdatedAt: !isNaN(parsedSeen) ? parsedSeen : now,
+                recentEvidence: recentEv,
+                historyEvidences: evidences,
+              };
+            });
+
+            if (nextList.length > 0) {
+              setSelectedVehicleId(curr => (curr && nextList.some(v => v.id === curr) ? curr : nextList[0].id));
+            }
+            return nextList;
+          });
         }
       } catch (err) {
         console.warn('Live tracking backend sync fallback:', err);
@@ -896,7 +995,7 @@ export default function LiveTracking() {
   }, [selectedVehicleId]);
 
   // Xe đang được chọn
-  const activeVehicle = useMemo(() => {
+  const activeVehicle = useMemo<LiveVehicle | undefined>(() => {
     return vehicles.find(v => v.id === selectedVehicleId) || vehicles[0];
   }, [vehicles, selectedVehicleId]);
 
@@ -1021,6 +1120,10 @@ export default function LiveTracking() {
     };
 
     const syncAiData = async () => {
+      if (!currentPlate) {
+        setRealAiEvidence(null);
+        return;
+      }
       try {
         const [statusRes, evRes] = await Promise.allSettled([
           trackingService.getAiStatus(),
@@ -1148,6 +1251,7 @@ export default function LiveTracking() {
 
   // Trạng thái 4 mức thời gian thực của xe đang chọn (khớp 100% với thẻ danh sách bên trái)
   const activeVehicleLiveAlertLevel: 'RED' | 'ORANGE' | 'YELLOW' | 'SAFE' = useMemo(() => {
+    if (!activeVehicle) return 'SAFE';
     if (activeVehicle.status === 'ALERT_RED' || activeVehicle.status === 'ALERT_DROWSY') {
       return 'RED';
     }
@@ -1162,7 +1266,7 @@ export default function LiveTracking() {
       return 'YELLOW';
     }
     return 'SAFE';
-  }, [activeVehicle.status]);
+  }, [activeVehicle?.status]);
 
   const activeVehicleLiveAlertLabel = useMemo(() => {
     if (activeVehicleLiveAlertLevel === 'RED') return t('tracking.statusRedAlert');
@@ -1173,6 +1277,7 @@ export default function LiveTracking() {
 
   // 4 Tình trạng tự động gắn với ảnh vi phạm đang hiển thị trong Cockpit (Đỏ, Cam, Vàng, An toàn)
   const currentAlertLevel: 'RED' | 'ORANGE' | 'YELLOW' | 'SAFE' = useMemo(() => {
+    if (!activeVehicle) return 'SAFE';
     if (previewEvidence?.alertLevel) return previewEvidence.alertLevel;
     if (currentEvidence?.alertLevel) return currentEvidence.alertLevel;
     if (aiServiceStatus?.latestAlert?.alertLevel) {
@@ -1247,7 +1352,7 @@ export default function LiveTracking() {
     if (typeof aiServiceStatus?.latestTelemetry?.ear === 'number') {
       return aiServiceStatus.latestTelemetry.ear;
     }
-    return activeVehicle.currentEar ?? 0.31;
+    return activeVehicle?.currentEar ?? 0.31;
   }, [displayedMetrics?.ear, aiServiceStatus?.latestTelemetry?.ear, activeVehicle]);
 
   // Chỉ số miệng (MAR): Khớp chính xác với ảnh chụp vi phạm đang hiển thị hoặc số đo camera trực tiếp
@@ -1258,7 +1363,7 @@ export default function LiveTracking() {
     if (typeof aiServiceStatus?.latestTelemetry?.mar === 'number') {
       return aiServiceStatus.latestTelemetry.mar;
     }
-    return activeVehicle.currentMar ?? 0.05;
+    return activeVehicle?.currentMar ?? 0.05;
   }, [displayedMetrics?.mar, aiServiceStatus?.latestTelemetry?.mar, activeVehicle]);
 
   // Điểm mệt mỏi: Khớp với ảnh chụp vi phạm hoặc điểm AI đo được trực tiếp
@@ -1274,6 +1379,7 @@ export default function LiveTracking() {
 
   // Toàn bộ danh sách ảnh sự cố của xe (ưu tiên từ 3 thư mục thật của AI)
   const historyList = useMemo(() => {
+    if (!activeVehicle) return [];
     if (realAiEvidence && Array.isArray(realAiEvidence.items)) {
       return realAiEvidence.items;
     }
@@ -1348,6 +1454,7 @@ export default function LiveTracking() {
 
   // Hàm kích hoạt còi cabin khẩn cấp
   const handleTriggerCabinAlarm = async () => {
+    if (!activeVehicle) return;
     setCabinAlarmAlert(`${t('tracking.alarmSent')} ${activeVehicle.plate}!`);
     try {
       const token = localStorage.getItem('token');
@@ -1605,7 +1712,16 @@ export default function LiveTracking() {
             CỘT BÊN PHẢI: KHUNG GIÁM SÁT AI DMS & 3 FOLDER BẰNG CHỨNG
             ------------------------------------------------------------- */}
         <div className="flex-1 flex flex-col overflow-hidden min-h-0 gap-4">
-
+          {!activeVehicle ? (
+            <div className="flex-1 bg-white rounded-2xl border border-slate-200/90 shadow-xs flex flex-col items-center justify-center p-8 text-center text-slate-500">
+              <Truck className="w-12 h-12 text-slate-300 mb-3" />
+              <p className="text-sm font-bold text-slate-700">Chưa có phương tiện đang giám sát</p>
+              <p className="text-xs text-slate-400 mt-1 max-w-sm">
+                Doanh nghiệp này hiện chưa có xe hoặc thiết bị Edge AI nào kết nối. Hãy thêm xe trong Quản lý đội xe hoặc gắn thiết bị để theo dõi trực tuyến.
+              </p>
+            </div>
+          ) : (
+            <>
           {/* 1. Thanh Thông Tin Phương Tiện Đang Chọn */}
           <div className="px-4 py-3 bg-white rounded-xl border border-slate-200/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-3 min-w-0">
@@ -2081,6 +2197,8 @@ export default function LiveTracking() {
             </section>
 
           </div>
+            </>
+          )}
         </div>
 
       </div>
@@ -2103,7 +2221,7 @@ export default function LiveTracking() {
             <div className="px-4 py-2.5 bg-slate-950 border-b border-slate-800 flex justify-between items-center text-white">
               <span className="text-xs font-mono font-semibold flex items-center gap-2">
                 <Camera className="w-4 h-4 text-sky-400" />
-                {t('tracking.lightboxTitle')} · {activeVehicle.plate}
+                {t('tracking.lightboxTitle')} · {activeVehicle?.plate || ''}
               </span>
               <div className="flex items-center gap-2">
                 <a
