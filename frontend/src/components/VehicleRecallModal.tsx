@@ -147,7 +147,11 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
       try {
         await axiosClient.post(`/contracts/${contract.backendId}/recall`, { note: reason.trim() });
       } catch (beErr: any) {
-        console.warn('Đồng bộ Stage 1 thu hồi lên Backend:', beErr?.response?.data?.message || beErr);
+        if (beErr?.response) {
+          setErrorMsg(beErr.response.data?.message || 'Không thể yêu cầu thu hồi hợp đồng trên hệ thống.');
+          return;
+        }
+        console.warn('Đồng bộ Stage 1 thu hồi lên Backend:', beErr);
       }
     }
 

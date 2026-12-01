@@ -1128,7 +1128,7 @@ export default function Overview() {
                   </p>
                 </div>
               ) : (
-                alerts.filter(a => a.vehicle.toLowerCase().includes(searchTerm.toLowerCase()) || a.type.toLowerCase().includes(searchTerm.toLowerCase())).map((a, idx) => (
+                alerts.filter(a => (a.vehicle ?? '').toLowerCase().includes(searchTerm.toLowerCase()) || (a.type ?? '').toLowerCase().includes(searchTerm.toLowerCase())).map((a, idx) => (
                   <div key={`alert-${a.id}-${idx}`} className="p-4 border border-rose-100 bg-white rounded-xl shadow-xs hover:border-rose-300 hover:shadow-sm transition-all">
                     <div className="flex justify-between items-start mb-2">
                       <span className="font-bold text-rose-600 text-sm flex items-center gap-1.5">

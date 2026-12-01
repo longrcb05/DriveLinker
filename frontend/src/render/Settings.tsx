@@ -300,7 +300,7 @@ export default function Settings() {
   const [userRole] = useState(() => localStorage.getItem('userRole') || 'TENANT_STAFF');
   const [tenantId] = useState(() => localStorage.getItem('tenantId') || 'COMPANY_A');
   const currentUserEmail = localStorage.getItem('username') || 'admin@drivelinker.vn';
-  const isAdminImpersonating = localStorage.getItem('isAdminImpersonating') === 'true';
+  const isAdminImpersonating = localStorage.getItem('isAdminImpersonating') === 'true' && userRole === 'SUPER_ADMIN_VIEW';
   const isCurrentActorManager = !isAdminImpersonating && isTenantManagerRole(userRole);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('GENERAL');
@@ -752,7 +752,10 @@ export default function Settings() {
      * Cho phép cùng một định danh tài khoản có thể tồn tại và được liên kết tại các chi nhánh khác nhau.
      */
     const isDuplicate = allAccounts.some(
-      (a) => a.tenantId === tenantId && (a.username.toLowerCase() === cleanUsername || a.email.toLowerCase() === cleanEmail)
+      (a) =>
+        a.tenantId === tenantId &&
+        ((a.username ?? '').toLowerCase() === cleanUsername ||
+          (a.email ?? '').toLowerCase() === cleanEmail)
     );
 
     if (isDuplicate) {

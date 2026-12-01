@@ -176,6 +176,7 @@ export default function Login() {
 
       const data = res?.data || res;
       if (data && data.token) {
+        localStorage.removeItem('isAdminImpersonating');
         localStorage.setItem('token', data.token);
         localStorage.setItem('username', data.username || userInput);
         localStorage.setItem('userRole', data.role || 'ADMIN');
@@ -371,6 +372,7 @@ export default function Login() {
       }
 
       // Lưu token và phiên làm việc đầy đủ
+      localStorage.removeItem('isAdminImpersonating');
       localStorage.setItem('token', 'dl_token_' + Date.now());
       localStorage.setItem('tenantId', tenant.id);
       localStorage.setItem('tenantCode', tenant.code);
