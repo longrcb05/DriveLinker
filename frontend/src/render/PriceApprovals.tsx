@@ -21,6 +21,7 @@
  */
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
 import { isManagerRole } from '../utils/roleUtils';
 import priceService from '../api/priceService';
@@ -88,7 +89,8 @@ const safeParseStorage = <T,>(key: string, fallback: T): T => {
 };
 
 export default function PriceApprovals() {
-    const { t } = useLanguage();
+    const { t, language } = useLanguage();
+    const navigate = useNavigate();
     const userRole = localStorage.getItem('userRole');
     const isManager = isManagerRole(userRole);
 
@@ -231,15 +233,26 @@ export default function PriceApprovals() {
 
     const filteredData = activeTab === 'PENDING' ? pendingRequests : historyRequests;
 
-    // Mở modal và pre-fill sẵn giá đề xuất để duyệt 1-click nếu đồng ý
+    // Mở modal và pre-fill sẵn giá đề xuất (hoặc giá mới nếu Admin/Manage vừa sửa trực tiếp trong hợp đồng)
     const openProcessModal = useCallback(
         (req: PriceRequest) => {
             const contract = contractMap.get(req.contractId);
+            const updatedAtMs = contract?.updatedAt ? new Date(String(contract.updatedAt)).getTime() : 0;
+            const createdAtMs = (req as any)?.createdAt ? new Date(String((req as any).createdAt)).getTime() : 0;
+            const wasEditedAfterRequest = updatedAtMs > 0 && updatedAtMs >= createdAtMs && Number(contract?.price) > 0;
+            const initialPrice = wasEditedAfterRequest
+                ? String(contract?.price)
+                : req.suggestedPrice
+                    ? String(req.suggestedPrice)
+                    : contract?.price
+                        ? String(contract.price)
+                        : '';
+
             setProcessingReq({
                 ...req,
                 currentPrice: contract?.price ?? 0
             });
-            setNewPrice(req.suggestedPrice ? String(req.suggestedPrice) : '');
+            setNewPrice(initialPrice);
             setManagerNote('');
             setFormError('');
             requestAnimationFrame(() => priceInputRef.current?.focus());
@@ -291,20 +304,40 @@ export default function PriceApprovals() {
                     : r
             );
 
-            // 2. Cập nhật hợp đồng tương ứng
-            const updatedContracts: EContract[] = contracts.map((c) => {
+            // 2. Cập nhật hợp đồng tương ứng (đồng bộ cả contractData, tổng tiền thuê và trạng thái thông báo cho Staff)
+            const applyContractUpdate = (c: EContract): EContract => {
                 if (c.id !== processingReq.contractId) return c;
                 if (action === 'APPROVED') {
+                    const days = Number((c as any).rentalDays) || 0;
+                    const prevContractData =
+                        c.contractData && typeof c.contractData === 'object'
+                            ? (c.contractData as Record<string, unknown>)
+                            : undefined;
                     return {
                         ...c,
                         hasPendingRequest: false,
                         value: `${numericNewPrice.toLocaleString('vi-VN')} VNĐ`,
                         rentPrice: String(numericNewPrice),
-                        price: numericNewPrice
+                        price: numericNewPrice,
+                        totalRentalAmount: days > 0 ? days * numericNewPrice : (c as any).totalRentalAmount,
+                        contractData: prevContractData
+                            ? { ...prevContractData, rentPrice: String(numericNewPrice) }
+                            : c.contractData,
+                        lastApprovalStatus: 'APPROVED',
+                        lastApprovalNote: managerNote.trim(),
+                        lastApprovedAt: nowIso
                     };
                 }
-                return { ...c, hasPendingRequest: false };
-            });
+                return {
+                    ...c,
+                    hasPendingRequest: false,
+                    lastApprovalStatus: 'REJECTED',
+                    lastApprovalNote: managerNote.trim(),
+                    lastApprovedAt: nowIso
+                };
+            };
+
+            const updatedContracts: EContract[] = contracts.map(applyContractUpdate);
 
             // 3. Cập nhật React State ngay lập tức (0ms độ trễ giao diện)
             setRequests(updatedRequests);
@@ -312,10 +345,31 @@ export default function PriceApprovals() {
             setProcessingReq(null);
             setFormError('');
 
-            // 4. Ghi localStorage 1 lần & thông báo cho các component khác
+            // 4. Ghi localStorage an toàn theo từng tenant & thông báo cho Staff/component khác
             isInternalSyncRef.current = true;
-            localStorage.setItem('sys_price_requests', JSON.stringify(updatedRequests));
-            localStorage.setItem('sys_e_contracts', JSON.stringify(updatedContracts));
+            const allStoredRequests = safeParseStorage<PriceRequest[]>('sys_price_requests', []);
+            const mergedStoredRequests = allStoredRequests.some((r) => String(r.id) === String(processingReq.id))
+                ? allStoredRequests.map((r) =>
+                      String(r.id) === String(processingReq.id)
+                          ? {
+                                ...r,
+                                status: action,
+                                managerNote: managerNote.trim(),
+                                oldPrice: processingReq.currentPrice,
+                                approvedPrice: action === 'APPROVED' ? numericNewPrice : undefined,
+                                processedAt: nowIso
+                            }
+                          : r
+                  )
+                : updatedRequests;
+
+            const allStoredContracts = safeParseStorage<EContract[]>('sys_e_contracts', []);
+            const mergedStoredContracts = allStoredContracts.some((c) => c.id === processingReq.contractId)
+                ? allStoredContracts.map(applyContractUpdate)
+                : updatedContracts;
+
+            localStorage.setItem('sys_price_requests', JSON.stringify(mergedStoredRequests));
+            localStorage.setItem('sys_e_contracts', JSON.stringify(mergedStoredContracts));
             window.dispatchEvent(new Event('storage'));
 
             // 5. Đồng bộ phê duyệt/từ chối lên Backend API
@@ -480,12 +534,32 @@ export default function PriceApprovals() {
                                             </td>
                                             <td className="p-4 text-center">
                                                 {req.status === 'PENDING' ? (
-                                                    <button
-                                                        onClick={() => openProcessModal(req)}
-                                                        className="bg-sky-500 hover:bg-sky-600 active:scale-95 text-white px-4 py-2 rounded-lg text-xs font-bold transition-all shadow-sm"
-                                                    >
-                                                        {t('approvals.processBtn')}
-                                                    </button>
+                                                    <div className="inline-flex items-center justify-center gap-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                navigate('/create-contract', {
+                                                                    state: {
+                                                                        editContractId: req.contractId,
+                                                                        editContract: contract,
+                                                                        returnTo: '/approvals'
+                                                                    }
+                                                                })
+                                                            }
+                                                            className="bg-slate-100 hover:bg-sky-50 text-slate-700 hover:text-sky-700 border border-slate-200 hover:border-sky-300 px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer"
+                                                            title={language === 'vi' ? 'Chỉnh sửa thông tin hợp đồng trước khi duyệt' : 'Edit contract before processing'}
+                                                        >
+                                                            <Edit3 className="w-3.5 h-3.5" />
+                                                            {language === 'vi' ? 'Sửa' : 'Edit'}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => openProcessModal(req)}
+                                                            className="bg-sky-500 hover:bg-sky-600 active:scale-95 text-white px-4 py-2 rounded-lg text-xs font-bold transition-all shadow-sm cursor-pointer"
+                                                        >
+                                                            {t('approvals.processBtn')}
+                                                        </button>
+                                                    </div>
                                                 ) : (
                                                     <div className="inline-flex flex-col items-center gap-1">
                                                         <span

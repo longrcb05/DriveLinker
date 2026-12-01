@@ -7,6 +7,10 @@ export interface AiResultRequest {
   drowsinessScore?: number;
   eyeStatus?: string;
   headPoseStatus?: string;
+  ear?: number;
+  mar?: number;
+  fps?: number;
+  alertLevel?: string;
   occurredAt: string | Date;
 }
 

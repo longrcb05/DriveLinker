@@ -23,14 +23,13 @@
  */
 
 import { useLanguage } from '../context/LanguageContext';
-import fleetImage from '../assets/login-fleet.png';
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import authService from '../api/authService';
 import {
-  Truck, User, Building2, AlertCircle,
-  Eye, EyeOff, CheckCircle2,
-  Loader2, Globe, ChevronRight, HelpCircle, Check, Copy
+  User, Lock, Building2, AlertCircle,
+  Eye, EyeOff, CheckCircle2, ArrowRight, ShieldCheck,
+  Loader2, Globe, FileText, X
 } from 'lucide-react';
 
 // === CƠ SỞ DỮ LIỆU GIẢ LẬP (MOCK DATABASE FRONTEND CHO MÔI TRƯỜNG OFFLINE / TEST) ===
@@ -66,12 +65,21 @@ export default function Login() {
   const [password, setPassword] = useState('');
 
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showDemoHints, setShowDemoHints] = useState(false);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [legalModal, setLegalModal] = useState<'terms' | 'privacy' | null>(null);
 
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!legalModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLegalModal(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [legalModal]);
 
   useEffect(() => {
     // Đảm bảo các ô nhập luôn rỗng khi mở trang
@@ -117,17 +125,6 @@ export default function Login() {
     return match;
   };
   const matchedTenant = getMatchedTenant();
-
-  /**
-   * Sao chép thông tin tài khoản mẫu vào Clipboard phục vụ test nhanh.
-   * @param {string} text - Nội dung chuỗi cần copy
-   * @param {string} key - Mã định danh nút copy để kích hoạt trạng thái phản hồi UI
-   */
-  const handleCopyHint = (text: string, key: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 1800);
-  };
 
   /**
    * Xử lý xác thực đăng nhập (Form Submission Handler) cho hệ thống Đa doanh nghiệp (Multi-Tenant).
@@ -222,16 +219,34 @@ export default function Login() {
         return;
       }
     } catch (apiErr: any) {
-      const errorMsg = apiErr.response?.data?.message || '';
+      const errorMsg = apiErr.response?.data?.message || apiErr.message || '';
+      const isDbConnectionError =
+        errorMsg.includes("Can't reach database server") ||
+        errorMsg.includes('DATABASE_URL') ||
+        errorMsg.includes('Prisma') ||
+        errorMsg.includes('prisma.') ||
+        errorMsg.includes('connection refused') ||
+        errorMsg.includes('cơ sở dữ liệu') ||
+        errorMsg.includes('database') ||
+        errorMsg.includes('P1001');
       const isTenantMismatchError = errorMsg.includes('không tồn tại trong doanh nghiệp') || errorMsg.includes('không có quyền');
 
-      // Kiểm tra xem tài khoản có thuộc danh sách tài khoản demo đa doanh nghiệp không
+      // Kiểm tra xem tài khoản/công ty có thuộc danh sách cục bộ (DEMO_DB / sys_tenants / sys_accounts) không
       const demoUser = DEMO_DB.users.find(u => u.username === userInput || (u.username === 'owner.an' && (userInput === 'adminan' || userInput === 'admin.an')));
+      const storedLocalTenants = JSON.parse(localStorage.getItem('sys_tenants') || '[]');
+      const storedLocalAccounts = JSON.parse(localStorage.getItem('sys_accounts') || '[]');
+      const hasLocalTenant = storedLocalTenants.some((st: any) => String(st.code || '').toUpperCase() === codeInput);
+      const hasLocalAccount = storedLocalAccounts.some(
+        (a: any) =>
+          String(a.username || '').toLowerCase() === userInput ||
+          String(a.email || '').toLowerCase() === userInput
+      );
 
-      // Nếu là tài khoản đa doanh nghiệp demo và backend báo lỗi liên kết doanh nghiệp,
-      // tự động kích hoạt fallback về DEMO_DB để phục vụ trải nghiệm mượt mà
-      if (demoUser && isTenantMismatchError) {
-        console.warn('[Login Gateway] Tài khoản demo đa doanh nghiệp, kích hoạt cơ chế fallback cục bộ.');
+      // Nếu cơ sở dữ liệu PostgreSQL chưa chạy (offline), tài khoản demo đa doanh nghiệp,
+      // hoặc doanh nghiệp/tài khoản mới tạo bởi Core Admin / Admin doanh nghiệp trên localStorage,
+      // tự động chuyển tiếp sang xác thực nội bộ mượt mà
+      if (isDbConnectionError || (demoUser && isTenantMismatchError) || hasLocalTenant || hasLocalAccount) {
+        console.warn('[Login Gateway] Chuyển sang xác thực cục bộ (DB offline hoặc tài khoản/doanh nghiệp mới tạo).');
       } else if (apiErr.response && apiErr.response.data && apiErr.response.data.message) {
         // Hiển thị lỗi nghiệp vụ rõ ràng (mật khẩu không đúng, tài khoản bị khóa, mã cty không tồn tại)
         setError(apiErr.response.data.message);
@@ -242,13 +257,13 @@ export default function Login() {
       }
     }
 
-    // 2. Fallback xử lý giả lập DEMO_DB (đảm bảo không bao giờ bị gián đoạn khi offline/test)
+    // 2. Fallback xử lý giả lập DEMO_DB & sys_accounts (đảm bảo không bao giờ bị gián đoạn khi offline/test)
     setTimeout(() => {
       // 1. Tìm Doanh nghiệp theo Mã đăng nhập (ưu tiên DEMO_DB chuẩn và hỗ trợ sys_tenants tùy biến)
       const storedTenants = JSON.parse(localStorage.getItem('sys_tenants') || '[]');
 
       let tenant = DEMO_DB.tenants.find(t => t.code === codeInput)
-        || storedTenants.find((st: any) => st.code === codeInput);
+        || storedTenants.find((st: any) => String(st.code || '').toUpperCase() === codeInput);
 
       // Hỗ trợ alias linh hoạt (CTA2026 / CTYA26 -> COMPANY_A)
       if (!tenant) {
@@ -266,11 +281,14 @@ export default function Login() {
         return;
       }
 
-      // 2. Tìm Người dùng: Kiểm tra DEMO_DB.users và sys_accounts
+      // 2. Tìm Người dùng: Kiểm tra DEMO_DB.users và sys_accounts (hỗ trợ đăng nhập bằng Tên đăng nhập HOẶC Gmail)
       const demoUser = DEMO_DB.users.find(u => u.username === userInput || (u.username === 'owner.an' && (userInput === 'adminan' || userInput === 'admin.an')));
       const storedAccounts = JSON.parse(localStorage.getItem('sys_accounts') || '[]');
-      const customAccountForTenant = storedAccounts.find((a: any) => a.username.toLowerCase() === userInput && a.tenantId === tenant.id);
-      const anyCustomAccount = storedAccounts.find((a: any) => a.username.toLowerCase() === userInput);
+      const matchesIdentity = (a: any) =>
+        String(a.username || '').toLowerCase() === userInput ||
+        String(a.email || '').toLowerCase() === userInput;
+      const customAccountForTenant = storedAccounts.find((a: any) => matchesIdentity(a) && a.tenantId === tenant.id);
+      const anyCustomAccount = storedAccounts.find((a: any) => matchesIdentity(a));
 
       if (!demoUser && !customAccountForTenant && !anyCustomAccount) {
         setError(language === 'vi' ? 'Tài khoản người dùng không tồn tại.' : 'User account does not exist.');
@@ -279,6 +297,7 @@ export default function Login() {
       }
 
       let userRoleForTenant: string | null = null;
+      let resolvedUsername = userInput;
       let accessibleTenants: any[] = [];
 
       // ƯU TIÊN 1: Kiểm tra tài khoản Demo chuẩn từ DEMO_DB (mật khẩu mặc định 123456)
@@ -318,10 +337,10 @@ export default function Login() {
           };
         });
       } else {
-        // ƯU TIÊN 2: Tài khoản nhân sự do Quản lý tạo mới từ trang Cài đặt (sys_accounts)
+        // ƯU TIÊN 2: Tài khoản Admin do Core Admin cấp hoặc Manage/Nhân viên tạo từ trang Cài đặt (sys_accounts)
         const account = customAccountForTenant || anyCustomAccount;
         const validPassword = account.password || '123456';
-        if (password !== validPassword && password !== '123456') {
+        if (password !== validPassword) {
           setError(language === 'vi' ? 'Mật khẩu đăng nhập không chính xác.' : 'Incorrect password.');
           setIsLoading(false);
           return;
@@ -337,6 +356,7 @@ export default function Login() {
           return;
         }
         userRoleForTenant = account.role;
+        resolvedUsername = account.username || userInput;
         accessibleTenants = [{
           id: tenant.id,
           code: tenant.code,
@@ -357,7 +377,7 @@ export default function Login() {
       localStorage.setItem('tenantId', tenant.id);
       localStorage.setItem('tenantCode', tenant.code);
       localStorage.setItem('tenantName', tenant.name);
-      localStorage.setItem('username', userInput);
+      localStorage.setItem('username', resolvedUsername);
       localStorage.setItem('userRole', userRoleForTenant);
       localStorage.setItem('accessibleTenants', JSON.stringify(accessibleTenants));
 
@@ -367,71 +387,434 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f6f8f7] text-slate-900 selection:bg-teal-100 lg:grid lg:grid-cols-2">
-      <main className="flex min-h-screen min-w-0 flex-col px-6 py-7 sm:px-12 lg:px-[clamp(2.5rem,6vw,6rem)] lg:py-10">
-        <header className="flex items-start justify-between gap-4">
-          <div>
-            <div className="inline-flex items-center gap-3 text-[22px] font-bold tracking-tight text-slate-900"><Truck className="shrink-0 text-teal-700" size={27} aria-hidden="true" /> DriveLinker</div>
-            <span className="ml-[39px] block whitespace-nowrap text-[11px] font-semibold tracking-wide text-slate-500">Drive Safe - Arrive Alive</span>
+    <div className="min-h-screen flex flex-col justify-between bg-[radial-gradient(ellipse_65%_55%_at_50%_42%,#dff2fe_0%,#f3f9fe_48%,#ffffff_100%)] text-slate-900 font-sans selection:bg-sky-100">
+
+      {/* Thanh trên cùng */}
+      <header className="w-full px-6 py-4 flex items-center justify-end">
+        <button
+          type="button"
+          onClick={toggleLanguage}
+          className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/90 px-3 py-1.5 text-[11px] font-semibold text-slate-600 transition-colors hover:border-sky-400 hover:text-sky-600 cursor-pointer"
+          title={language === 'vi' ? 'Chuyển sang Tiếng Anh' : 'Switch to Vietnamese'}
+        >
+          <Globe size={13} aria-hidden="true" />
+          <span>{language === 'vi' ? 'VI' : 'EN'}</span>
+        </button>
+      </header>
+
+      {/* Khu vực thẻ đăng nhập trung tâm */}
+      <main className="flex-1 flex flex-col items-center justify-center px-4 py-6">
+        <div className="w-full max-w-[420px] rounded-2xl border border-slate-100 bg-white px-8 py-9 shadow-[0_14px_45px_-12px_rgba(15,23,42,0.10)]">
+
+          {/* Tiêu đề & Mô tả căn giữa */}
+          <div className="text-center">
+            <h1 className="text-[22px] font-bold tracking-tight text-slate-900">
+              {language === 'vi' ? 'Đăng nhập vào DriveLinker' : 'Sign in to DriveLinker'}
+            </h1>
+            <p className="mx-auto mt-1.5 max-w-[280px] text-xs leading-5 text-slate-500">
+              {language === 'vi'
+                ? 'Hệ thống Quản lý Đội xe & Giám sát Thông minh'
+                : 'Smart Fleet Management & Telematics Monitoring System'}
+            </p>
           </div>
-          <button type="button" onClick={toggleLanguage} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 transition-colors hover:border-teal-600 hover:text-teal-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 motion-reduce:transition-none" title={language === 'vi' ? 'Chuyển sang Tiếng Anh' : 'Switch to Vietnamese'}>
-            <Globe size={16} aria-hidden="true" />
-            <span>{language === 'vi' ? 'VI' : 'EN'}</span>
-          </button>
-        </header>
 
-        <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-8 sm:py-10">
-          <h1 className="text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">{language === 'vi' ? 'Đăng nhập DriveLinker' : 'Sign in to DriveLinker'}</h1>
-          <p className="mt-3 max-w-sm text-sm leading-6 text-slate-600">{language === 'vi' ? 'Nhập mã doanh nghiệp và tài khoản của bạn để truy cập bảng điều khiển vận hành.' : 'Enter your enterprise code and authorized account to access your fleet operations.'}</p>
-          {error && <div className="mt-7 flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm leading-5 text-red-800" role="alert"><AlertCircle size={17} aria-hidden="true" /><p>{error}</p></div>}
+          {/* Thông báo lỗi nếu có */}
+          {error && (
+            <div
+              className="mt-5 flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-xs leading-5 text-red-700"
+              role="alert"
+            >
+              <AlertCircle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <p>{error}</p>
+            </div>
+          )}
 
-          <form className="mt-9 grid gap-6" onSubmit={handleLogin} autoComplete="off">
+          {/* Form đăng nhập giữ nguyên toàn bộ logic 3 trường */}
+          <form className="mt-6 space-y-4" onSubmit={handleLogin} autoComplete="off">
+
+            {/* Mã doanh nghiệp */}
             <div>
-              <div className="group relative">
-                <label className="absolute -top-2 left-3 z-10 bg-[#f6f8f7] px-1.5 text-xs font-medium text-slate-600 group-focus-within:text-teal-800" htmlFor="tenant_code_input">{language === 'vi' ? 'Mã doanh nghiệp' : 'Enterprise company code'} *</label>
-                <input className="h-14 w-full rounded-lg border border-slate-300 bg-white px-4 pr-14 text-sm text-slate-900 outline-none transition placeholder:text-slate-500 focus:border-teal-700 focus:ring-2 focus:ring-teal-700/20 motion-reduce:transition-none" type="text" name="tenant_code_input" id="tenant_code_input" required value={tenantCode} onChange={(e) => setTenantCode(e.target.value.toUpperCase())} placeholder={language === 'vi' ? 'Ví dụ: CTA2026' : 'e.g. CTA2026'} autoComplete="off" spellCheck={false} />
-                <Building2 className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} aria-hidden="true" />
+              <label
+                htmlFor="tenant_code_input"
+                className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-slate-600"
+              >
+                {language === 'vi' ? 'Mã doanh nghiệp' : 'Company Code'}
+              </label>
+              <div className="relative">
+                <Building2
+                  size={15}
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  id="tenant_code_input"
+                  name="tenant_code_input"
+                  type="text"
+                  required
+                  value={tenantCode}
+                  onChange={(e) => setTenantCode(e.target.value.toUpperCase())}
+                  placeholder={language === 'vi' ? 'Ví dụ: CTA2026' : 'e.g. CTA2026'}
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="h-11 w-full rounded-lg border border-slate-200 bg-slate-50/50 pl-10 pr-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:ring-2 focus:ring-sky-500/20"
+                />
               </div>
-              {matchedTenant && <div className="mt-2 flex items-center gap-1.5 text-xs font-medium text-emerald-700"><CheckCircle2 size={14} aria-hidden="true" /> {matchedTenant.name}</div>}
+              {matchedTenant && (
+                <div className="mt-1.5 flex items-center gap-1.5 text-[11px] font-medium text-emerald-600">
+                  <CheckCircle2 size={13} aria-hidden="true" />
+                  <span>{matchedTenant.name}</span>
+                </div>
+              )}
             </div>
-            <div className="group relative">
-              <label className="absolute -top-2 left-3 z-10 bg-[#f6f8f7] px-1.5 text-xs font-medium text-slate-600 group-focus-within:text-teal-800" htmlFor="username_input">{language === 'vi' ? 'Tài khoản đăng nhập' : 'Username / Email'} *</label>
-              <input className="h-14 w-full rounded-lg border border-slate-300 bg-white px-4 pr-14 text-sm text-slate-900 outline-none transition placeholder:text-slate-500 focus:border-teal-700 focus:ring-2 focus:ring-teal-700/20 motion-reduce:transition-none" type="text" name="username_input" id="username_input" required value={username} onChange={(e) => setUsername(e.target.value)} placeholder={language === 'vi' ? 'Nhập tên tài khoản' : 'Enter username'} autoComplete="off" spellCheck={false} />
-              <User className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} aria-hidden="true" />
+
+            {/* Tên đăng nhập */}
+            <div>
+              <label
+                htmlFor="username_input"
+                className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-slate-600"
+              >
+                {language === 'vi' ? 'Tên đăng nhập' : 'Username'}
+              </label>
+              <div className="relative">
+                <User
+                  size={15}
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  id="username_input"
+                  name="username_input"
+                  type="text"
+                  required
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder={language === 'vi' ? 'Ví dụ: owner.an' : 'e.g. owner.an'}
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="h-11 w-full rounded-lg border border-slate-200 bg-slate-50/50 pl-10 pr-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:ring-2 focus:ring-sky-500/20"
+                />
+              </div>
             </div>
-            <div className="group relative">
-              <label className="absolute -top-2 left-3 z-10 bg-[#f6f8f7] px-1.5 text-xs font-medium text-slate-600 group-focus-within:text-teal-800" htmlFor="password_input">{language === 'vi' ? 'Mật khẩu' : 'Password'} *</label>
-              <input className="h-14 w-full rounded-lg border border-slate-300 bg-white px-4 pr-14 text-sm text-slate-900 outline-none transition placeholder:text-slate-500 focus:border-teal-700 focus:ring-2 focus:ring-teal-700/20 motion-reduce:transition-none" type={showPassword ? 'text' : 'password'} name="password_input" id="password_input" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder={language === 'vi' ? 'Nhập mật khẩu' : 'Enter password'} autoComplete="new-password" />
-              <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-md text-slate-500 hover:text-teal-700 focus-visible:outline-2 focus-visible:outline-teal-700" aria-label={showPassword ? (language === 'vi' ? 'Ẩn mật khẩu' : 'Hide password') : (language === 'vi' ? 'Hiện mật khẩu' : 'Show password')}>
-                {showPassword ? <EyeOff size={19} /> : <Eye size={19} />}
-              </button>
+
+            {/* Mật khẩu */}
+            <div>
+              <label
+                htmlFor="password_input"
+                className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-slate-600"
+              >
+                {language === 'vi' ? 'Mật khẩu' : 'Password'}
+              </label>
+              <div className="relative">
+                <Lock
+                  size={15}
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  id="password_input"
+                  name="password_input"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••••••"
+                  autoComplete="new-password"
+                  className="h-11 w-full rounded-lg border border-slate-200 bg-slate-50/50 pl-10 pr-10 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:ring-2 focus:ring-sky-500/20"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-2.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:text-sky-600 cursor-pointer"
+                  aria-label={
+                    showPassword
+                      ? language === 'vi' ? 'Ẩn mật khẩu' : 'Hide password'
+                      : language === 'vi' ? 'Hiện mật khẩu' : 'Show password'
+                  }
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
             </div>
-            <button type="submit" disabled={isLoading} className="mt-1 inline-flex min-h-14 w-full items-center justify-center gap-2 rounded-lg bg-teal-800 px-5 text-sm font-semibold text-white transition-colors hover:bg-teal-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800 disabled:cursor-wait disabled:opacity-60 motion-reduce:transition-none">
-              {isLoading ? <><Loader2 size={17} className="animate-spin" /> {language === 'vi' ? 'Đang xác thực thông tin...' : 'Authenticating...'}</> : (language === 'vi' ? 'Đăng nhập doanh nghiệp' : 'Sign In to Portal')}
+
+            {/* Ghi nhớ đăng nhập */}
+            <label className="flex items-center gap-2 text-xs text-slate-600 select-none cursor-pointer">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-slate-300 text-sky-500 focus:ring-sky-500 cursor-pointer"
+              />
+              <span>
+                {language === 'vi' ? 'Ghi nhớ đăng nhập trên thiết bị này' : 'Remember me on this device'}
+              </span>
+            </label>
+
+            {/* Nút đăng nhập màu xanh sky chuẩn theo mẫu */}
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#0ea5e9] px-5 text-sm font-semibold text-white shadow-sm shadow-sky-500/25 transition hover:bg-[#0284c7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:cursor-wait disabled:opacity-60 cursor-pointer"
+            >
+              {isLoading ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" />
+                  <span>{language === 'vi' ? 'Đang xác thực...' : 'Signing in...'}</span>
+                </>
+              ) : (
+                <>
+                  <span>{language === 'vi' ? 'Đăng nhập' : 'Sign In'}</span>
+                  <ArrowRight size={15} aria-hidden="true" />
+                </>
+              )}
             </button>
           </form>
-
-          <div className="mt-8 border-t border-slate-200">
-            <button type="button" onClick={() => setShowDemoHints(!showDemoHints)} className="flex min-h-14 w-full items-center justify-between gap-3 text-left text-xs font-medium text-slate-600 hover:text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 [&>span]:flex [&>span]:items-center [&>span]:gap-2" aria-expanded={showDemoHints}>
-              <span><HelpCircle size={15} aria-hidden="true" />{language === 'vi' ? 'Thông tin mẫu phục vụ đánh giá đồ án' : 'Demo account hints for Capstone evaluation'}</span>
-              <ChevronRight size={16} className={`shrink-0 transition-transform motion-reduce:transition-none ${showDemoHints ? 'rotate-90' : ''}`} aria-hidden="true" />
-            </button>
-            {showDemoHints && <div className="rounded-lg border border-slate-200 bg-white p-4 text-xs leading-5 text-slate-600">
-              <p>{language === 'vi' ? 'Bạn có thể tự nhập một trong các thông tin mẫu sau (mật khẩu chung: 123456):' : 'You can manually enter either of the following demo credentials (password: 123456):'}</p>
-              <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                <div className="min-w-0 [&_strong]:font-semibold [&_strong]:text-slate-800"><strong>Doanh nghiệp A</strong><div>Mã: <strong>CTA2026</strong></div><div>User: <strong>owner.an</strong> (hoặc <strong>adminan</strong>)</div><button type="button" onClick={() => handleCopyHint('CTA2026', 'cta')} className="mt-2 inline-flex min-h-9 items-center gap-1.5 font-medium text-teal-800 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700">{copiedKey === 'cta' ? <Check size={13} /> : <Copy size={13} />}{copiedKey === 'cta' ? 'Đã sao chép mã' : 'Sao chép mã'}</button></div>
-                <div className="min-w-0 [&_strong]:font-semibold [&_strong]:text-slate-800"><strong>Doanh nghiệp B</strong><div>Mã: <strong>CTB2026</strong></div><div>User: owner.an</div><button type="button" onClick={() => handleCopyHint('CTB2026', 'ctb')} className="mt-2 inline-flex min-h-9 items-center gap-1.5 font-medium text-teal-800 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700">{copiedKey === 'ctb' ? <Check size={13} /> : <Copy size={13} />}{copiedKey === 'ctb' ? 'Đã sao chép mã' : 'Sao chép mã'}</button></div>
-              </div>
-            </div>}
-          </div>
-
-          <footer className="mt-4 text-center text-sm leading-6 text-slate-600 [&_a]:font-semibold [&_a]:text-teal-800 [&_a:hover]:underline [&_a:focus-visible]:outline-2 [&_a:focus-visible]:outline-offset-2">
-            {language === 'vi' ? 'Bạn là Quản trị viên hệ thống? ' : 'Are you a System Administrator? '}
-            <Link to="/overview/admin/login">{language === 'vi' ? 'Truy cập Admin' : 'Super Admin Portal'}</Link>
-          </footer>
         </div>
       </main>
-      <div className="relative hidden min-h-screen overflow-hidden lg:block" aria-hidden="true"><img src={fleetImage} alt="" className="absolute inset-0 h-full w-full object-cover" /></div>
+
+      {/* Thanh Footer dưới cùng */}
+      <footer className="w-full border-t border-slate-100 bg-white/80 px-6 py-3.5 text-[11px] text-slate-400">
+        <div className="mx-auto flex flex-col items-center justify-between gap-2 sm:flex-row">
+          <span>
+            {language === 'vi'
+              ? '© 2026 DriveLinker Telematics. Sản phẩm được phát triển bởi nhóm C1SE.69.'
+              : '© 2026 DriveLinker Telematics. Developed by Team C1SE.69.'}
+          </span>
+          <div className="flex flex-wrap items-center justify-center gap-3 text-slate-500">
+            <span>
+              {language === 'vi' ? 'Hỗ trợ kỹ thuật 24/7: ' : '24/7 Support: '}
+              <strong className="font-semibold text-slate-700">0886.557.205</strong>
+            </span>
+            <span className="text-slate-200">|</span>
+            <Link to="/overview/admin/login" className="hover:text-sky-600 transition-colors">
+              {language === 'vi' ? 'Quản trị viên' : 'Admin Portal'}
+            </Link>
+            <span className="text-slate-200">|</span>
+            <button
+              type="button"
+              onClick={() => setLegalModal('terms')}
+              className="hover:text-sky-600 transition-colors cursor-pointer"
+            >
+              {language === 'vi' ? 'Điều khoản dịch vụ' : 'Terms of Service'}
+            </button>
+            <span className="text-slate-200">|</span>
+            <button
+              type="button"
+              onClick={() => setLegalModal('privacy')}
+              className="hover:text-sky-600 transition-colors cursor-pointer"
+            >
+              {language === 'vi' ? 'Chính sách bảo mật' : 'Privacy Policy'}
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      {/* Modal Điều khoản dịch vụ & Chính sách bảo mật */}
+      {legalModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="legal-modal-title"
+          onClick={() => setLegalModal(null)}
+        >
+          <div
+            className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header Modal */}
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-slate-50/70">
+              <div className="flex items-center gap-2.5">
+                <div className={`flex h-9 w-9 items-center justify-center rounded-xl ${legalModal === 'terms' ? 'bg-sky-100 text-sky-600' : 'bg-emerald-100 text-emerald-600'}`}>
+                  {legalModal === 'terms' ? <FileText size={18} /> : <ShieldCheck size={18} />}
+                </div>
+                <div>
+                  <h2 id="legal-modal-title" className="text-base font-bold text-slate-900">
+                    {legalModal === 'terms'
+                      ? (language === 'vi' ? 'Điều khoản dịch vụ' : 'Terms of Service')
+                      : (language === 'vi' ? 'Chính sách bảo mật' : 'Privacy Policy')}
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    {language === 'vi'
+                      ? 'DriveLinker Telematics • Phát triển bởi nhóm C1SE.69'
+                      : 'DriveLinker Telematics • Developed by Team C1SE.69'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLegalModal(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700 cursor-pointer"
+                aria-label={language === 'vi' ? 'Đóng' : 'Close'}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Body Modal */}
+            <div className="flex-1 overflow-y-auto px-6 py-5 text-xs leading-6 text-slate-600 space-y-4">
+              {legalModal === 'terms' ? (
+                language === 'vi' ? (
+                  <>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">1. Phạm vi cung cấp dịch vụ</h3>
+                      <p>
+                        Hệ thống <strong>DriveLinker Telematics</strong> do nhóm <strong>C1SE.69</strong> phát triển cung cấp nền tảng quản lý đội xe đa doanh nghiệp, giám sát hành trình, quản lý hợp đồng vận tải và cảnh báo an toàn tài xế ứng dụng thị giác máy tính AI.
+                      </p>
+                    </section>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">2. Tài khoản doanh nghiệp &amp; Phân quyền</h3>
+                      <p>
+                        Mỗi doanh nghiệp sử dụng hệ thống được cấp <strong>01 Mã doanh nghiệp</strong> và <strong>01 tài khoản Admin duy nhất</strong>. Tài khoản Admin có quyền khởi tạo và quản lý các tài khoản <strong>Manage</strong> và <strong>Nhân viên</strong> thuộc phạm vi doanh nghiệp mình. Doanh nghiệp chịu trách nhiệm bảo mật thông tin đăng nhập và mọi thao tác phát sinh từ các tài khoản đã cấp.
+                      </p>
+                    </section>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">3. Trách nhiệm sử dụng thiết bị &amp; Cảnh báo AI</h3>
+                      <p>
+                        Các chỉ số cảnh báo từ AI như trạng thái ngủ gật, mất tập trung và hình ảnh bằng chứng mang tính chất hỗ trợ cảnh báo và nâng cao an toàn vận hành. Doanh nghiệp và tài xế vẫn là bên chịu trách nhiệm trực tiếp trong việc tuân thủ Luật Giao thông đường bộ khi điều khiển phương tiện.
+                      </p>
+                    </section>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">4. Hành vi bị nghiêm cấm</h3>
+                      <p>
+                        Nghiêm cấm mọi hành vi cố ý truy cập trái phép vào dữ liệu của doanh nghiệp khác, giả mạo mã thiết bị IoT/Camera AI, can thiệp vào hệ thống máy chủ hoặc chia sẻ trái phép dữ liệu giám sát cho bên thứ ba không có thẩm quyền.
+                      </p>
+                    </section>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">5. Duy trì dịch vụ &amp; Hỗ trợ</h3>
+                      <p>
+                        Nhóm phát triển C1SE.69 có quyền bảo trì, nâng cấp định kỳ nhằm đảm bảo độ ổn định hệ thống. Mọi yêu cầu hỗ trợ kỹ thuật hoặc khiếu nại vui lòng liên hệ số điện thoại <strong>0886.557.205</strong>.
+                      </p>
+                    </section>
+                  </>
+                ) : (
+                  <>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">1. Scope of Service</h3>
+                      <p>
+                        <strong>DriveLinker Telematics</strong>, developed by <strong>Team C1SE.69</strong>, provides a multi-tenant fleet management platform featuring real-time vehicle monitoring, contract management, and AI-powered driver drowsiness &amp; safety alerting.
+                      </p>
+                    </section>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">2. Enterprise Accounts &amp; Role Governance</h3>
+                      <p>
+                        Each enterprise is provisioned with a unique <strong>Company Code</strong> and a single <strong>Admin</strong> account. The Admin may create and manage <strong>Manage</strong> and <strong>Staff</strong> accounts within its tenant boundary. Enterprises are responsible for safeguarding credentials and all actions taken under their accounts.
+                      </p>
+                    </section>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">3. AI Alerts &amp; Operational Responsibility</h3>
+                      <p>
+                        AI safety metrics, drowsiness indicators, and captured snapshots serve as assistive safety tools. Drivers and fleet operators remain fully responsible for safe driving and compliance with local traffic regulations.
+                      </p>
+                    </section>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">4. Prohibited Conduct</h3>
+                      <p>
+                        Unauthorized cross-tenant data access, spoofing IoT/AI camera credentials, tampering with backend APIs, or unauthorized disclosure of monitoring data to third parties is strictly prohibited.
+                      </p>
+                    </section>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">5. Maintenance &amp; Support</h3>
+                      <p>
+                        Team C1SE.69 reserves the right to perform scheduled maintenance and upgrades. For technical support, please contact <strong>0886.557.205</strong>.
+                      </p>
+                    </section>
+                  </>
+                )
+              ) : (
+                language === 'vi' ? (
+                  <>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">1. Dữ liệu hệ thống thu thập</h3>
+                      <p>
+                        Hệ thống thu thập và xử lý các nhóm dữ liệu phục vụ quản trị đội xe gồm thông tin tài khoản doanh nghiệp, thông tin phương tiện &amp; hợp đồng, nhật ký thiết bị truy cập, cùng dữ liệu cảnh báo an toàn và ảnh bằng chứng từ Camera AI khi phát hiện vi phạm.
+                      </p>
+                    </section>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">2. Cô lập dữ liệu đa doanh nghiệp</h3>
+                      <p>
+                        Toàn bộ dữ liệu phương tiện, hợp đồng, tài khoản và hình ảnh cảnh báo được phân tách độc lập theo từng <strong>Mã doanh nghiệp</strong>. Các doanh nghiệp khác nhau hoàn toàn không thể xem hoặc truy xuất dữ liệu của nhau.
+                      </p>
+                    </section>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">3. Bảo mật xác thực &amp; Kiểm soát truy cập</h3>
+                      <p>
+                        Mật khẩu người dùng được mã hóa băm an toàn trước khi lưu trữ; phiên làm việc sử dụng mã xác thực bảo mật và cơ chế kiểm soát phân quyền chặt chẽ theo từng vai trò <strong>Admin, Manage và Nhân viên</strong>. Hệ thống lưu nhật ký thao tác để phục vụ truy vết khi cần thiết.
+                      </p>
+                    </section>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">4. Lưu trữ &amp; Quyền kiểm soát của doanh nghiệp</h3>
+                      <p>
+                        Hình ảnh bằng chứng cảnh báo AI chỉ được sử dụng cho mục đích giám sát an toàn nội bộ và đối soát sự cố của chính doanh nghiệp. Chúng tôi cam kết không bán, cho thuê hoặc chia sẻ dữ liệu doanh nghiệp cho bên thứ ba trừ khi có yêu cầu bằng văn bản từ cơ quan có thẩm quyền.
+                      </p>
+                    </section>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">5. Liên hệ về bảo mật</h3>
+                      <p>
+                        Nếu phát hiện sự cố bảo mật hoặc cần yêu cầu xóa/chỉnh sửa dữ liệu, vui lòng liên hệ nhóm phát triển <strong>C1SE.69</strong> qua số điện thoại <strong>0886.557.205</strong>.
+                      </p>
+                    </section>
+                  </>
+                ) : (
+                  <>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">1. Information We Collect</h3>
+                      <p>
+                        The platform processes enterprise account information, fleet &amp; contract records, access device logs, and AI safety alert telemetry along with violation snapshot evidence.
+                      </p>
+                    </section>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">2. Multi-Tenant Data Isolation</h3>
+                      <p>
+                        All vehicles, contracts, user accounts, and AI evidence snapshots are strictly isolated by <strong>Tenant ID</strong>. One enterprise cannot view or access data belonging to another enterprise.
+                      </p>
+                    </section>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">3. Authentication &amp; Access Security</h3>
+                      <p>
+                        User passwords are securely hashed prior to storage; sessions are authenticated via secure tokens with strict Role-Based Access Control across <strong>Admin, Manage, and Staff</strong> roles and audit logging for accountability.
+                      </p>
+                    </section>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">4. Data Usage &amp; Retention</h3>
+                      <p>
+                        AI alert snapshots are used solely for internal fleet safety monitoring and incident review. Team C1SE.69 does not sell or share enterprise data with unauthorized third parties.
+                      </p>
+                    </section>
+                    <section className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-slate-800">5. Security Contact</h3>
+                      <p>
+                        To report a security issue or request data updates, please contact <strong>Team C1SE.69</strong> via <strong>0886.557.205</strong>.
+                      </p>
+                    </section>
+                  </>
+                )
+              )}
+            </div>
+
+            {/* Footer Modal */}
+            <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-6 py-3.5">
+              <div className="flex items-center gap-3 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setLegalModal(legalModal === 'terms' ? 'privacy' : 'terms')}
+                  className="font-semibold text-sky-600 hover:text-sky-700 hover:underline cursor-pointer"
+                >
+                  {legalModal === 'terms'
+                    ? (language === 'vi' ? 'Xem Chính sách bảo mật →' : 'View Privacy Policy →')
+                    : (language === 'vi' ? '← Xem Điều khoản dịch vụ' : '← View Terms of Service')}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLegalModal(null)}
+                className="rounded-lg bg-[#0ea5e9] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#0284c7] cursor-pointer"
+              >
+                {language === 'vi' ? 'Đã hiểu' : 'Got it'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

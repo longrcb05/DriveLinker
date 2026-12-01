@@ -33,6 +33,10 @@ export const aiResultPayloadSchema = z.object({
     .nullable(),
   eyeStatus: z.string().trim().max(20).optional().nullable(),
   headPoseStatus: z.string().trim().max(50).optional().nullable(),
+  ear: z.number().finite().optional().nullable(),
+  mar: z.number().finite().optional().nullable(),
+  fps: z.number().finite().optional().nullable(),
+  alertLevel: z.string().trim().max(20).optional().nullable(),
   occurredAt: z.string().min(1, 'Thiếu thời gian occurredAt'),
 });
 

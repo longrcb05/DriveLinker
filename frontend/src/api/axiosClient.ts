@@ -61,14 +61,26 @@ axiosClient.interceptors.request.use(
       }
 
       const token = localStorage.getItem('token');
-      if (!isLoginEndpoint && isLocalFallbackToken(token)) {
+
+      // Ngoại lệ đặc biệt: Cho phép các API theo dõi giám sát phương tiện (/tracking/*)
+      // và trạng thái hệ thống thị giác máy tính (/ai/*) luôn được gửi về Backend Next.js
+      // kể cả khi người dùng đang chạy phiên Demo cục bộ (dl_token_...) để đảm bảo đồng bộ ảnh thực tế.
+      const isPublicLiveTrackingEndpoint =
+        url.includes('/tracking/') ||
+        url.startsWith('tracking/') ||
+        url.includes('/ai/') ||
+        url.startsWith('ai/');
+
+      if (!isLoginEndpoint && !isPublicLiveTrackingEndpoint && isLocalFallbackToken(token)) {
         return Promise.reject(
           Object.assign(new Error('Phiên Tenant cục bộ (offline fallback), bỏ qua gọi API.'), {
             isLocalFallback: true,
           })
         );
       }
-      if (token) {
+
+      // Chỉ gửi Header Authorization nếu là JWT token thật sự được cấp từ Backend
+      if (token && !isLocalFallbackToken(token)) {
         config.headers['Authorization'] = `Bearer ${token}`;
       }
     }

@@ -1,4 +1,11 @@
 {
+  "name": "drivelinker-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev:all": "node scripts/run-all.js",
+    "start": "node scripts/run-all.js"
+  },
   "dependencies": {
     "axios": "^1.20.0",
     "leaflet": "^1.9.4",

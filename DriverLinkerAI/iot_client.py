@@ -72,19 +72,47 @@ class IoTClient:
         eye_status: str,
         head_pose_status: str,
         event_id: Optional[str] = None,
+        ear: Optional[float] = None,
+        mar: Optional[float] = None,
+        fps: Optional[float] = None,
+        alert_level: Optional[str] = None,
     ) -> str:
         eid = event_id or f"AI-{uuid.uuid4().hex[:16]}"
         clamped_score = max(0, min(100, int(drowsiness_score)))
-        self._enqueue(
-            "/api/iot/ai-results",
-            {
-                "eventId": eid,
-                "drowsinessScore": clamped_score,
-                "eyeStatus": eye_status[:20],
-                "headPoseStatus": head_pose_status[:50],
-                "occurredAt": datetime.now(timezone.utc).isoformat(),
-            },
-        )
+        payload: Dict[str, Any] = {
+            "eventId": eid,
+            "drowsinessScore": clamped_score,
+            "eyeStatus": eye_status[:20],
+            "headPoseStatus": head_pose_status[:50],
+            "occurredAt": datetime.now(timezone.utc).isoformat(),
+        }
+        if alert_level:
+            payload["alertLevel"] = str(alert_level).upper()[:20]
+        if ear is not None:
+            try:
+                if isinstance(ear, (tuple, list)):
+                    ear_val = ear[2] if len(ear) > 2 else ear[0]
+                else:
+                    ear_val = ear
+                payload["ear"] = round(float(ear_val), 3)
+            except Exception:
+                pass
+        if mar is not None:
+            try:
+                if isinstance(mar, (tuple, list)):
+                    mar_val = mar[0] if len(mar) > 0 else 0.0
+                else:
+                    mar_val = mar
+                payload["mar"] = round(float(mar_val), 3)
+            except Exception:
+                pass
+        if fps is not None:
+            try:
+                payload["fps"] = round(float(fps), 1)
+            except Exception:
+                pass
+
+        self._enqueue("/api/iot/ai-results", payload)
         return eid
 
     def enqueue_alert(
@@ -93,6 +121,10 @@ class IoTClient:
         severity_level: str,
         drowsiness_score: Optional[int] = None,
         event_id: Optional[str] = None,
+        reason: Optional[str] = None,
+        folder: Optional[str] = None,
+        ear: Optional[float] = None,
+        mar: Optional[float] = None,
     ) -> str:
         eid = event_id or f"ALT-{uuid.uuid4().hex[:16]}"
         payload: Dict[str, Any] = {
@@ -103,10 +135,36 @@ class IoTClient:
         }
         if drowsiness_score is not None:
             payload["drowsinessScore"] = max(0, min(100, int(drowsiness_score)))
+        if reason:
+            payload["reason"] = str(reason)[:100]
+        if folder:
+            payload["folder"] = str(folder)[:50]
+        if ear is not None:
+            try:
+                payload["ear"] = round(float(ear), 2)
+            except Exception:
+                pass
+        if mar is not None:
+            try:
+                payload["mar"] = round(float(mar), 2)
+            except Exception:
+                pass
+
         self._enqueue("/api/iot/alerts", payload)
         return eid
 
-    def enqueue_evidence_file(self, image_path: str, alert_event_id: Optional[str] = None) -> bool:
+    def enqueue_evidence_file(
+        self,
+        image_path: str,
+        alert_event_id: Optional[str] = None,
+        folder: Optional[str] = None,
+        reason: Optional[str] = None,
+        drowsiness_score: Optional[int] = None,
+        ear: Optional[float] = None,
+        mar: Optional[float] = None,
+        duration: Optional[str] = None,
+        vehicle_plate: Optional[str] = None,
+    ) -> bool:
         if not os.path.isfile(image_path):
             return False
         with open(image_path, "rb") as f:
@@ -116,9 +174,31 @@ class IoTClient:
         encoded = base64.b64encode(raw).decode("ascii")
         payload: Dict[str, Any] = {
             "imageBase64": f"data:image/jpeg;base64,{encoded}",
+            "fileName": os.path.basename(image_path),
+            "deviceCode": self.device_code,
         }
         if alert_event_id:
             payload["alertEventId"] = alert_event_id
+        if folder:
+            payload["folder"] = str(folder)[:30]
+        if reason:
+            payload["reason"] = str(reason)[:255]
+        if drowsiness_score is not None:
+            payload["drowsinessScore"] = max(0, min(100, int(drowsiness_score)))
+        if ear is not None:
+            try:
+                payload["ear"] = round(float(ear), 2)
+            except Exception:
+                pass
+        if mar is not None:
+            try:
+                payload["mar"] = round(float(mar), 2)
+            except Exception:
+                pass
+        if duration:
+            payload["duration"] = str(duration)[:30]
+        if vehicle_plate:
+            payload["vehiclePlate"] = str(vehicle_plate)[:30]
         return self._enqueue("/api/iot/evidence", payload)
 
     def _run_worker(self) -> None:
@@ -129,7 +209,7 @@ class IoTClient:
                 continue
             try:
                 url = f"{self.backend_url}{item['endpoint']}"
-                resp = self._session.post(url, json=item["payload"], timeout=5)
+                resp = self._session.post(url, json=item["payload"], timeout=12)
                 if resp.status_code >= 400:
                     logger.warning("IoT POST %s failed (%s): %s", url, resp.status_code, resp.text[:200])
             except Exception as exc:

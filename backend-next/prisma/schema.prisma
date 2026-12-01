@@ -371,3 +371,41 @@ model SystemPatch {
   @@map("systempatches")
 }
 
+model AiLiveState {
+  id                Int      @id @default(autoincrement()) @map("stateid")
+  deviceCode        String   @unique @map("devicecode") @db.VarChar(50)
+  vehiclePlate      String   @default("43A-112.22") @map("vehicleplate") @db.VarChar(30)
+  liveAlertLevel    String   @default("SAFE") @map("livealertlevel") @db.VarChar(20)
+  telemetryJson     String?  @map("telemetryjson")
+  latestAlertJson   String?  @map("latestalertjson")
+  latestEvidenceUrl String?  @map("latestevidenceurl") @db.VarChar(500)
+  updatedAt         DateTime @default(now()) @updatedAt @map("updatedat")
+
+  @@map("ailivestates")
+}
+
+model AiEvidenceImage {
+  id              BigInt   @id @default(autoincrement()) @map("evidenceid")
+  organizationId  Int      @default(1) @map("organizationid")
+  vehicleId       Int      @default(1) @map("vehicleid")
+  vehiclePlate    String   @default("43A-112.22") @map("vehicleplate") @db.VarChar(30)
+  deviceCode      String   @default("PI-001") @map("devicecode") @db.VarChar(50)
+  alertEventId    String?  @map("alerteventid") @db.VarChar(80)
+  folder          String   @default("CanhBaoVang") @map("folder") @db.VarChar(30)
+  alertLevel      String   @default("YELLOW") @map("alertlevel") @db.VarChar(20)
+  reason          String   @default("Cảnh báo mệt mỏi") @map("reason") @db.VarChar(255)
+  duration        String?  @map("duration") @db.VarChar(30)
+  ear             Float?   @map("ear")
+  mar             Float?   @map("mar")
+  drowsinessScore Int?     @map("drowsinessscore")
+  fileName        String   @map("filename") @db.VarChar(255)
+  mimeType        String   @default("image/jpeg") @map("mimetype") @db.VarChar(50)
+  sizeBytes       Int      @default(0) @map("sizebytes")
+  imageData       Bytes    @map("imagedata")
+  capturedAt      DateTime @default(now()) @map("capturedat")
+
+  @@index([capturedAt(sort: Desc)])
+  @@index([folder, capturedAt(sort: Desc)])
+  @@map("aievidenceimages")
+}
+

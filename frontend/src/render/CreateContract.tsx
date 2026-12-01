@@ -1,7 +1,7 @@
 /**
  * @file CreateContract.tsx
  * @module Frontend/Contracts
- * @description Phân hệ Soạn thảo & Phát hành Hợp đồng Thuê xe Điện tử (Digital E-Contract Authoring Engine).
+ * @description Phân hệ Soạn thảo & Phát hành Hợp đồng Thuê xe Điện tử.
  */
 
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
@@ -13,8 +13,11 @@ import customerService from '../api/customerService';
 import priceService from '../api/priceService';
 import axiosClient from '../api/axiosClient';
 import { vehicleService } from '../services/vehicleService';
+import { printContractElement } from '../utils/contractPrint';
+import { isManagerRole } from '../utils/roleUtils';
+import LegalContractDocument from '../components/LegalContractDocument';
 import {
-    ChevronLeft,
+    ChevronRight,
     ChevronDown,
     ChevronUp,
     User,
@@ -99,7 +102,40 @@ interface ContractPaperProps {
 const PHONE_REGEX = /^0\d{9}$/;
 const CCCD_REGEX = /^\d{12}$/;
 const TAX_CODE_REGEX = /^\d{10}(\d{3})?$/;
-const PLATE_REGEX = /^\d{2}[A-Z]{1,2}[-.]?\d{4,5}(\.\d{2})?$/;
+const PLATE_REGEX = /^\d{2}[A-Z]{1,2}-(?:\d{3}\.\d{2}|\d{4,5})$/;
+
+const formatCarPlate = (value: string): string => {
+    const cleaned = value
+        .toUpperCase()
+        .replace(/[^A-Z0-9.-]/g, '')
+        .slice(0, 12);
+
+    // Chuyển dấu '-' thứ 2 thành '.' theo chuẩn XXA-XXX.XX (VD: 15A-456-78 -> 15A-456.78)
+    const hyphenDotMatch = cleaned.match(/^(\d{2}[A-Z]{1,2})[-.]?(\d{3})[-.](\d{0,2})$/);
+    if (hyphenDotMatch) {
+        return `${hyphenDotMatch[1]}-${hyphenDotMatch[2]}.${hyphenDotMatch[3]}`;
+    }
+
+    // Tự động định dạng biển 5 số liền nhau (VD: 15A45678 hoặc 15A-45678 -> 15A-456.78)
+    const fiveDigitsMatch = cleaned.match(/^(\d{2}[A-Z]{1,2})[-.]?(\d{3})(\d{2})$/);
+    if (fiveDigitsMatch) {
+        return `${fiveDigitsMatch[1]}-${fiveDigitsMatch[2]}.${fiveDigitsMatch[3]}`;
+    }
+
+    // Sửa dấu '.' sau mã tỉnh thành '-' (VD: 15A.456 -> 15A-456)
+    const dotAfterPrefixMatch = cleaned.match(/^(\d{2}[A-Z]{1,2})\.(\d{1,4})$/);
+    if (dotAfterPrefixMatch) {
+        return `${dotAfterPrefixMatch[1]}-${dotAfterPrefixMatch[2]}`;
+    }
+
+    // Tự động chèn dấu '-' sau mã tỉnh + ký tự seri khi bắt đầu nhập dãy số
+    const prefixAndDigitsMatch = cleaned.match(/^(\d{2}[A-Z]{1,2})(\d{1,4})$/);
+    if (prefixAndDigitsMatch) {
+        return `${prefixAndDigitsMatch[1]}-${prefixAndDigitsMatch[2]}`;
+    }
+
+    return cleaned;
+};
 
 const PLATFORM_SYNC_EVENT = 'drivelinker:platform-sync';
 
@@ -141,7 +177,7 @@ const readAllVehiclesForTenant = (currentTenantId: string): VehicleOption[] => {
 
         return sourceList.map((v: any, idx: number) => ({
             id: v.id || `${currentTenantId}-VEH-${idx}`,
-            plate: String(v.plate || v.carPlate || v.licensePlate || `XE-${idx + 1}`).trim().toUpperCase(),
+            plate: formatCarPlate(String(v.plate || v.carPlate || v.licensePlate || `XE-${idx + 1}`).trim()),
             model: v.model || v.name || v.vehicleName || '',
             dailyRate: Number(v.price || v.dailyRate || 0),
             status: v.status || 'AVAILABLE'
@@ -164,7 +200,7 @@ const readTenantVehicles = (currentTenantId: string): VehicleOption[] => {
                 if (Array.isArray(contracts)) {
                     contracts.forEach((c: any) => {
                         if (c.status === 'ACTIVE' && (!c.tenantId || c.tenantId === currentTenantId)) {
-                            const plate = String(c.carPlate || c.contractData?.carPlate || '').trim().toUpperCase();
+                            const plate = formatCarPlate(String(c.carPlate || c.contractData?.carPlate || '').trim());
                             if (plate) activeContractPlates.add(plate);
                         }
                     });
@@ -209,11 +245,6 @@ const readTenantVehicles = (currentTenantId: string): VehicleOption[] => {
     }
 };
 
-const formatVND = (amount: string | number): string => {
-    const num = typeof amount === 'string' ? Number(amount) : amount;
-    return num && !Number.isNaN(num) ? num.toLocaleString('vi-VN') : '..........................';
-};
-
 const cleanLabel = (text: string): string => text.replace(/\s*\*+$/, '').trim();
 
 const sanitizeDigits = (value: string, maxLen: number): string =>
@@ -222,258 +253,83 @@ const sanitizeDigits = (value: string, maxLen: number): string =>
 const sanitizePersonName = (value: string): string =>
     value.replace(/[0-9!@#$%^&*()_+=[\]{};:"\\|<>/?~`]/g, '');
 
+const toDateTimeLocalInput = (raw?: string): string => {
+    if (!raw) return '';
+    const trimmed = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(trimmed)) {
+        return trimmed.slice(0, 16);
+    }
+    const d = new Date(trimmed);
+    if (Number.isNaN(d.getTime())) return '';
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mi = String(d.getMinutes()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}T${hh}:${mi}`;
+};
+
+const toDateInput = (raw?: string): string => {
+    if (!raw) return '';
+    const trimmed = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return trimmed.slice(0, 10);
+    const vnMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (vnMatch) {
+        return `${vnMatch[3]}-${vnMatch[2].padStart(2, '0')}-${vnMatch[1].padStart(2, '0')}`;
+    }
+    const d = new Date(trimmed);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 const ContractPaperTemplate = React.memo(function ContractPaperTemplate({
     formData,
     signatureData,
     rentalSummary
 }: ContractPaperProps) {
-    const today = new Date();
+    const matchedVeh = readAllVehiclesForTenant(readActiveTenantId()).find(
+        (v) => formatCarPlate(v.plate) === formatCarPlate(formData.carPlate)
+    );
 
     return (
-        <div className="font-['Times_New_Roman',_Times,_serif] text-[13pt] leading-[1.35] text-black">
-            {/* TRANG 1 */}
-            <div className="contract-page page-1 bg-white mx-auto shadow-xl p-[15mm_18mm] w-full max-w-[210mm] min-h-[297mm] mb-8 print:w-full print:max-w-none print:min-h-0 print:shadow-none print:p-0 print:m-0 print:block">
-                <div className="text-center mb-3">
-                    <h2 className="font-bold text-[12.5pt] mb-0.5 uppercase">
-                        CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
-                    </h2>
-                    <h3 className="font-bold text-[13pt] underline decoration-solid underline-offset-4 mb-2.5">
-                        Độc lập - Tự do - Hạnh phúc
-                    </h3>
-                    <h1 className="text-[16pt] font-bold text-center mb-1 uppercase tracking-wide">
-                        HỢP ĐỒNG THUÊ XE Ô TÔ TỰ LÁI
-                    </h1>
-                    <p className="italic text-center mb-2 text-[12pt]">
-                        Hôm nay, ngày {today.getDate()} tháng {today.getMonth() + 1} năm {today.getFullYear()}, tại văn phòng{' '}
-                        {formData.partyAName || 'hệ thống DriveLinker'}, chúng tôi gồm có:
-                    </p>
-                </div>
+        <LegalContractDocument
+            data={{
+                contractCode: formData.id,
+                partyAName: formData.partyAName,
+                partyAAddress: formData.partyAAddress,
+                partyAPhone: formData.partyAPhone,
+                partyARepresentative: formData.partyARepresentative,
+                partyARole: formData.partyARole,
 
-                <div className="space-y-0.5 mb-2.5 avoid-break">
-                    <p className="font-bold uppercase text-[13pt] mb-0.5">BÊN CHO THUÊ XE - BÊN A:</p>
-                    <p>
-                        Tên tổ chức/Cá nhân:{' '}
-                        <span className="font-bold">
-                            {formData.partyAName || '............................................................'}
-                        </span>
-                    </p>
-                    <p>
-                        Địa chỉ trụ sở:{' '}
-                        {formData.partyAAddress || '..................................................................................'}
-                    </p>
-                    <p>
-                        Điện thoại:{' '}
-                        {formData.partyAPhone || '............................................................'}
-                    </p>
-                    <p>
-                        Người đại diện:{' '}
-                        <span className="font-bold">
-                            {formData.partyARepresentative || '..........................'}
-                        </span>{' '}
-                        <span className="ml-8">
-                            Chức vụ: {formData.partyARole || '..........................'}
-                        </span>
-                    </p>
-                </div>
+                renterName: formData.renterName,
+                renterPhone: formData.renterPhone,
+                renterAddress: formData.renterAddress,
+                cccdNumber: formData.cccdNumber,
+                cccdDate: formData.cccdDate,
+                cccdPlace: formData.cccdPlace,
+                licenseNumber: formData.licenseNumber,
 
-                <div className="space-y-0.5 mb-2.5 avoid-break">
-                    <p className="font-bold uppercase text-[13pt] mb-0.5">BÊN THUÊ XE - BÊN B:</p>
-                    <div className="flex justify-between gap-4">
-                        <p className="flex-1">
-                            Ông/Bà:{' '}
-                            <span className="font-bold uppercase">
-                                {formData.renterName || '........................................'}
-                            </span>
-                        </p>
-                        <p className="flex-1">
-                            Số điện thoại:{' '}
-                            <span className="font-bold">
-                                {formData.renterPhone || '..........................'}
-                            </span>
-                        </p>
-                    </div>
-                    <p>
-                        Địa chỉ thường trú:{' '}
-                        {formData.renterAddress || '..................................................................................'}
-                    </p>
-                    <div className="flex justify-between gap-4">
-                        <p className="flex-1">
-                            CCCD/CMND số:{' '}
-                            <span className="font-bold">
-                                {formData.cccdNumber || '..........................'}
-                            </span>
-                        </p>
-                        <p className="flex-1">
-                            Cấp ngày:{' '}
-                            {formData.cccdDate
-                                ? new Date(formData.cccdDate).toLocaleDateString('vi-VN')
-                                : '....................'}
-                        </p>
-                    </div>
-                    <div className="flex justify-between gap-4">
-                        <p className="flex-1">
-                            Nơi cấp: {formData.cccdPlace || '........................................'}
-                        </p>
-                        <p className="flex-1">
-                            Giấy phép lái xe:{' '}
-                            <span className="font-bold">
-                                {formData.licenseNumber || '..........................'}
-                            </span>
-                        </p>
-                    </div>
-                    {(formData.guarantorName || formData.guarantorPhone) && (
-                        <p className="mt-0.5">
-                            Người bảo lãnh / Liên hệ khẩn cấp: Ông/Bà{' '}
-                            <span className="font-bold">{formData.guarantorName || '....................'}</span>. Quan hệ:{' '}
-                            {formData.guarantorRelation || '.........'} - Số điện thoại:{' '}
-                            <span className="font-bold">{formData.guarantorPhone || '....................'}</span>.
-                        </p>
-                    )}
-                </div>
+                guarantorName: formData.guarantorName,
+                guarantorPhone: formData.guarantorPhone,
+                guarantorRelation: formData.guarantorRelation,
 
-                <p className="italic text-[12.5pt] mb-2">
-                    Sau khi thỏa thuận, hai bên đồng ý ký kết Hợp đồng thuê xe với các điều khoản sau:
-                </p>
+                carPlate: formatCarPlate(formData.carPlate),
+                vehicleModel: matchedVeh?.model || undefined,
+                rentStartDate: formData.rentStartDate,
+                rentEndDate: formData.rentEndDate,
+                rentalDays: rentalSummary.days,
+                rentPrice: formData.rentPrice,
+                totalRental: rentalSummary.totalRental,
+                depositAmount: formData.depositAmount,
 
-                <div className="space-y-0.5 mb-2.5 avoid-break">
-                    <p className="font-bold uppercase text-[13pt] mb-0.5">
-                        ĐIỀU 1: THÔNG TIN TÀI SẢN CHO THUÊ
-                    </p>
-                    <p>
-                        Bên A đồng ý cho Bên B thuê 01 chiếc xe ô tô mang biển kiểm soát:{' '}
-                        <span className="font-bold text-[13.5pt] border border-black/40 px-2 py-0.5 ml-1 inline-block rounded">
-                            {formData.carPlate || '....................'}
-                        </span>
-                        .
-                    </p>
-                    <p className="text-justify leading-normal">
-                        Xe được trang bị đầy đủ thiết bị an toàn và hệ thống giám sát hành trình. Bên B cam kết không tự ý tháo dỡ, can thiệp vào hệ thống này trong suốt quá trình thuê xe.
-                    </p>
-                </div>
+                requireInvoice: formData.requireInvoice,
+                companyName: formData.companyName,
+                taxCode: formData.taxCode,
+                companyAddress: formData.companyAddress,
 
-                <div className="space-y-0.5 mb-1.5 avoid-break">
-                    <p className="font-bold uppercase text-[13pt] mb-0.5">
-                        ĐIỀU 2: THỜI GIAN VÀ GIÁ THUÊ XE
-                    </p>
-                    <ul className="list-disc pl-6 space-y-0.5">
-                        <li>
-                            Thời gian bắt đầu thuê:{' '}
-                            {formData.rentStartDate
-                                ? new Date(formData.rentStartDate).toLocaleString('vi-VN')
-                                : '............................................................'}
-                        </li>
-                        <li>
-                            Thời gian dự kiến trả xe:{' '}
-                            {formData.rentEndDate
-                                ? new Date(formData.rentEndDate).toLocaleString('vi-VN')
-                                : '............................................................'}
-                            {rentalSummary.days > 0 && (
-                                <span className="font-bold"> ({rentalSummary.days} ngày)</span>
-                            )}
-                        </li>
-                        <li>
-                            Đơn giá thuê: <span className="font-bold">{formatVND(formData.rentPrice)}</span> VNĐ / ngày.
-                        </li>
-                        {rentalSummary.totalRental > 0 && (
-                            <li>
-                                Tổng tiền thuê xe dự kiến:{' '}
-                                <span className="font-bold">{formatVND(rentalSummary.totalRental)}</span> VNĐ.
-                            </li>
-                        )}
-                        <li>
-                            Tiền đặt cọc / Tài sản thế chấp:{' '}
-                            <span className="font-bold">{formatVND(formData.depositAmount)}</span> VNĐ. Bên A sẽ hoàn trả lại cho Bên B sau khi thanh lý hợp đồng và trừ đi các khoản phạt vi phạm giao thông nếu có phát sinh.
-                        </li>
-                    </ul>
-                </div>
-            </div>
-
-            {/* TRANG 2 */}
-            <div className="contract-page page-2 bg-white mx-auto shadow-xl p-[15mm_18mm] w-full max-w-[210mm] min-h-[297mm] print:w-full print:max-w-none print:min-h-0 print:shadow-none print:p-0 print:m-0 print:block">
-                <div className="space-y-0.5 mb-3 avoid-break">
-                    <p className="font-bold uppercase text-[13pt] mb-0.5">
-                        ĐIỀU 3: QUYỀN VÀ NGHĨA VỤ CỦA CÁC BÊN
-                    </p>
-                    <p className="font-bold text-[13pt] mt-0.5">3.1. Nghĩa vụ của Bên A:</p>
-                    <ul className="list-disc pl-6 space-y-0.5 text-justify">
-                        <li>Giao xe đúng chất lượng, đúng thời gian và địa điểm đã thỏa thuận.</li>
-                        <li>
-                            Cung cấp đầy đủ giấy tờ pháp lý của xe - bản sao y có công chứng hoặc bản gốc tùy thỏa thuận.
-                        </li>
-                    </ul>
-                    <p className="font-bold text-[13pt] mt-1.5">3.2. Nghĩa vụ của Bên B:</p>
-                    <ul className="list-disc pl-6 space-y-0.5 text-justify">
-                        <li>Thanh toán đầy đủ tiền thuê xe và tiền cọc cho Bên A.</li>
-                        <li>
-                            Tự chịu trách nhiệm dân sự, hình sự và chi phí phạt nguội về các vi phạm giao thông phát sinh trong thời gian thuê.
-                        </li>
-                        <li>
-                            Không sử dụng xe vào mục đích cầm cố, thế chấp, chạy xe công nghệ hoặc vi phạm pháp luật.
-                        </li>
-                    </ul>
-                </div>
-
-                {formData.requireInvoice ? (
-                    <div className="space-y-0.5 mb-3 avoid-break">
-                        <p className="font-bold uppercase text-[13pt] mb-0.5">
-                            ĐIỀU 4: THÔNG TIN XUẤT HÓA ĐƠN VAT
-                        </p>
-                        <p>Bên A thực hiện xuất hóa đơn GTGT cho Bên B theo thông tin sau:</p>
-                        <ul className="list-disc pl-6 space-y-0.5">
-                            <li>
-                                Tên đơn vị: <span className="font-bold">{formData.companyName}</span>
-                            </li>
-                            <li>
-                                Mã số thuế: <span className="font-bold">{formData.taxCode}</span>
-                            </li>
-                            <li>Địa chỉ: {formData.companyAddress}</li>
-                        </ul>
-                    </div>
-                ) : (
-                    <div className="space-y-0.5 mb-3 avoid-break">
-                        <p className="font-bold uppercase text-[13pt] mb-0.5">ĐIỀU 4: THÔNG TIN HÓA ĐƠN VAT</p>
-                        <p className="text-justify leading-normal">
-                            Hợp đồng này không yêu cầu xuất hóa đơn GTGT. Nếu Bên B có nhu cầu xuất hóa đơn phát sinh sau thời điểm ký kết, Bên B phải thông báo cho Bên A trước khi bàn giao xe và thanh toán bổ sung thuế GTGT theo quy định của pháp luật.
-                        </p>
-                    </div>
-                )}
-
-                <div className="space-y-0.5 mb-4 avoid-break">
-                    <p className="font-bold uppercase text-[13pt] mb-0.5">ĐIỀU 5: CAM KẾT CHUNG</p>
-                    <p className="text-justify leading-normal">
-                        Hai bên cam kết thực hiện đúng các điều khoản trong hợp đồng. Hợp đồng được lập thành 02 bản, mỗi bên giữ 01 bản có giá trị pháp lý như nhau và có hiệu lực kể từ ngày ký.
-                    </p>
-                </div>
-
-                <div className="grid grid-cols-2 text-center mt-5 gap-6 avoid-break pb-4">
-                    <div>
-                        <p className="font-bold uppercase text-[13pt] mb-0.5">ĐẠI DIỆN BÊN A</p>
-                        <p className="italic text-[11.5pt] mb-14">Ký, đóng dấu, ghi rõ họ tên</p>
-                        <p className="font-bold uppercase text-[13pt]">{formData.partyARepresentative}</p>
-                    </div>
-                    <div>
-                        <p className="font-bold uppercase text-[13pt] mb-0.5">ĐẠI DIỆN BÊN B</p>
-                        <p className="italic text-[11.5pt] mb-1">Ký, ghi rõ họ tên</p>
-                        <div className="h-14 flex items-center justify-center mb-1">
-                            {signatureData ? (
-                                <img
-                                    src={signatureData}
-                                    alt="Chữ ký bên B"
-                                    className="max-h-full max-w-full mix-blend-multiply object-contain"
-                                />
-                            ) : (
-                                <div className="w-full h-full border-2 border-dashed border-slate-300 flex items-center justify-center text-slate-400 font-sans text-xs no-print">
-                                    Khu vực Ký tên
-                                </div>
-                            )}
-                        </div>
-                        <p className="font-bold uppercase text-[13pt]">
-                            {formData.renterName || '........................................'}
-                        </p>
-                    </div>
-                </div>
-            </div>
-        </div>
+                signatureData
+            }}
+        />
     );
 });
 
@@ -481,10 +337,31 @@ export default function CreateContract() {
     const { t, language } = useLanguage();
     const navigate = useNavigate();
     const location = useLocation();
-    const draftId = location.state?.draftId as string | undefined;
+    const routeState = (location.state as {
+        draftId?: string;
+        editContractId?: string;
+        editContract?: any;
+        returnTo?: string;
+    } | null) || null;
+    const draftId = routeState?.draftId;
+    const editContractId = routeState?.editContractId;
+    const editContractSnapshot = routeState?.editContract;
+    const returnToPath = routeState?.returnTo || '/partners';
+    const isEditMode = Boolean(editContractId);
+
+    const currentUserRole = localStorage.getItem('userRole') || 'TENANT_STAFF';
+    const isAdminImpersonating = localStorage.getItem('isAdminImpersonating') === 'true';
+    const canEditOfficialContract = isAdminImpersonating || isManagerRole(currentUserRole);
 
     const [tenantId, setTenantId] = useState<string>(() => readActiveTenantId());
     const draftKey = 'sys_contract_drafts';
+
+    // Chặn Staff truy cập chế độ chỉnh sửa hợp đồng chính thức
+    useEffect(() => {
+        if (isEditMode && !canEditOfficialContract) {
+            navigate('/partners', { replace: true });
+        }
+    }, [isEditMode, canEditOfficialContract, navigate]);
 
     const [availableVehicles, setAvailableVehicles] = useState<VehicleOption[]>(() =>
         readTenantVehicles(readActiveTenantId())
@@ -493,37 +370,40 @@ export default function CreateContract() {
     const [priceChangeReason, setPriceChangeReason] = useState<string>('');
     const [isPartyAExpanded, setIsPartyAExpanded] = useState<boolean>(false);
 
-    const [formData, setFormData] = useState<ContractFormData>({
-        id: draftId || `HD-NHAP-${Date.now()}`,
-        partyAName: 'Công ty TNHH Vận tải & DVDL DriveLinker',
-        partyAAddress: '120 Hoàng Minh Thảo, Phường Hòa Khánh, TP Đà Nẵng',
-        partyAPhone: '0977737475',
-        partyARepresentative: 'Nguyễn Văn Quản Lý',
-        partyARole: 'Giám đốc',
+    const [formData, setFormData] = useState<ContractFormData>(() => {
+        const activeTenantName = localStorage.getItem('tenantName') || 'Công ty TNHH Vận tải & Cho thuê xe';
+        return {
+            id: draftId || `HD-NHAP-${Date.now()}`,
+            partyAName: activeTenantName,
+            partyAAddress: '120 Hoàng Minh Thảo, Phường Hòa Khánh, TP Đà Nẵng',
+            partyAPhone: '0977737475',
+            partyARepresentative: 'Nguyễn Văn A',
+            partyARole: 'Giám đốc',
 
-        renterName: '',
-        renterPhone: '',
-        renterAddress: '',
+            renterName: '',
+            renterPhone: '',
+            renterAddress: '',
 
-        carPlate: '',
-        rentStartDate: '',
-        rentEndDate: '',
-        rentPrice: '',
-        depositAmount: '',
+            carPlate: '',
+            rentStartDate: '',
+            rentEndDate: '',
+            rentPrice: '',
+            depositAmount: '',
 
-        cccdNumber: '',
-        cccdDate: '',
-        cccdPlace: '',
-        licenseNumber: '',
+            cccdNumber: '',
+            cccdDate: '',
+            cccdPlace: '',
+            licenseNumber: '',
 
-        guarantorName: '',
-        guarantorPhone: '',
-        guarantorRelation: '',
+            guarantorName: '',
+            guarantorPhone: '',
+            guarantorRelation: '',
 
-        requireInvoice: false,
-        taxCode: '',
-        companyName: '',
-        companyAddress: ''
+            requireInvoice: false,
+            taxCode: '',
+            companyName: '',
+            companyAddress: ''
+        };
     });
 
     const [saveStatus, setSaveStatus] = useState<'IDLE' | 'SAVING' | 'SAVED'>('IDLE');
@@ -537,10 +417,14 @@ export default function CreateContract() {
     const [isSigning, setIsSigning] = useState(false);
 
     const topContainerRef = useRef<HTMLDivElement>(null);
+    const printPortalRef = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [isDrawing, setIsDrawing] = useState(false);
     const formRef = useRef(formData);
     const hasUserEditedRef = useRef(false);
+    const isFinalizedRef = useRef(false);
+    const originalEditPlateRef = useRef<string>('');
+    const editingContractMetaRef = useRef<any>(null);
 
     const todayDateStr = useMemo(() => new Date().toISOString().split('T')[0], []);
 
@@ -550,14 +434,33 @@ export default function CreateContract() {
             const activeId = readActiveTenantId();
             setTenantId(activeId);
             const list = readTenantVehicles(activeId);
-            setAvailableVehicles(list);
+            const allList = readAllVehiclesForTenant(activeId);
+
+            // Trong chế độ Sửa hợp đồng, luôn giữ phương tiện hiện tại của hợp đồng trong danh sách chọn
+            const ownPlate = originalEditPlateRef.current;
+            let mergedList = list;
+            if (ownPlate && !list.some((v) => formatCarPlate(v.plate) === ownPlate)) {
+                const ownVehicle = allList.find((v) => formatCarPlate(v.plate) === ownPlate);
+                if (ownVehicle) {
+                    mergedList = [ownVehicle, ...list];
+                }
+            }
+            setAvailableVehicles(mergedList);
+
+            // Không xóa biển số / đơn giá sau khi hợp đồng đã ký phát hành hoặc đang sửa hợp đồng hiện có
+            if (isFinalizedRef.current || isEditMode) return;
 
             setFormData((prev) => {
                 if (!prev.carPlate) return prev;
-                const stillInTenant = list.some(
-                    (v) => v.plate.toUpperCase() === prev.carPlate.toUpperCase()
+                const normalizedPrevPlate = formatCarPlate(prev.carPlate);
+                const stillInTenant = mergedList.some(
+                    (v) => formatCarPlate(v.plate) === normalizedPrevPlate
                 );
-                if (stillInTenant) return prev;
+                if (stillInTenant) {
+                    return normalizedPrevPlate === prev.carPlate
+                        ? prev
+                        : { ...prev, carPlate: normalizedPrevPlate };
+                }
                 return {
                     ...prev,
                     carPlate: '',
@@ -575,7 +478,98 @@ export default function CreateContract() {
             window.removeEventListener(PLATFORM_SYNC_EVENT, refreshTenantVehicles);
             window.removeEventListener('dl_vehicles_updated', refreshTenantVehicles);
         };
-    }, []);
+    }, [isEditMode]);
+
+    // Khôi phục toàn bộ thông tin khi Admin / Manage bấm "Sửa" hợp đồng chính thức
+    useEffect(() => {
+        if (!editContractId || !canEditOfficialContract) return;
+        try {
+            const storedContracts = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
+            const foundInStorage = Array.isArray(storedContracts)
+                ? storedContracts.find((item: any) => String(item.id) === String(editContractId))
+                : null;
+            const target = foundInStorage || editContractSnapshot;
+            if (!target) return;
+
+            editingContractMetaRef.current = target;
+            const cd = target.contractData || {};
+            const pA = target.partyA || {};
+            const pB = target.partyB || {};
+            const resolvedPlate = formatCarPlate(
+                String(cd.carPlate || target.carPlate || target.vehicle?.plate || '')
+            );
+            originalEditPlateRef.current = resolvedPlate;
+
+            const rawRentPrice =
+                cd.rentPrice ?? target.rentPrice ?? target.price ?? target.vehicle?.price ?? target.value ?? '';
+            const cleanRentPrice = sanitizeDigits(String(rawRentPrice), 12);
+            const rawDeposit = cd.depositAmount ?? target.depositAmount ?? '';
+            const cleanDeposit = sanitizeDigits(String(rawDeposit), 12);
+
+            setFormData((prev) => ({
+                ...prev,
+                id: String(target.id || editContractId),
+                partyAName: cd.partyAName || pA.partyAName || pA.name || prev.partyAName,
+                partyAAddress: cd.partyAAddress || pA.partyAAddress || pA.address || prev.partyAAddress,
+                partyAPhone: sanitizeDigits(
+                    String(cd.partyAPhone || pA.partyAPhone || pA.phone || prev.partyAPhone),
+                    10
+                ),
+                partyARepresentative:
+                    cd.partyARepresentative || pA.partyARepresentative || pA.representative || prev.partyARepresentative,
+                partyARole: cd.partyARole || pA.partyARole || pA.role || prev.partyARole,
+
+                renterName: cd.renterName || target.partnerName || pB.name || '',
+                renterPhone: sanitizeDigits(
+                    String(cd.renterPhone || target.partnerPhone || pB.phone || ''),
+                    10
+                ),
+                renterAddress: cd.renterAddress || pB.address || '',
+
+                carPlate: resolvedPlate,
+                rentStartDate: toDateTimeLocalInput(cd.rentStartDate || target.rentStartDate),
+                rentEndDate: toDateTimeLocalInput(cd.rentEndDate || target.rentEndDate),
+                rentPrice: cleanRentPrice,
+                depositAmount: cleanDeposit,
+
+                cccdNumber: sanitizeDigits(
+                    String(cd.cccdNumber || target.cccdNumber || pB.cccd || ''),
+                    12
+                ),
+                cccdDate: toDateInput(cd.cccdDate || pB.cccdDate),
+                cccdPlace: cd.cccdPlace || pB.cccdPlace || '',
+                licenseNumber: cd.licenseNumber || pB.licenseNumber || '',
+
+                guarantorName: cd.guarantorName || pB.guarantorName || '',
+                guarantorPhone: sanitizeDigits(
+                    String(cd.guarantorPhone || pB.guarantorPhone || ''),
+                    10
+                ),
+                guarantorRelation: cd.guarantorRelation || pB.guarantorRelation || '',
+
+                requireInvoice: Boolean(cd.requireInvoice ?? target.hasInvoice ?? target.requireInvoice),
+                taxCode: sanitizeDigits(String(cd.taxCode || target.taxCode || ''), 13),
+                companyName: cd.companyName || target.companyName || '',
+                companyAddress: cd.companyAddress || target.companyAddress || ''
+            }));
+
+            setSignatureData(target.signature || cd.signatureData || null);
+
+            // Bổ sung xe hiện tại của hợp đồng vào danh sách chọn ngay lập tức
+            const activeId = readActiveTenantId();
+            const avail = readTenantVehicles(activeId);
+            const allV = readAllVehiclesForTenant(activeId);
+            const ownVehicle = allV.find((v) => formatCarPlate(v.plate) === resolvedPlate);
+            if (ownVehicle) {
+                setStandardVehiclePrice(ownVehicle.dailyRate || 0);
+                if (!avail.some((v) => formatCarPlate(v.plate) === resolvedPlate)) {
+                    setAvailableVehicles([ownVehicle, ...avail]);
+                }
+            }
+        } catch (err) {
+            console.error('Lỗi khôi phục dữ liệu hợp đồng để chỉnh sửa:', err);
+        }
+    }, [editContractId, editContractSnapshot, canEditOfficialContract]);
 
     // Khôi phục bản nháp nếu có
     useEffect(() => {
@@ -588,6 +582,7 @@ export default function CreateContract() {
                 setFormData((prev) => ({
                     ...prev,
                     ...restored,
+                    carPlate: restored.carPlate ? formatCarPlate(restored.carPlate) : '',
                     partyAPhone: sanitizeDigits(restored.partyAPhone || prev.partyAPhone, 10),
                     renterPhone: sanitizeDigits(restored.renterPhone || '', 10),
                     guarantorPhone: sanitizeDigits(restored.guarantorPhone || '', 10),
@@ -607,7 +602,7 @@ export default function CreateContract() {
     }, [formData]);
 
     const saveDraftToStorage = useCallback(() => {
-        if (isSuccess) return;
+        if (isSuccess || isEditMode) return;
         const currentData = formRef.current;
         try {
             const drafts = JSON.parse(localStorage.getItem(draftKey) || '[]');
@@ -632,7 +627,7 @@ export default function CreateContract() {
     }, [tenantId, signatureData, isSuccess]);
 
     useEffect(() => {
-        if (!hasUserEditedRef.current || isSuccess) return;
+        if (!hasUserEditedRef.current || isSuccess || isEditMode) return;
 
         setSaveStatus('SAVING');
         const timer = window.setTimeout(() => {
@@ -705,7 +700,7 @@ export default function CreateContract() {
         setPriceChangeReason('');
         setFormData((prev) => ({
             ...prev,
-            carPlate: vehicle.plate,
+            carPlate: formatCarPlate(vehicle.plate),
             rentPrice: vehicle.dailyRate > 0 ? String(vehicle.dailyRate) : prev.rentPrice
         }));
     };
@@ -790,13 +785,10 @@ export default function CreateContract() {
         if (error) setError('');
 
         if (name === 'carPlate') {
-            const normalizedPlate = value
-                .toUpperCase()
-                .replace(/[^A-Z0-9.-]/g, '')
-                .slice(0, 12);
+            const normalizedPlate = formatCarPlate(value);
 
             const matchedVehicle = availableVehicles.find(
-                (v) => v.plate.toUpperCase() === normalizedPlate.trim()
+                (v) => formatCarPlate(v.plate) === normalizedPlate.trim()
             );
 
             if (matchedVehicle) {
@@ -983,7 +975,7 @@ export default function CreateContract() {
             );
         }
 
-        const cleanPlate = formData.carPlate.trim().toUpperCase();
+        const cleanPlate = formatCarPlate(formData.carPlate.trim());
         if (!cleanPlate) {
             return failValidation(
                 language === 'vi'
@@ -994,15 +986,15 @@ export default function CreateContract() {
         if (!PLATE_REGEX.test(cleanPlate)) {
             return failValidation(
                 language === 'vi'
-                    ? 'Biển số xe chưa đúng định dạng (VD: 43A-682.19 hoặc 51H-12345).'
-                    : 'Invalid license plate format (e.g. 43A-682.19).'
+                    ? 'Biển số xe chưa đúng định dạng (VD: 15A-456.78 hoặc 29A-123.45).'
+                    : 'Invalid license plate format (e.g. 15A-456.78).'
             );
         }
 
         // KIỂM TRA ĐIỀU KIỆN XE THEO TRẠNG THÁI THỰC TẾ & HỢP ĐỒNG HIỆU LỰC
         const allTenantVehicles = readAllVehiclesForTenant(tenantId);
         const targetVehicle = allTenantVehicles.find(
-            (v) => v.plate.toUpperCase() === cleanPlate
+            (v) => formatCarPlate(v.plate) === cleanPlate
         );
 
         if (!targetVehicle) {
@@ -1013,29 +1005,34 @@ export default function CreateContract() {
             );
         }
 
+        const isKeepingSameEditPlate =
+            isEditMode &&
+            Boolean(originalEditPlateRef.current) &&
+            cleanPlate === originalEditPlateRef.current;
+
         const targetStatus = String(targetVehicle.status).trim().toUpperCase();
-        if (targetStatus === 'RENTED' || targetStatus === 'RENTING' || targetVehicle.status === 'Đang cho thuê') {
+        if (!isKeepingSameEditPlate && (targetStatus === 'RENTED' || targetStatus === 'RENTING' || targetVehicle.status === 'Đang cho thuê')) {
             return failValidation(
                 language === 'vi'
                     ? `Phương tiện ${cleanPlate} hiện đang cho thuê, không đủ điều kiện để tạo hợp đồng mới!`
                     : `Vehicle ${cleanPlate} is currently rented, not eligible for new contract!`
             );
         }
-        if (targetStatus === 'MAINTENANCE' || targetVehicle.status === 'Đang bảo trì' || targetVehicle.status === 'Đang bảo dưỡng') {
+        if (!isKeepingSameEditPlate && (targetStatus === 'MAINTENANCE' || targetVehicle.status === 'Đang bảo trì' || targetVehicle.status === 'Đang bảo dưỡng')) {
             return failValidation(
                 language === 'vi'
                     ? `Phương tiện ${cleanPlate} hiện đang bảo trì/bảo dưỡng trong xưởng, không đủ điều kiện cho thuê!`
                     : `Vehicle ${cleanPlate} is currently in maintenance, not eligible for rental!`
             );
         }
-        if (targetStatus === 'PENDING_INSPECTION' || targetVehicle.status === 'Chờ nghiệm thu') {
+        if (!isKeepingSameEditPlate && (targetStatus === 'PENDING_INSPECTION' || targetVehicle.status === 'Chờ nghiệm thu')) {
             return failValidation(
                 language === 'vi'
                     ? `Phương tiện ${cleanPlate} đang chờ kiểm tra nghiệm thu kỹ thuật sau chuyến đi, chưa thể bàn giao!`
                     : `Vehicle ${cleanPlate} is pending inspection, cannot be leased yet!`
             );
         }
-        if (targetStatus === 'INACTIVE' || targetStatus === 'RESERVED') {
+        if (!isKeepingSameEditPlate && (targetStatus === 'INACTIVE' || targetStatus === 'RESERVED')) {
             return failValidation(
                 language === 'vi'
                     ? `Phương tiện ${cleanPlate} hiện không ở trạng thái sẵn sàng cho thuê (${targetVehicle.status}).`
@@ -1043,15 +1040,15 @@ export default function CreateContract() {
             );
         }
 
-        // Kiểm tra xem xe có đang nằm trong hợp đồng có hiệu lực (ACTIVE) nào không
+        // Kiểm tra xem xe có đang nằm trong hợp đồng có hiệu lực (ACTIVE) nào khác không
         try {
             const rawContracts = localStorage.getItem('sys_e_contracts');
             if (rawContracts) {
                 const contracts = JSON.parse(rawContracts);
                 if (Array.isArray(contracts)) {
                     const conflictContract = contracts.find((c: any) => {
-                        const plate = String(c.carPlate || c.contractData?.carPlate || '').trim().toUpperCase();
-                        return c.status === 'ACTIVE' && plate === cleanPlate && c.id !== formData.id;
+                        const plate = formatCarPlate(String(c.carPlate || c.contractData?.carPlate || '').trim());
+                        return c.status === 'ACTIVE' && plate === cleanPlate && String(c.id) !== String(formData.id);
                     });
                     if (conflictContract) {
                         return failValidation(
@@ -1116,16 +1113,21 @@ export default function CreateContract() {
     };
 
     const handleDownloadPDF = () => {
-        if (!validateForm()) return;
-        const originalTitle = document.title;
+        if (!isSuccess && !isContractModalOpen && !validateForm()) return;
+
         const safeName = formData.renterName.trim().replace(/\s+/g, '_') || 'KhachHang';
         const dateStr = new Date().toLocaleDateString('vi-VN').replace(/\//g, '-');
-        document.title = `HopDong_${formData.id}_${safeName}_${dateStr}`;
+        const pdfTitle = `HopDong_${formData.id}_${safeName}_${dateStr}`;
 
-        window.print();
-        setTimeout(() => {
-            document.title = originalTitle;
-        }, 1000);
+        const printed = printContractElement(printPortalRef.current, pdfTitle);
+        if (!printed) {
+            const originalTitle = document.title;
+            document.title = pdfTitle;
+            window.print();
+            setTimeout(() => {
+                document.title = originalTitle;
+            }, 1000);
+        }
     };
 
     const handleFinalizeContract = async () => {
@@ -1133,14 +1135,23 @@ export default function CreateContract() {
         setIsSaving(true);
         try {
             const enteredPrice = Number(formData.rentPrice) || 0;
-            const cleanPlate = formData.carPlate.trim().toUpperCase();
+            const cleanPlate = formatCarPlate(formData.carPlate.trim());
+            const isKeepingSameEditPlate =
+                isEditMode &&
+                Boolean(originalEditPlateRef.current) &&
+                cleanPlate === originalEditPlateRef.current;
 
             // Atomic check: Xác thực lại điều kiện xe lần cuối ngay tại thời điểm lưu hợp đồng
             const currentTenantVehicles = readAllVehiclesForTenant(tenantId);
-            const liveVehicle = currentTenantVehicles.find(v => v.plate.toUpperCase() === cleanPlate);
+            const liveVehicle = currentTenantVehicles.find(
+                (v) => formatCarPlate(v.plate) === cleanPlate
+            );
             const liveStatus = String(liveVehicle?.status || '').trim().toUpperCase();
 
-            if (!liveVehicle || (liveStatus !== 'AVAILABLE' && liveVehicle.status !== 'Sẵn sàng cho thuê' && liveVehicle.status !== 'Rảnh')) {
+            if (
+                !isKeepingSameEditPlate &&
+                (!liveVehicle || (liveStatus !== 'AVAILABLE' && liveVehicle.status !== 'Sẵn sàng cho thuê' && liveVehicle.status !== 'Rảnh'))
+            ) {
                 setIsSaving(false);
                 setIsContractModalOpen(false);
                 setAvailableVehicles(readTenantVehicles(tenantId));
@@ -1154,8 +1165,8 @@ export default function CreateContract() {
             // Kiểm tra trùng hợp đồng hiệu lực
             const currentContracts = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
             const activeConflict = currentContracts.find((c: any) => {
-                const plate = String(c.carPlate || c.contractData?.carPlate || '').trim().toUpperCase();
-                return c.status === 'ACTIVE' && plate === cleanPlate && c.id !== formData.id;
+                const plate = formatCarPlate(String(c.carPlate || c.contractData?.carPlate || '').trim());
+                return c.status === 'ACTIVE' && plate === cleanPlate && String(c.id) !== String(formData.id);
             });
             if (activeConflict) {
                 setIsSaving(false);
@@ -1163,9 +1174,92 @@ export default function CreateContract() {
                 setAvailableVehicles(readTenantVehicles(tenantId));
                 return failValidation(
                     language === 'vi'
-                        ? `Phương tiện ${cleanPlate} vừa có hợp đồng thuê hiệu lực (${activeConflict.id}). Thao tác tạo hợp đồng bị hủy!`
+                        ? `Phương tiện ${cleanPlate} vừa có hợp đồng thuê hiệu lực (${activeConflict.id}). Thao tác bị hủy!`
                         : `Vehicle ${cleanPlate} is already in active contract (${activeConflict.id}). Operation aborted!`
                 );
+            }
+
+            // Chế độ CHỈNH SỬA HỢP ĐỒNG (chỉ Admin & Manage)
+            if (isEditMode && editContractId) {
+                if (!canEditOfficialContract) {
+                    setIsSaving(false);
+                    return failValidation(
+                        language === 'vi'
+                            ? 'Chỉ Admin và Manage mới có quyền chỉnh sửa hợp đồng.'
+                            : 'Only Admin and Manage can edit contracts.'
+                    );
+                }
+
+                const prevMeta = editingContractMetaRef.current || {};
+                const oldPlate = originalEditPlateRef.current;
+                const updatedContract = {
+                    ...prevMeta,
+                    id: String(editContractId),
+                    tenantId,
+                    type: signatureData ? 'E_CONTRACT' : prevMeta.type || 'HARDCOPY',
+                    partnerName: formData.renterName.trim(),
+                    partnerPhone: formData.renterPhone,
+                    cccdNumber: formData.cccdNumber,
+                    hasInvoice: formData.requireInvoice,
+                    requireInvoice: formData.requireInvoice,
+                    taxCode: formData.taxCode,
+                    companyName: formData.companyName,
+                    companyAddress: formData.companyAddress,
+                    price: enteredPrice,
+                    rentPrice: String(enteredPrice),
+                    value: `${enteredPrice.toLocaleString('vi-VN')} VNĐ`,
+                    totalRentalAmount: rentalSummary.totalRental,
+                    rentalDays: rentalSummary.days,
+                    date: prevMeta.date || new Date().toLocaleDateString('vi-VN'),
+                    status: prevMeta.status || 'ACTIVE',
+                    signature: signatureData,
+                    partyA: { ...formData },
+                    contractData: { ...formData, id: String(editContractId), carPlate: cleanPlate },
+                    rentStartDate: formData.rentStartDate,
+                    rentEndDate: formData.rentEndDate,
+                    carPlate: cleanPlate,
+                    depositAmount: formData.depositAmount,
+                    updatedAt: new Date().toISOString()
+                };
+
+                const idx = currentContracts.findIndex(
+                    (c: any) => String(c.id) === String(editContractId)
+                );
+                if (idx >= 0) {
+                    currentContracts[idx] = updatedContract;
+                } else {
+                    currentContracts.unshift(updatedContract);
+                }
+                localStorage.setItem('sys_e_contracts', JSON.stringify(currentContracts));
+
+                isFinalizedRef.current = true;
+                setFormData((prev) => ({ ...prev, id: String(editContractId), carPlate: cleanPlate }));
+
+                // Nếu Admin/Manage đổi sang xe khác: trả xe cũ về AVAILABLE, chuyển xe mới sang RENTED
+                if (oldPlate && cleanPlate && oldPlate !== cleanPlate) {
+                    try {
+                        vehicleService.updateVehicleStatus(
+                            tenantId,
+                            oldPlate,
+                            'AVAILABLE',
+                            `Đổi xe hợp đồng ${editContractId} sang ${cleanPlate}`
+                        );
+                        vehicleService.updateVehicleStatus(
+                            tenantId,
+                            cleanPlate,
+                            'RENTED',
+                            `Cập nhật hợp đồng ${editContractId} (Khách: ${formData.renterName})`
+                        );
+                    } catch (vErr) {
+                        console.warn('Lỗi cập nhật trạng thái xe khi đổi biển số:', vErr);
+                    }
+                }
+
+                window.dispatchEvent(new Event('storage'));
+                setIsSaving(false);
+                setIsContractModalOpen(false);
+                setIsSuccess(true);
+                return;
             }
 
             const token = localStorage.getItem('token');
@@ -1325,6 +1419,14 @@ export default function CreateContract() {
                 localStorage.setItem('sys_price_requests', JSON.stringify(existingPriceReqs));
             }
 
+            // Khóa dữ liệu formData trước khi cập nhật trạng thái xe & bắn sự kiện storage
+            isFinalizedRef.current = true;
+            setFormData((prev) => ({
+                ...prev,
+                id: contractId,
+                carPlate: cleanPlate
+            }));
+
             if (cleanPlate) {
                 try {
                     vehicleService.updateVehicleStatus(
@@ -1408,17 +1510,13 @@ export default function CreateContract() {
                     .contract-page.page-1 {
                         page-break-after: always !important;
                         break-after: page !important;
-                        page-break-inside: avoid !important;
-                        break-inside: avoid !important;
                     }
 
                     .contract-page.page-2 {
                         page-break-before: always !important;
                         break-before: page !important;
-                        page-break-after: avoid !important;
-                        break-after: avoid !important;
-                        page-break-inside: avoid !important;
-                        break-inside: avoid !important;
+                        page-break-after: auto !important;
+                        break-after: auto !important;
                     }
 
                     .avoid-break { page-break-inside: avoid !important; break-inside: avoid !important; }
@@ -1427,7 +1525,7 @@ export default function CreateContract() {
             `}</style>
 
             {createPortal(
-                <div id="print-portal-mount">
+                <div id="print-portal-mount" ref={printPortalRef}>
                     <ContractPaperTemplate
                         formData={formData}
                         signatureData={signatureData}
@@ -1443,20 +1541,28 @@ export default function CreateContract() {
                         <CheckCircle className="w-10 h-10" />
                     </div>
                     <h2 className="text-2xl font-bold text-slate-800 mb-2">
-                        {language === 'vi'
-                            ? 'Ký kết Hợp đồng Thành công!'
-                            : 'Contract Signed Successfully!'}
+                        {isEditMode
+                            ? (language === 'vi'
+                                ? 'Cập nhật Hợp đồng Thành công!'
+                                : 'Contract Updated Successfully!')
+                            : (language === 'vi'
+                                ? 'Ký kết Hợp đồng Thành công!'
+                                : 'Contract Signed Successfully!')}
                     </h2>
                     <p className="text-sm text-slate-500 mb-6 max-w-md text-center">
                         {language === 'vi'
                             ? 'Hợp đồng của khách hàng '
                             : 'Contract for customer '}
                         <strong className="text-slate-800">{formData.renterName}</strong>
-                        {language === 'vi'
-                            ? ' đã được lưu và cập nhật trạng thái xe.'
-                            : ' has been saved and vehicle status updated.'}
+                        {isEditMode
+                            ? (language === 'vi'
+                                ? ' đã được cập nhật đầy đủ thông tin.'
+                                : ' has been updated successfully.')
+                            : (language === 'vi'
+                                ? ' đã được lưu và cập nhật trạng thái xe.'
+                                : ' has been saved and vehicle status updated.')}
                     </p>
-                    {hasCustomPriceDiff && (
+                    {!isEditMode && hasCustomPriceDiff && (
                         <div className="mb-6 px-4 py-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium">
                             {language === 'vi'
                                 ? 'Yêu cầu điều chỉnh đơn giá đã được gửi sang mục Duyệt đơn giá.'
@@ -1479,11 +1585,13 @@ export default function CreateContract() {
                             {language === 'vi' ? 'Xuất PDF / In' : 'Export PDF / Print'}
                         </button>
                         <button
-                            onClick={() => navigate('/partners')}
+                            onClick={() => navigate(returnToPath)}
                             className="px-5 py-2.5 bg-[#0EA5E9] hover:bg-sky-600 text-white text-sm font-bold rounded-xl transition-colors shadow-sm flex items-center gap-2 cursor-pointer"
                         >
                             <List className="w-4 h-4" />{' '}
-                            {language === 'vi' ? 'Về Quản lý' : 'Back to Contracts'}
+                            {returnToPath === '/approvals'
+                                ? (language === 'vi' ? 'Về Duyệt đơn giá' : 'Back to Approvals')
+                                : (language === 'vi' ? 'Về Quản lý' : 'Back to Contracts')}
                         </button>
                     </div>
                 </div>
@@ -1491,53 +1599,71 @@ export default function CreateContract() {
                 <div className="no-print space-y-5 max-w-7xl mx-auto">
                     <div className="flex flex-wrap justify-between items-end gap-4">
                         <div>
-                            <div className="flex items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5">
+                            <div className="flex items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">
                                 <span
                                     onClick={() => navigate('/partners')}
                                     className="hover:text-slate-800 cursor-pointer transition-colors"
                                 >
                                     MENU
                                 </span>
-                                <ChevronLeft className="w-3 h-3 mx-1" />
+                                <ChevronRight className="w-3 h-3 mx-2" />
                                 <span className="text-sky-600">
-                                    {t('createContract.breadcrumbCreate')}
+                                    {isEditMode
+                                        ? (language === 'vi' ? 'CHỈNH SỬA HỢP ĐỒNG' : 'EDIT CONTRACT')
+                                        : t('createContract.breadcrumbCreate')}
                                 </span>
                             </div>
                             <h2 className="text-2xl font-bold text-slate-800">
-                                {t('createContract.title')}
+                                {isEditMode
+                                    ? (language === 'vi'
+                                        ? `Chỉnh sửa Hợp đồng ${formData.id}`
+                                        : `Edit Contract ${formData.id}`)
+                                    : t('createContract.title')}
                             </h2>
-                            <div className="flex items-center gap-2 text-xs font-medium text-slate-500 mt-1.5">
-                                {saveStatus === 'SAVING' && (
-                                    <span className="flex items-center gap-1 text-sky-600">
-                                        <Loader2 className="w-3 h-3 animate-spin" />{' '}
-                                        {language === 'vi'
-                                            ? 'Đang tự động lưu...'
-                                            : 'Auto-saving...'}
-                                    </span>
-                                )}
-                                {saveStatus === 'SAVED' && (
-                                    <span className="flex items-center gap-1 text-emerald-600">
-                                        <CheckCircle2 className="w-3 h-3" />{' '}
-                                        {language === 'vi' ? 'Đã lưu bản nháp' : 'Draft saved'}
-                                    </span>
-                                )}
-                                {saveStatus === 'IDLE' && (
-                                    <span>
-                                        {language === 'vi'
-                                            ? 'Tự động lưu khi bạn nhập thông tin'
-                                            : 'Auto-saves as you type'}
-                                    </span>
-                                )}
-                            </div>
+                            {!isEditMode && (
+                                <div className="flex items-center gap-2 text-xs font-medium text-slate-500 mt-1.5">
+                                    {saveStatus === 'SAVING' && (
+                                        <span className="flex items-center gap-1 text-sky-600">
+                                            <Loader2 className="w-3 h-3 animate-spin" />{' '}
+                                            {language === 'vi'
+                                                ? 'Đang tự động lưu...'
+                                                : 'Auto-saving...'}
+                                        </span>
+                                    )}
+                                    {saveStatus === 'SAVED' && (
+                                        <span className="flex items-center gap-1 text-emerald-600">
+                                            <CheckCircle2 className="w-3 h-3" />{' '}
+                                            {language === 'vi' ? 'Đã lưu bản nháp' : 'Draft saved'}
+                                        </span>
+                                    )}
+                                    {saveStatus === 'IDLE' && (
+                                        <span>
+                                            {language === 'vi'
+                                                ? 'Tự động lưu khi bạn nhập thông tin'
+                                                : 'Auto-saves as you type'}
+                                        </span>
+                                    )}
+                                </div>
+                            )}
                         </div>
 
-                        <button
-                            type="button"
-                            onClick={handleManualSave}
-                            className="px-4 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-2 shadow-sm transition-colors cursor-pointer"
-                        >
-                            <Save className="w-4 h-4" /> {t('createContract.saveDraftBtn')}
-                        </button>
+                        {isEditMode ? (
+                            <button
+                                type="button"
+                                onClick={() => navigate(returnToPath)}
+                                className="px-4 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-2 shadow-sm transition-colors cursor-pointer"
+                            >
+                                <X className="w-4 h-4" /> {language === 'vi' ? 'Hủy chỉnh sửa' : 'Cancel Edit'}
+                            </button>
+                        ) : (
+                            <button
+                                type="button"
+                                onClick={handleManualSave}
+                                className="px-4 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-2 shadow-sm transition-colors cursor-pointer"
+                            >
+                                <Save className="w-4 h-4" /> {t('createContract.saveDraftBtn')}
+                            </button>
+                        )}
                     </div>
 
                     {error && (
@@ -1609,8 +1735,8 @@ export default function CreateContract() {
                                         onChange={handleChange}
                                         placeholder="0977737475"
                                         className={`w-full px-3 py-2 border rounded-lg text-sm outline-none font-mono ${isPartyAPhoneInvalid || phoneHint?.field === 'partyAPhone'
-                                                ? 'border-rose-400 bg-rose-50/30 focus:border-rose-500'
-                                                : 'border-slate-300 focus:border-sky-500'
+                                            ? 'border-rose-400 bg-rose-50/30 focus:border-rose-500'
+                                            : 'border-slate-300 focus:border-sky-500'
                                             }`}
                                     />
                                     {(isPartyAPhoneInvalid || phoneHint?.field === 'partyAPhone') && (
@@ -1700,9 +1826,9 @@ export default function CreateContract() {
                                             value={formData.renterPhone}
                                             onChange={handleChange}
                                             className={`w-full px-3 py-2 border rounded-lg text-sm outline-none font-mono ${isRenterPhoneInvalid ||
-                                                    phoneHint?.field === 'renterPhone'
-                                                    ? 'border-rose-400 bg-rose-50/30 focus:border-rose-500'
-                                                    : 'border-slate-300 focus:border-sky-500'
+                                                phoneHint?.field === 'renterPhone'
+                                                ? 'border-rose-400 bg-rose-50/30 focus:border-rose-500'
+                                                : 'border-slate-300 focus:border-sky-500'
                                                 }`}
                                             placeholder="0901234567"
                                         />
@@ -1776,9 +1902,9 @@ export default function CreateContract() {
                                             value={formData.guarantorPhone}
                                             onChange={handleChange}
                                             className={`w-full px-3 py-2 border bg-white rounded-lg text-sm outline-none font-mono text-rose-700 ${isGuarantorPhoneInvalid ||
-                                                    phoneHint?.field === 'guarantorPhone'
-                                                    ? 'border-rose-400 focus:border-rose-500'
-                                                    : 'border-rose-200 focus:border-rose-500'
+                                                phoneHint?.field === 'guarantorPhone'
+                                                ? 'border-rose-400 focus:border-rose-500'
+                                                : 'border-rose-200 focus:border-rose-500'
                                                 }`}
                                             placeholder="0981234567"
                                         />
@@ -1818,8 +1944,8 @@ export default function CreateContract() {
                                             onChange={handleChange}
                                             placeholder={
                                                 language === 'vi'
-                                                    ? 'Nhập hoặc chọn biển số...'
-                                                    : 'Type or pick plate...'
+                                                    ? 'VD: 15A-456.78'
+                                                    : 'e.g. 15A-456.78'
                                             }
                                             className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm outline-none focus:border-emerald-500 font-mono uppercase bg-slate-50 focus:bg-white font-bold text-slate-800"
                                         />
@@ -1861,8 +1987,8 @@ export default function CreateContract() {
                                             min={formData.rentStartDate || undefined}
                                             onChange={handleChange}
                                             className={`w-full px-3 py-2 border rounded-lg text-sm outline-none ${!rentalSummary.isValidRange
-                                                    ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500'
-                                                    : 'border-slate-300 focus:border-emerald-500'
+                                                ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500'
+                                                : 'border-slate-300 focus:border-emerald-500'
                                                 }`}
                                         />
                                     </div>
@@ -1891,16 +2017,16 @@ export default function CreateContract() {
                                                     type="button"
                                                     onClick={() => handleSelectPresetVehicle(v)}
                                                     className={`px-2.5 py-1 rounded-md text-xs font-mono transition-colors border cursor-pointer ${isSelected
-                                                            ? 'bg-emerald-600 text-white border-emerald-600 font-bold'
-                                                            : 'bg-slate-50 hover:bg-emerald-50 text-slate-700 border-slate-200 hover:border-emerald-300'
+                                                        ? 'bg-emerald-600 text-white border-emerald-600 font-bold'
+                                                        : 'bg-slate-50 hover:bg-emerald-50 text-slate-700 border-slate-200 hover:border-emerald-300'
                                                         }`}
                                                 >
                                                     {v.plate}
                                                     {v.model && (
                                                         <span
                                                             className={`font-sans ml-1 ${isSelected
-                                                                    ? 'text-emerald-100'
-                                                                    : 'text-slate-400'
+                                                                ? 'text-emerald-100'
+                                                                : 'text-slate-400'
                                                                 }`}
                                                         >
                                                             - {v.model}
@@ -1980,7 +2106,7 @@ export default function CreateContract() {
                                     </div>
                                 </div>
 
-                                {hasCustomPriceDiff && (
+                                {!isEditMode && hasCustomPriceDiff && (
                                     <div className="mt-4 p-3.5 rounded-lg bg-amber-50 border border-amber-200 space-y-2">
                                         <div className="flex items-start gap-2 text-xs text-amber-800 font-medium">
                                             <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -2004,40 +2130,27 @@ export default function CreateContract() {
                                     </div>
                                 )}
 
-                                {(rentalSummary.days > 0 || rentalSummary.deposit > 0) && (
-                                    <div className="mt-4 pt-3.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs">
-                                        <div className="flex items-center gap-4 text-slate-600">
-                                            {rentalSummary.days > 0 && (
-                                                <span>
-                                                    Thời lượng:{' '}
-                                                    <strong className="text-slate-800">
-                                                        {rentalSummary.days} ngày
-                                                    </strong>{' '}
-                                                    ({rentalSummary.hours} giờ)
-                                                </span>
-                                            )}
-                                            {rentalSummary.totalRental > 0 && (
-                                                <span>
-                                                    Tiền thuê xe:{' '}
-                                                    <strong className="text-emerald-700">
-                                                        {rentalSummary.totalRental.toLocaleString(
-                                                            'vi-VN'
-                                                        )}{' '}
-                                                        VNĐ
-                                                    </strong>
-                                                </span>
-                                            )}
-                                        </div>
-                                        {rentalSummary.grandTotal > 0 && (
-                                            <div className="text-slate-700">
-                                                Tổng thu (gồm cọc):{' '}
-                                                <strong className="text-sm text-slate-900 font-mono">
-                                                    {rentalSummary.grandTotal.toLocaleString(
+                                {(rentalSummary.days > 0 || rentalSummary.totalRental > 0) && (
+                                    <div className="mt-4 pt-3.5 border-t border-slate-100 flex flex-wrap items-center gap-4 text-xs text-slate-600">
+                                        {rentalSummary.days > 0 && (
+                                            <span>
+                                                Thời lượng:{' '}
+                                                <strong className="text-slate-800">
+                                                    {rentalSummary.days} ngày
+                                                </strong>{' '}
+                                                ({rentalSummary.hours} giờ)
+                                            </span>
+                                        )}
+                                        {rentalSummary.totalRental > 0 && (
+                                            <span>
+                                                Tiền thuê xe:{' '}
+                                                <strong className="text-emerald-700">
+                                                    {rentalSummary.totalRental.toLocaleString(
                                                         'vi-VN'
                                                     )}{' '}
                                                     VNĐ
                                                 </strong>
-                                            </div>
+                                            </span>
                                         )}
                                     </div>
                                 )}
@@ -2078,8 +2191,8 @@ export default function CreateContract() {
                                                 value={formData.taxCode}
                                                 onChange={handleChange}
                                                 className={`w-full px-3 py-2 border rounded-lg text-sm outline-none font-mono ${isTaxCodeInvalid
-                                                        ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500'
-                                                        : 'border-amber-300 bg-amber-50/30 focus:border-amber-500'
+                                                    ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500'
+                                                    : 'border-amber-300 bg-amber-50/30 focus:border-amber-500'
                                                     }`}
                                                 placeholder="0101234567"
                                             />
@@ -2145,8 +2258,8 @@ export default function CreateContract() {
                                             value={formData.cccdNumber}
                                             onChange={handleChange}
                                             className={`w-full px-3 py-2 border rounded-lg text-sm outline-none font-mono ${isCccdInvalid
-                                                    ? 'border-rose-400 bg-rose-50/30 focus:border-rose-500'
-                                                    : 'border-slate-300 focus:border-indigo-500'
+                                                ? 'border-rose-400 bg-rose-50/30 focus:border-rose-500'
+                                                : 'border-slate-300 focus:border-indigo-500'
                                                 }`}
                                             placeholder="048200012345"
                                         />
@@ -2202,16 +2315,19 @@ export default function CreateContract() {
                         </div>
                     </div>
 
-                    <div className="sticky bottom-0 z-30 -mx-6 -mb-6 mt-6 bg-white/95 backdrop-blur-md border-t border-slate-200 px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-[0_-4px_12px_rgba(15,23,42,0.04)]">
-                        <p className="text-xs text-slate-500 font-medium max-w-md">
-                            {t('createContract.previewNote')}
-                        </p>
+                    <div className="mt-6 bg-white rounded-xl border border-slate-200 px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+                        <div className="flex items-start gap-2.5 max-w-2xl">
+                            <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+                            <p className="text-xs leading-relaxed text-slate-600 font-medium">
+                                {t('createContract.previewNote')}
+                            </p>
+                        </div>
                         <button
                             type="button"
                             onClick={() => {
                                 if (validateForm()) setIsContractModalOpen(true);
                             }}
-                            className="px-6 py-2.5 bg-slate-800 hover:bg-slate-900 text-white text-sm font-bold rounded-xl flex items-center gap-2 transition-colors shadow-sm cursor-pointer"
+                            className="shrink-0 px-6 py-2.5 bg-slate-800 hover:bg-slate-900 text-white text-sm font-bold rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm cursor-pointer"
                         >
                             <FileText className="w-4 h-4" /> {t('createContract.viewSignBtn')}
                         </button>
@@ -2289,6 +2405,7 @@ export default function CreateContract() {
                             ) : (
                                 <>
                                     <button
+                                        type="button"
                                         onClick={handleDownloadPDF}
                                         className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold rounded-lg flex items-center gap-2 border border-slate-200 transition-colors cursor-pointer"
                                     >
@@ -2296,7 +2413,15 @@ export default function CreateContract() {
                                         {t('createContract.printA4')}
                                     </button>
                                     <div className="flex gap-3">
-                                        {!signatureData ? (
+                                        {isSuccess ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => setIsContractModalOpen(false)}
+                                                className="px-6 py-2.5 bg-slate-800 hover:bg-slate-900 text-white text-sm font-bold rounded-lg flex items-center gap-2 cursor-pointer"
+                                            >
+                                                {language === 'vi' ? 'Đóng' : 'Close'}
+                                            </button>
+                                        ) : !signatureData ? (
                                             <>
                                                 <button
                                                     onClick={() => setIsSigning(true)}
@@ -2311,7 +2436,9 @@ export default function CreateContract() {
                                                     className="px-6 py-2.5 bg-[#0EA5E9] text-white hover:bg-sky-600 text-sm font-bold rounded-lg flex items-center gap-2 shadow-md cursor-pointer"
                                                 >
                                                     <CheckCircle2 className="w-4 h-4" />{' '}
-                                                    {t('createContract.paperContractBtn')}
+                                                    {isEditMode
+                                                        ? (language === 'vi' ? 'Lưu thay đổi Hợp đồng' : 'Save Contract Changes')
+                                                        : t('createContract.paperContractBtn')}
                                                 </button>
                                             </>
                                         ) : (
@@ -2327,7 +2454,9 @@ export default function CreateContract() {
                                                 )}
                                                 {isSaving
                                                     ? t('createContract.saving')
-                                                    : t('createContract.confirmSignSubmit')}
+                                                    : isEditMode
+                                                        ? (language === 'vi' ? 'Lưu thay đổi Hợp đồng' : 'Save Contract Changes')
+                                                        : t('createContract.confirmSignSubmit')}
                                             </button>
                                         )}
                                     </div>

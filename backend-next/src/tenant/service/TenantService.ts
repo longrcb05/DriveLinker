@@ -161,7 +161,7 @@ export class TenantService {
   }
 
   /**
-   * Tạo tài khoản nhân sự mới cho công ty (ADMIN / STAFF).
+   * Tạo tài khoản nhân sự mới cho công ty (ADMIN / MANAGER / STAFF).
    */
   static async createUser(
     organizationId: number,
@@ -173,7 +173,8 @@ export class TenantService {
       phone?: string;
       email?: string;
       role?: string;
-    }
+    },
+    actorRole?: string
   ) {
     const username = (data.username || '').trim();
     if (!/^[a-zA-Z0-9_.-]{3,50}$/.test(username)) {
@@ -192,8 +193,25 @@ export class TenantService {
       throw new Error('Số điện thoại phải gồm 10 chữ số và bắt đầu bằng số 0.');
     }
 
-    const targetRoleName = data.role === 'ADMIN' ? 'ADMIN' : 'STAFF';
-    const role = await prisma.role.findUnique({ where: { name: targetRoleName } });
+    const rawTargetRole = String(data.role || 'STAFF').toUpperCase();
+    const isActorManager = actorRole === 'MANAGER' || actorRole === 'TENANT_MANAGER';
+    let targetRoleName: 'MANAGER' | 'STAFF' = 'STAFF';
+    if (rawTargetRole === 'ADMIN' || rawTargetRole === 'TENANT_ADMIN') {
+      throw new Error(
+        isActorManager
+          ? 'Tài khoản Manage không có quyền tạo tài khoản Admin.'
+          : 'Mỗi công ty chỉ được phép có 1 tài khoản Admin duy nhất.'
+      );
+    } else if (rawTargetRole === 'MANAGER' || rawTargetRole === 'TENANT_MANAGER' || rawTargetRole === 'MANAGE') {
+      targetRoleName = 'MANAGER';
+    }
+
+    let role = await prisma.role.findUnique({ where: { name: targetRoleName } });
+    if (!role && targetRoleName === 'MANAGER') {
+      role = await prisma.role.create({
+        data: { name: 'MANAGER' },
+      });
+    }
     if (!role) {
       throw new Error(`Không tìm thấy vai trò ${targetRoleName} trong hệ thống.`);
     }
@@ -250,12 +268,14 @@ export class TenantService {
 
   /**
    * Khóa / mở khóa hoặc đổi role / reset mật khẩu nhân sự.
+   * Quy tắc bảo vệ: Tài khoản Manage (MANAGER) KHÔNG ĐƯỢC PHÉP khóa hoặc chỉnh sửa tài khoản Admin.
    */
   static async updateUserStatus(
     organizationId: number,
     actorUserId: number,
     targetUserId: number,
-    data: { status?: string; role?: string; newPassword?: string }
+    data: { status?: string; role?: string; newPassword?: string },
+    actorRole?: string
   ) {
     const target = await prisma.user.findFirst({
       where: { id: targetUserId, organizationId },
@@ -270,6 +290,12 @@ export class TenantService {
       throw new Error('Không thể tự khóa tài khoản của chính mình.');
     }
 
+    const isActorManager = actorRole === 'MANAGER' || actorRole === 'TENANT_MANAGER';
+    const isTargetAdmin = target.role?.name === 'ADMIN' || target.role?.name === 'TENANT_ADMIN';
+    if (isActorManager && isTargetAdmin) {
+      throw new Error('Tài khoản Manage không có quyền khóa hoặc chỉnh sửa tài khoản Admin.');
+    }
+
     const updateData: any = {};
     if (data.status) {
       if (data.status !== 'ACTIVE' && data.status !== 'LOCKED') {
@@ -279,7 +305,16 @@ export class TenantService {
     }
 
     if (data.role) {
-      const roleName = data.role === 'ADMIN' ? 'ADMIN' : 'STAFF';
+      const rawRole = String(data.role).toUpperCase();
+      const roleName =
+        rawRole === 'ADMIN' || rawRole === 'TENANT_ADMIN'
+          ? 'ADMIN'
+          : rawRole === 'MANAGER' || rawRole === 'TENANT_MANAGER' || rawRole === 'MANAGE'
+            ? 'MANAGER'
+            : 'STAFF';
+      if (isActorManager && roleName === 'ADMIN') {
+        throw new Error('Tài khoản Manage không có quyền nâng vai trò lên Admin.');
+      }
       const roleObj = await prisma.role.findUnique({ where: { name: roleName } });
       if (roleObj) updateData.roleId = roleObj.id;
     }

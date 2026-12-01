@@ -648,10 +648,10 @@ export default function FleetManagement() {
       {/* 1. HEADER & ACTIONS */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5">
-            <span className="hover:text-slate-800 cursor-pointer">{t('overview.breadcrumbHome')}</span>
-            <ChevronRight className="w-3 h-3 mx-1.5 text-slate-400" />
-            <span className="text-sky-600 font-extrabold">{t('nav.fleet')}</span>
+          <div className="flex items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">
+            <span>{t('common.menu')}</span>
+            <ChevronRight className="w-3 h-3 mx-2" />
+            <span className="text-sky-600">{t('nav.fleet')}</span>
           </div>
           <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2.5">
             <Truck className="w-7 h-7 text-sky-600" />
