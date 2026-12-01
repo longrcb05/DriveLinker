@@ -24,7 +24,7 @@ export default function DashboardLayout() {
   const [tenantCode, setTenantCode] = useState(localStorage.getItem('tenantCode') || 'CTA2026');
   const [tenantName, setTenantName] = useState(localStorage.getItem('tenantName') || 'DriveLinker');
   const [isCompanyDropdownOpen, setIsCompanyDropdownOpen] = useState(false);
-  const isAdminImpersonating = localStorage.getItem('isAdminImpersonating') === 'true';
+  const isAdminImpersonating = localStorage.getItem('isAdminImpersonating') === 'true' && userRole === 'SUPER_ADMIN_VIEW';
   const [syncState, setSyncState] = useState<'IDLE' | 'STAGED' | 'SYNCING'>('IDLE');
 
   /**

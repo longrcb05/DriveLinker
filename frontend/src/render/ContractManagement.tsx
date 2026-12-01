@@ -144,6 +144,33 @@ export default function ContractManagement() {
       };
     }
 
+    if (contract.status === 'CANCELLED') {
+      return {
+        status: 'CANCELLED',
+        badge: 'Đã hủy',
+        badgeClass: 'bg-slate-100 text-slate-500 border-slate-300',
+        remainingText: 'Hợp đồng đã hủy',
+      };
+    }
+
+    if (contract.status === 'DRAFT') {
+      return {
+        status: 'DRAFT',
+        badge: 'Chờ xác nhận (DRAFT)',
+        badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
+        remainingText: 'Chưa bàn giao xe',
+      };
+    }
+
+    if (contract.status === 'CONFIRMED') {
+      return {
+        status: 'CONFIRMED',
+        badge: 'Đã duyệt (Chờ bàn giao)',
+        badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
+        remainingText: 'Chờ bàn giao xe',
+      };
+    }
+
     const endDateStr = contract.rentEndDate || contract.contractData?.rentEndDate;
     if (!endDateStr) {
       return {
@@ -259,6 +286,20 @@ export default function ContractManagement() {
       const updated = drafts.filter((d) => d.id !== id);
       localStorage.setItem('sys_contract_drafts', JSON.stringify(updated));
       setDrafts(updated);
+    }
+  };
+
+  const handleActivateContract = async (contract: any) => {
+    if (!contract?.backendId) return;
+    try {
+      if (contract.status === 'DRAFT') {
+        await contractService.confirm(contract.backendId);
+      }
+      await contractService.handover(contract.backendId);
+      await loadData();
+      alert(`Đã bàn giao xe và kích hoạt hợp đồng ${contract.id} sang ACTIVE.`);
+    } catch (err: any) {
+      alert(err?.response?.data?.message || err?.message || 'Không thể bàn giao kích hoạt hợp đồng.');
     }
   };
 
@@ -918,14 +959,25 @@ export default function ContractManagement() {
                                     <Edit3 className="w-3.5 h-3.5" /> Sửa
                                   </button>
 
-                                  <button
-                                    onClick={() => setRecallingContract(item)}
-                                    className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-bold rounded flex items-center gap-1 transition cursor-pointer"
-                                    title="Quy trình thu hồi phương tiện 3 giai đoạn"
-                                  >
-                                    <RotateCcw className="w-3.5 h-3.5" />
-                                    {t('contracts.recallBtn')}
-                                  </button>
+                                  {item.status === 'DRAFT' || item.status === 'CONFIRMED' ? (
+                                    <button
+                                      onClick={() => handleActivateContract(item)}
+                                      className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold rounded flex items-center gap-1 transition cursor-pointer"
+                                      title="Xác nhận & bàn giao xe để chuyển hợp đồng sang ACTIVE"
+                                    >
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      Bàn giao xe
+                                    </button>
+                                  ) : item.status !== 'CANCELLED' ? (
+                                    <button
+                                      onClick={() => setRecallingContract(item)}
+                                      className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-bold rounded flex items-center gap-1 transition cursor-pointer"
+                                      title="Quy trình thu hồi phương tiện 3 giai đoạn"
+                                    >
+                                      <RotateCcw className="w-3.5 h-3.5" />
+                                      {t('contracts.recallBtn')}
+                                    </button>
+                                  ) : null}
 
                                   {item.hasPendingRequest ? (
                                     <span className="flex items-center gap-1 text-[10px] font-bold text-amber-500 bg-amber-50 px-2 py-1.5 rounded border border-amber-100">
