@@ -333,6 +333,9 @@ export default function AdminTenantList() {
     remainingDueDate: string;
     contractImage: string;
     notes: string;
+    adminGmail: string;
+    adminUsername: string;
+    adminPassword: string;
   }>({
     name: '',
     code: '',
@@ -347,7 +350,10 @@ export default function AdminTenantList() {
     paidAmount: String(getTierPlanPrice('PRO', 'PKG_6M')),
     remainingDueDate: addDaysISO(new Date().toISOString().split('T')[0], 14),
     contractImage: '',
-    notes: ''
+    notes: '',
+    adminGmail: '',
+    adminUsername: '',
+    adminPassword: ''
   });
 
   const adminName = sessionStorage.getItem('sys_core_admin_name') || 'Nguyễn Nhật Long';
@@ -746,7 +752,10 @@ export default function AdminTenantList() {
       paidAmount: String(getTierPlanPrice('PRO', 'PKG_6M')),
       remainingDueDate: addDaysISO(todayStr, 14),
       contractImage: '',
-      notes: ''
+      notes: '',
+      adminGmail: '',
+      adminUsername: '',
+      adminPassword: ''
     });
     setIsFormModalOpen(true);
   };
@@ -778,7 +787,10 @@ export default function AdminTenantList() {
       paidAmount: String(currentPaid),
       remainingDueDate: tenant.remainingDueDate || addDaysISO(todayStr, 14),
       contractImage: '',
-      notes: tenant.notes || ''
+      notes: tenant.notes || '',
+      adminGmail: '',
+      adminUsername: '',
+      adminPassword: ''
     });
     setIsFormModalOpen(true);
   };
@@ -832,6 +844,9 @@ export default function AdminTenantList() {
     const cleanOwner = formValues.ownerName.trim();
     const cleanPhone = formValues.phone.replace(/\D/g, '');
     const cleanAddress = formValues.address.trim();
+    const cleanAdminGmail = formValues.adminGmail.trim().toLowerCase();
+    const cleanAdminUsername = formValues.adminUsername.trim().toLowerCase();
+    const cleanAdminPassword = formValues.adminPassword;
 
     if (cleanName.length < 2) {
       setFormError(
@@ -1021,6 +1036,32 @@ export default function AdminTenantList() {
         `Cập nhật doanh nghiệp: ${cleanName} • Mã: ${cleanCode} • Hạng ${tierOpt.label} (${pkgCfg.label}) • Đã thu ${rawPaidNum.toLocaleString('vi-VN')} ₫ / ${pkgPrice.toLocaleString('vi-VN')} ₫`
       );
     } else {
+      // Kiểm tra thông tin tài khoản Admin cấp cho công ty mới
+      if (!cleanAdminGmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanAdminGmail)) {
+        setFormError(
+          adminLang === 'en'
+            ? 'Please enter a valid Gmail address for the company Admin account.'
+            : 'Vui lòng nhập Gmail hợp lệ cho tài khoản Admin của công ty.'
+        );
+        return;
+      }
+      if (!/^[a-zA-Z0-9_.-]{3,50}$/.test(cleanAdminUsername)) {
+        setFormError(
+          adminLang === 'en'
+            ? 'Admin username must be 3–50 characters (letters, numbers, ., _, -).'
+            : 'Tên đăng nhập Admin phải từ 3–50 ký tự (chữ, số, ., _, -).'
+        );
+        return;
+      }
+      if (!cleanAdminPassword || cleanAdminPassword.length < 6) {
+        setFormError(
+          adminLang === 'en'
+            ? 'Admin password must be at least 6 characters.'
+            : 'Mật khẩu tài khoản Admin phải có tối thiểu 6 ký tự.'
+        );
+        return;
+      }
+
       const newId = `COMPANY_${Date.now()}`;
       const initialEvidence: ContractEvidenceItem = {
         id: `ev-${Date.now()}`,
@@ -1041,7 +1082,7 @@ export default function AdminTenantList() {
         code: cleanCode,
         ownerName: cleanOwner,
         phone: cleanPhone,
-        email: formValues.email.trim(),
+        email: formValues.email.trim() || cleanAdminGmail,
         address: cleanAddress || tr('admin.unassigned'),
         status: 'ACTIVE',
         paidAmount: rawPaidNum,
@@ -1081,11 +1122,32 @@ export default function AdminTenantList() {
         updatedAt: nowIso
       };
 
+      // Tự động khởi tạo tài khoản Admin (TENANT_ADMIN) cho công ty mới trong sys_accounts
+      try {
+        const existingAccounts = JSON.parse(localStorage.getItem('sys_accounts') || '[]');
+        const passwordHash = btoa(unescape(encodeURIComponent(cleanAdminPassword)));
+        const adminAccount = {
+          id: `ACC-${Date.now().toString().slice(-6)}`,
+          tenantId: newId,
+          username: cleanAdminUsername,
+          fullName: cleanOwner || cleanAdminUsername,
+          email: cleanAdminGmail,
+          password: cleanAdminPassword,
+          passwordHash,
+          role: 'TENANT_ADMIN',
+          status: 'ACTIVE',
+          createdAt: new Date().toISOString().slice(0, 10)
+        };
+        localStorage.setItem('sys_accounts', JSON.stringify([adminAccount, ...existingAccounts]));
+      } catch {
+        // Bỏ qua lỗi parse localStorage nếu có
+      }
+
       persistAll([...tenants, newTenant], [newInvoice, ...currentInvoices]);
       setVehicleCountMap((prev) => ({ ...prev, [newId]: 0 }));
       logAction(
         adminLang === 'en' ? 'CREATE' : 'THÊM MỚI',
-        `Tạo doanh nghiệp: ${cleanName} • Mã: ${cleanCode} • Hạng ${tierOpt.label} (${pkgCfg.label}) • Đã thu ${rawPaidNum.toLocaleString('vi-VN')} ₫ / ${pkgPrice.toLocaleString('vi-VN')} ₫`
+        `Tạo doanh nghiệp: ${cleanName} • Mã: ${cleanCode} • Admin: ${cleanAdminUsername} (${cleanAdminGmail}) • Hạng ${tierOpt.label} (${pkgCfg.label}) • Đã thu ${rawPaidNum.toLocaleString('vi-VN')} ₫ / ${pkgPrice.toLocaleString('vi-VN')} ₫`
       );
     }
 
@@ -2578,6 +2640,85 @@ export default function AdminTenantList() {
                   className={inputClass}
                 />
               </div>
+
+              {/* Khối tạo tài khoản Admin khởi tạo cho công ty mới */}
+              {!editingTenant && (
+                <div className="p-4 rounded-xl bg-purple-50/40 border border-purple-200/80 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-bold text-slate-800">
+                        {adminLang === 'en'
+                          ? 'Company Admin Account'
+                          : 'Tài khoản Admin của công ty'}
+                      </h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        {adminLang === 'en'
+                          ? 'Automatically assigned Admin role inside the company portal.'
+                          : 'Tự động hiển thị với vai trò Admin trong mục Tài khoản & Phân quyền của doanh nghiệp.'}
+                      </p>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-md bg-purple-100 text-purple-700 text-[10px] font-bold border border-purple-200 shrink-0">
+                      Admin
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Gmail <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        placeholder="admin@gmail.com"
+                        value={formValues.adminGmail}
+                        onChange={(e) => {
+                          setFormValues((prev) => ({ ...prev, adminGmail: e.target.value }));
+                          if (formError) setFormError('');
+                        }}
+                        className={inputClass}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {adminLang === 'en' ? 'Username' : 'Tên đăng nhập'}{' '}
+                        <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="vd: admin.cty"
+                        value={formValues.adminUsername}
+                        onChange={(e) => {
+                          setFormValues((prev) => ({ ...prev, adminUsername: e.target.value }));
+                          if (formError) setFormError('');
+                        }}
+                        className={inputClass}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {adminLang === 'en' ? 'Password' : 'Mật khẩu'}{' '}
+                        <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        placeholder={adminLang === 'en' ? 'Min 6 chars' : 'Tối thiểu 6 ký tự'}
+                        value={formValues.adminPassword}
+                        onChange={(e) => {
+                          setFormValues((prev) => ({ ...prev, adminPassword: e.target.value }));
+                          if (formError) setFormError('');
+                        }}
+                        className={inputClass}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-4">
                 <div>

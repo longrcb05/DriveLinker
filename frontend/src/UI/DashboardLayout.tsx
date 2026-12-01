@@ -154,11 +154,11 @@ export default function DashboardLayout() {
   };
 
   return (
-    <div className="flex h-screen bg-[#F1F5F9] font-sans overflow-hidden relative print:bg-white">
+    <div className="flex h-screen bg-[#F1F5F9] font-sans overflow-hidden relative print:bg-white print:h-auto print:overflow-visible">
       <style>{`
         @media print {
           aside, header, .core-toolbar, .no-print { display: none !important; }
-          main { margin: 0 !important; padding: 0 !important; width: 100vw !important; height: 100vh !important; }
+          main { margin: 0 !important; padding: 0 !important; width: 100% !important; height: auto !important; overflow: visible !important; }
         }
       `}</style>
 

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --open",
+    "dev:all": "node ../scripts/run-all.js",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview"

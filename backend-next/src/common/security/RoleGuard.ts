@@ -4,6 +4,7 @@ import ApiResponse from '../response/ApiResponse';
 
 export const TENANT_ROLES = {
   ADMIN: 'ADMIN',
+  MANAGER: 'MANAGER',
   STAFF: 'STAFF',
   SUPER_ADMIN_VIEW: 'SUPER_ADMIN_VIEW',
 } as const;
@@ -59,12 +60,13 @@ export class RoleGuard {
   }
 
   /**
-   * Yêu cầu quyền Quản lý Tenant (ADMIN) và không phải phiên xem hộ.
+   * Yêu cầu quyền Quản lý Tenant (ADMIN hoặc MANAGER) và không phải phiên xem hộ.
    */
   static requireTenantAdmin(user: JwtUserPayload): void {
     this.requireWriteAccess(user);
-    if (user.role !== TENANT_ROLES.ADMIN && user.role !== 'TENANT_ADMIN') {
-      throw new AuthError('Chỉ Quản lý (ADMIN) mới có quyền thực hiện thao tác này.', 403);
+    const allowed = ['ADMIN', 'TENANT_ADMIN', 'MANAGER', 'TENANT_MANAGER'];
+    if (!allowed.includes(String(user.role || '').toUpperCase())) {
+      throw new AuthError('Chỉ Quản trị viên (Admin / Manage) mới có quyền thực hiện thao tác này.', 403);
     }
   }
 

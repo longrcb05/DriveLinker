@@ -11,6 +11,8 @@ import { useLanguage } from '../context/LanguageContext';
 import { isManagerRole } from '../utils/roleUtils';
 import contractService from '../api/contractService';
 import priceService from '../api/priceService';
+import { printContractElement } from '../utils/contractPrint';
+import LegalContractDocument from '../components/LegalContractDocument';
 
 export default function ContractManagement() {
   const { t } = useLanguage();
@@ -292,303 +294,131 @@ export default function ContractManagement() {
   };
 
   const ContractPrintDocument = ({ contract }: { contract: any }) => {
+    const activeTenantName =
+      localStorage.getItem('tenantName') || 'Công ty TNHH Vận tải & Cho thuê xe';
     const plate =
       contract.carPlate ||
       contract.vehicle?.plate ||
       contract.contractData?.carPlate ||
-      '43A-12299';
-    const partyAName =
-      contract.partyA?.name || contract.contractData?.partyAName || 'Đại lý DriveLinker';
+      '';
+    const rawPartyAName =
+      contract.partyA?.name ||
+      contract.partyA?.partyAName ||
+      contract.contractData?.partyAName ||
+      activeTenantName;
+    const partyAName = /drivelinker/i.test(rawPartyAName) ? activeTenantName : rawPartyAName;
     const partyAAddress =
       contract.partyA?.address ||
+      contract.partyA?.partyAAddress ||
       contract.contractData?.partyAAddress ||
-      '120 Hoàng Minh Thảo, Đà Nẵng';
+      '120 Hoàng Minh Thảo, Phường Hòa Khánh, TP Đà Nẵng';
     const partyAPhone =
-      contract.partyA?.phone || contract.contractData?.partyAPhone || '0977.73.74.75';
-    const partyARole = contract.partyA?.role || contract.contractData?.partyARole || '';
-    const partyARepresentative =
+      contract.partyA?.phone ||
+      contract.partyA?.partyAPhone ||
+      contract.contractData?.partyAPhone ||
+      '0977737475';
+    const partyARole =
+      contract.partyA?.role ||
+      contract.partyA?.partyARole ||
+      contract.contractData?.partyARole ||
+      'Giám đốc';
+    const rawRepresentative =
       contract.partyA?.representative ||
+      contract.partyA?.partyARepresentative ||
       contract.contractData?.partyARepresentative ||
-      'Hệ thống DriveLinker';
+      'Đại diện doanh nghiệp';
+    const partyARepresentative = /drivelinker/i.test(rawRepresentative)
+      ? 'Đại diện doanh nghiệp'
+      : rawRepresentative;
 
     const renterName =
       contract.partnerName ||
       contract.partyB?.name ||
       contract.contractData?.renterName ||
-      '---------------------';
+      '';
     const renterPhone =
       contract.partnerPhone ||
       contract.partyB?.phone ||
       contract.contractData?.renterPhone ||
-      '---------------------';
+      '';
     const renterAddress =
       contract.partyB?.address ||
       contract.contractData?.renterAddress ||
-      'Đồng Hới, Quảng Trị';
+      '';
     const renterCccd =
       contract.partyB?.cccd ||
       contract.cccdNumber ||
       contract.contractData?.cccdNumber ||
-      '---------------------';
+      '';
     const renterCccdDate =
-      contract.partyB?.cccdDate ||
-      (contract.contractData?.cccdDate
-        ? new Date(contract.contractData.cccdDate).toLocaleDateString('vi-VN')
-        : '26/10/2026');
+      contract.partyB?.cccdDate || contract.contractData?.cccdDate || '';
     const renterCccdPlace =
-      contract.partyB?.cccdPlace || contract.contractData?.cccdPlace || 'Cục QLHC';
+      contract.partyB?.cccdPlace || contract.contractData?.cccdPlace || '';
     const renterLicense =
-      contract.partyB?.licenseNumber ||
-      contract.contractData?.licenseNumber ||
-      '442836949029021';
+      contract.partyB?.licenseNumber || contract.contractData?.licenseNumber || '';
     const guarantorName =
-      contract.partyB?.guarantorName ||
-      contract.contractData?.guarantorName ||
-      'Nguyễn Văn B';
+      contract.partyB?.guarantorName || contract.contractData?.guarantorName || '';
     const guarantorRelation =
-      contract.partyB?.guarantorRelation ||
-      contract.contractData?.guarantorRelation ||
-      'Bạn đi chung xe';
+      contract.partyB?.guarantorRelation || contract.contractData?.guarantorRelation || '';
     const guarantorPhone =
-      contract.partyB?.guarantorPhone ||
-      contract.contractData?.guarantorPhone ||
-      '09123456789';
+      contract.partyB?.guarantorPhone || contract.contractData?.guarantorPhone || '';
 
-    const startDate = contract.rentStartDate
-      ? contract.rentStartDate.includes('T')
-        ? new Date(contract.rentStartDate).toLocaleString('vi-VN')
-        : contract.rentStartDate
-      : contract.contractData?.rentStartDate
-        ? new Date(contract.contractData.rentStartDate).toLocaleString('vi-VN')
-        : '13:26:00 01/11/2026';
-    const endDate = contract.rentEndDate
-      ? contract.rentEndDate.includes('T')
-        ? new Date(contract.rentEndDate).toLocaleString('vi-VN')
-        : contract.rentEndDate
-      : contract.contractData?.rentEndDate
-        ? new Date(contract.contractData.rentEndDate).toLocaleString('vi-VN')
-        : '13:26:00 02/11/2026';
-
-    const rentPrice = formatMoney(
-      contract.value ||
+    const rawRentPrice =
+      contract.price ||
       contract.rentPrice ||
       contract.contractData?.rentPrice ||
       contract.vehicle?.price ||
-      800000
-    );
-    const depositAmount = formatMoney(
-      contract.depositAmount || contract.contractData?.depositAmount || 1500000
-    );
+      contract.value ||
+      '';
+    const rawDeposit =
+      contract.depositAmount || contract.contractData?.depositAmount || '';
 
-    const hasInvoice =
+    const hasInvoice = Boolean(
       contract.hasInvoice ||
-      contract.requireInvoice ||
-      contract.contractData?.requireInvoice;
-    const taxCode = contract.taxCode || contract.contractData?.taxCode || '0101234567';
-    const companyName =
-      contract.companyName ||
-      contract.contractData?.companyName ||
-      'Công ty cổ phần vận tải ABC';
+        contract.requireInvoice ||
+        contract.contractData?.requireInvoice
+    );
+    const taxCode = contract.taxCode || contract.contractData?.taxCode || '';
+    const companyName = contract.companyName || contract.contractData?.companyName || '';
     const companyAddress =
-      contract.companyAddress ||
-      contract.contractData?.companyAddress ||
-      '115 Nguyễn Nhai, Đà Nẵng';
-    const signature = contract.signature || contract.contractData?.signatureData;
+      contract.companyAddress || contract.contractData?.companyAddress || '';
+    const signature = contract.signature || contract.contractData?.signatureData || null;
 
     return (
-      <div className="printable-contract-container text-black bg-white mx-auto">
-        <div className="a4-page page-1 relative box-border overflow-hidden">
-          <div className="watermark absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 opacity-5 pointer-events-none select-none">
-            <h1 className="text-7xl font-bold tracking-widest -rotate-45">DRIVELINKER</h1>
-          </div>
-
-          <div className="text-center mb-3">
-            <h2 className="font-bold text-[12.5pt] uppercase mb-0.5">
-              CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
-            </h2>
-            <h3 className="font-bold text-[13pt] underline decoration-solid underline-offset-4 mb-2.5">
-              Độc lập - Tự do - Hạnh phúc
-            </h3>
-            <h1 className="text-[16pt] font-bold uppercase mb-1 tracking-wide">
-              HỢP ĐỒNG THUÊ XE Ô TÔ TỰ LÁI
-            </h1>
-            <p className="text-[12pt] italic mb-2">
-              Hôm nay, ngày {contract.date || new Date().toLocaleDateString('vi-VN')}, tại văn
-              phòng hệ thống DriveLinker, chúng tôi gồm có:
-            </p>
-          </div>
-
-          <div className="mb-2.5 space-y-0.5 text-[13pt]">
-            <p className="font-bold uppercase text-[13pt] mb-0.5">BÊN CHO THUÊ XE - BÊN A:</p>
-            <p>
-              Tên tổ chức/Cá nhân: <span className="font-bold">{partyAName}</span>
-            </p>
-            <p>Địa chỉ trụ sở: {partyAAddress}</p>
-            <p>Điện thoại: {partyAPhone}</p>
-            {partyARole && (
-              <p>
-                Người đại diện: <span className="font-bold">{partyARepresentative}</span> -
-                Chức vụ: {partyARole}
-              </p>
-            )}
-          </div>
-
-          <div className="mb-2.5 space-y-0.5 text-[13pt]">
-            <p className="font-bold uppercase text-[13pt] mb-0.5">BÊN THUÊ XE - BÊN B:</p>
-            <div className="flex justify-between gap-4">
-              <p className="flex-1">
-                Ông/Bà: <span className="font-bold uppercase">{renterName}</span>
-              </p>
-              <p className="flex-1">Số điện thoại: {renterPhone}</p>
-            </div>
-            <p>Địa chỉ thường trú: {renterAddress}</p>
-            <div className="flex justify-between gap-4">
-              <p className="flex-1">
-                CCCD/CMND số: <span className="font-bold">{renterCccd}</span> - Cấp ngày:{' '}
-                {renterCccdDate}
-              </p>
-              <p className="flex-1">Nơi cấp: {renterCccdPlace}</p>
-            </div>
-            <p>Giấy phép lái xe số: {renterLicense}</p>
-            <p>
-              Người bảo lãnh / Liên hệ khẩn cấp:{' '}
-              <span className="font-bold">{guarantorName}</span> - Quan hệ:{' '}
-              {guarantorRelation} - SĐT: {guarantorPhone}
-            </p>
-          </div>
-
-          <p className="italic text-[12.5pt] mb-2">
-            Sau khi thỏa thuận, hai bên đồng ý ký kết Hợp đồng thuê xe với các điều khoản sau:
-          </p>
-
-          <div className="mb-2.5 text-[13pt] space-y-0.5">
-            <p className="font-bold uppercase text-[13pt] mb-0.5">
-              ĐIỀU 1: THÔNG TIN TÀI SẢN CHO THUÊ
-            </p>
-            <p>
-              Bên A đồng ý cho Bên B thuê 01 chiếc xe ô tô mang biển kiểm soát:{' '}
-              <span className="font-bold px-2 py-0.5 border border-black rounded inline-block text-[13.5pt]">
-                {plate}
-              </span>
-            </p>
-            <p className="text-justify leading-normal">
-              Xe được trang bị đầy đủ thiết bị an toàn và hệ thống giám sát hành trình. Bên B
-              cam kết không tự ý tháo dỡ, can thiệp vào hệ thống này trong suốt quá trình thuê xe.
-            </p>
-          </div>
-
-          <div className="mb-1.5 text-[13pt] space-y-0.5">
-            <p className="font-bold uppercase text-[13pt] mb-0.5">
-              ĐIỀU 2: THỜI GIAN VÀ GIÁ THUÊ XE
-            </p>
-            <ul className="list-disc pl-5 space-y-0.5">
-              <li>
-                Thời gian bắt đầu thuê: <span className="font-semibold">{startDate}</span>
-              </li>
-              <li>
-                Thời gian dự kiến trả xe: <span className="font-semibold">{endDate}</span>
-              </li>
-              <li>
-                Đơn giá thuê: <span className="font-bold">{rentPrice} / ngày</span>
-              </li>
-              <li>
-                Tiền đặt cọc / Tài sản thế chấp:{' '}
-                <span className="font-bold">{depositAmount}</span>. Bên A sẽ hoàn trả lại cho Bên
-                B sau khi thanh lý hợp đồng và trừ đi các khoản phí vi phạm giao thông nếu có phát
-                sinh.
-              </li>
-            </ul>
-          </div>
-        </div>
-
-        <div className="a4-page page-2 relative box-border overflow-hidden">
-          <div className="watermark absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 opacity-5 pointer-events-none select-none">
-            <h1 className="text-7xl font-bold tracking-widest -rotate-45">DRIVELINKER</h1>
-          </div>
-
-          <div className="mb-3 text-[13pt] space-y-0.5">
-            <p className="font-bold uppercase text-[13pt] mb-0.5">
-              ĐIỀU 3: QUYỀN VÀ NGHĨA VỤ CỦA CÁC BÊN
-            </p>
-            <p className="font-bold text-[13pt] mt-0.5">3.1. Nghĩa vụ của Bên A:</p>
-            <p className="pl-3">
-              - Giao xe đúng chất lượng, đúng thời gian và địa điểm đã thỏa thuận.
-            </p>
-            <p className="pl-3">
-              - Cung cấp đầy đủ giấy tờ pháp lý của xe - bản sao y có công chứng hoặc bản gốc tùy
-              thỏa thuận.
-            </p>
-
-            <p className="font-bold text-[13pt] mt-1.5">3.2. Nghĩa vụ của Bên B:</p>
-            <p className="pl-3">- Thanh toán đầy đủ tiền thuê xe và tiền cọc cho Bên A.</p>
-            <p className="pl-3">
-              - Tự chịu trách nhiệm dân sự, hình sự và chi phí phạt nguội về các vi phạm giao
-              thông phát sinh trong thời gian thuê.
-            </p>
-            <p className="pl-3">
-              - Không sử dụng xe vào mục đích cầm cố, thế chấp, chạy xe công nghệ hoặc hành vi vi
-              phạm pháp luật.
-            </p>
-          </div>
-
-          <div className="mb-3 text-[13pt] space-y-0.5">
-            <p className="font-bold uppercase text-[13pt] mb-0.5">
-              ĐIỀU 4: THÔNG TIN XUẤT HÓA ĐƠN VAT
-            </p>
-            {hasInvoice ? (
-              <>
-                <p>Bên A thực hiện xuất hóa đơn GTGT cho Bên B theo thông tin sau:</p>
-                <p className="pl-3">
-                  - Tên đơn vị: <span className="font-bold">{companyName}</span>
-                </p>
-                <p className="pl-3">
-                  - Mã số thuế: <span className="font-bold">{taxCode}</span>
-                </p>
-                <p className="pl-3">- Địa chỉ: {companyAddress}</p>
-              </>
-            ) : (
-              <p className="text-justify leading-normal">
-                Hợp đồng này không yêu cầu xuất hóa đơn GTGT. Nếu Bên B có nhu cầu xuất hóa đơn
-                phát sinh sau thời điểm ký kết, Bên B phải thông báo cho Bên A trước khi bàn giao
-                xe và thanh toán bổ sung thuế GTGT theo quy định của pháp luật.
-              </p>
-            )}
-          </div>
-
-          <div className="mb-4 text-[13pt] space-y-0.5">
-            <p className="font-bold uppercase text-[13pt] mb-0.5">ĐIỀU 5: CAM KẾT CHUNG</p>
-            <p className="text-justify leading-normal">
-              Hai bên cam kết thực hiện đúng các điều khoản trong hợp đồng. Hợp đồng được lập thành
-              02 bản, mỗi bên giữ 01 bản có giá trị pháp lý như nhau và có hiệu lực kể từ ngày
-              ký.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 text-center mt-5 text-[13pt]">
-            <div>
-              <p className="font-bold uppercase mb-0.5 text-[13pt]">ĐẠI DIỆN BÊN A</p>
-              <p className="italic text-[11.5pt] mb-14">Ký, ghi rõ họ tên</p>
-              <p className="font-bold uppercase text-[13pt]">{partyARepresentative}</p>
-            </div>
-            <div>
-              <p className="font-bold uppercase mb-0.5 text-[13pt]">ĐẠI DIỆN BÊN B</p>
-              <p className="italic text-[11.5pt] mb-1">Ký, ghi rõ họ tên</p>
-              <div className="h-14 flex items-center justify-center mb-1">
-                {signature ? (
-                  <img
-                    src={signature}
-                    alt="Chữ ký bên B"
-                    className="max-h-full mix-blend-multiply object-contain"
-                  />
-                ) : (
-                  <span className="text-xs text-gray-400 italic">[Đã ký điện tử]</span>
-                )}
-              </div>
-              <p className="font-bold uppercase text-[13pt]">{renterName}</p>
-            </div>
-          </div>
-        </div>
-      </div>
+      <LegalContractDocument
+        data={{
+          contractCode: contract.id,
+          signedDateText: contract.date || undefined,
+          partyAName,
+          partyAAddress,
+          partyAPhone,
+          partyARepresentative,
+          partyARole,
+          renterName,
+          renterPhone,
+          renterAddress,
+          cccdNumber: renterCccd,
+          cccdDate: renterCccdDate,
+          cccdPlace: renterCccdPlace,
+          licenseNumber: renterLicense,
+          guarantorName,
+          guarantorRelation,
+          guarantorPhone,
+          carPlate: plate,
+          vehicleModel: contract.vehicle?.model || contract.vehicleModel || undefined,
+          rentStartDate: contract.rentStartDate || contract.contractData?.rentStartDate,
+          rentEndDate: contract.rentEndDate || contract.contractData?.rentEndDate,
+          rentalDays: contract.rentalDays || undefined,
+          rentPrice: rawRentPrice,
+          totalRental: contract.totalRentalAmount || undefined,
+          depositAmount: rawDeposit,
+          requireInvoice: hasInvoice,
+          companyName,
+          taxCode,
+          companyAddress,
+          signatureData: signature
+        }}
+      />
     );
   };
 
@@ -906,17 +736,19 @@ export default function ContractManagement() {
                                     {t('contracts.viewPdf')}
                                   </button>
 
-                                  <button
-                                    onClick={() =>
-                                      navigate('/create-contract', {
-                                        state: { editContractId: item.id }
-                                      })
-                                    }
-                                    className="px-2.5 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-600 text-xs font-bold rounded flex items-center gap-1 transition cursor-pointer"
-                                    title="Chỉnh sửa thông tin hợp đồng"
-                                  >
-                                    <Edit3 className="w-3.5 h-3.5" /> Sửa
-                                  </button>
+                                  {isManager && (
+                                    <button
+                                      onClick={() =>
+                                        navigate('/create-contract', {
+                                          state: { editContractId: item.id, editContract: item }
+                                        })
+                                      }
+                                      className="px-2.5 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-600 text-xs font-bold rounded flex items-center gap-1 transition cursor-pointer"
+                                      title="Chỉnh sửa thông tin hợp đồng (Chỉ Admin & Manage)"
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5" /> Sửa
+                                    </button>
+                                  )}
 
                                   <button
                                     onClick={() => setRecallingContract(item)}
@@ -932,12 +764,38 @@ export default function ContractManagement() {
                                       <ShieldAlert className="w-3.5 h-3.5" /> Chờ duyệt sửa
                                     </span>
                                   ) : (
-                                    <button
-                                      onClick={() => setRequestContractId(item.id)}
-                                      className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 border border-indigo-200 text-xs font-bold rounded flex items-center gap-1 transition cursor-pointer"
-                                    >
-                                      <Edit3 className="w-3 h-3" /> Sửa giá
-                                    </button>
+                                    <>
+                                      {item.lastApprovalStatus === 'APPROVED' && (
+                                        <span
+                                          className="flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1.5 rounded border border-emerald-200"
+                                          title={
+                                            item.lastApprovalNote
+                                              ? `Đã duyệt: ${item.lastApprovalNote}`
+                                              : 'Quản lý đã duyệt cập nhật, sẵn sàng xuất hợp đồng cho khách'
+                                          }
+                                        >
+                                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Đã duyệt sửa
+                                        </span>
+                                      )}
+                                      {item.lastApprovalStatus === 'REJECTED' && (
+                                        <span
+                                          className="flex items-center gap-1 text-[10px] font-bold text-rose-600 bg-rose-50 px-2 py-1.5 rounded border border-rose-200"
+                                          title={
+                                            item.lastApprovalNote
+                                              ? `Từ chối: ${item.lastApprovalNote}`
+                                              : 'Yêu cầu chỉnh sửa đã bị từ chối'
+                                          }
+                                        >
+                                          <AlertTriangle className="w-3.5 h-3.5 text-rose-500" /> Bị từ chối
+                                        </span>
+                                      )}
+                                      <button
+                                        onClick={() => setRequestContractId(item.id)}
+                                        className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 border border-indigo-200 text-xs font-bold rounded flex items-center gap-1 transition cursor-pointer"
+                                      >
+                                        <Edit3 className="w-3 h-3" /> Sửa giá
+                                      </button>
+                                    </>
                                   )}
                                 </>
                               )}
@@ -1005,7 +863,15 @@ export default function ContractManagement() {
             </div>
             <div className="flex items-center gap-4">
               <button
-                onClick={() => window.print()}
+                type="button"
+                onClick={() => {
+                  const targetEl = document.getElementById('printable-pdf-area');
+                  const safeName = String(viewingContract?.partnerName || 'KhachHang').trim().replace(/\s+/g, '_');
+                  const pdfTitle = `HopDong_${viewingContract.id}_${safeName}`;
+                  if (!printContractElement(targetEl, pdfTitle)) {
+                    window.print();
+                  }
+                }}
                 className="px-3 py-1.5 text-white/90 hover:text-white hover:bg-white/10 rounded flex items-center gap-2 text-sm font-bold cursor-pointer"
               >
                 <Printer className="w-4 h-4" />

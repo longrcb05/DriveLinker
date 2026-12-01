@@ -22,6 +22,7 @@ export class AlertDetailResponse {
   resolutionStatus: string;
   resolvedBy: number | null;
   resolutionNote: string | null;
+  evidenceImageUrl?: string | null;
   occurredAt: Date;
   receivedAt: Date;
   resolvedAt: Date | null;
@@ -45,6 +46,7 @@ export class AlertDetailResponse {
     this.resolutionStatus = alert.resolutionStatus;
     this.resolvedBy = alert.resolvedBy;
     this.resolutionNote = alert.resolutionNote;
+    this.evidenceImageUrl = alert.evidenceImageUrl || null;
     this.occurredAt = alert.occurredAt;
     this.receivedAt = alert.receivedAt;
     this.resolvedAt = alert.resolvedAt;

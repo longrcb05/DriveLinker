@@ -9,6 +9,8 @@ export interface AlertRequest {
   drowsinessScore?: number;
   latitude?: number;
   longitude?: number;
+  reason?: string;
+  folder?: string;
   occurredAt: string | Date;
 }
 
