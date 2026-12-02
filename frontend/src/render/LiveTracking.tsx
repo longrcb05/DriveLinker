@@ -741,6 +741,48 @@ export default function LiveTracking() {
     return lastSeen;
   };
 
+  const formatEmergencyViolationLabel = (rawText?: string) => {
+    const raw = (rawText || '').trim();
+    if (!raw) return 'Phát hiện dấu hiệu nguy hiểm cần kiểm tra ngay';
+
+    const durMatch = raw.match(/\(([^)]*\d+[^)]*s[^)]*)\)/i);
+    const durSuffix = durMatch ? ` (${durMatch[1].trim()})` : '';
+    const upper = raw
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/gi, 'd')
+      .toUpperCase();
+
+    if (upper.includes('GUC DAU') && (upper.includes('NHAM MAT') || upper.includes('NGU'))) {
+      return `Gục đầu nhắm mắt nguy hiểm${durSuffix}`;
+    }
+    if (upper.includes('NGU GAT') || upper.includes('MICROSLEEP') || upper === 'DROWSINESS' || upper === 'DROWSY') {
+      return `Phát hiện ngủ gật nguy hiểm${durSuffix}`;
+    }
+    if (upper.includes('GUC DAU') || upper.includes('HEAD_DROP') || upper.includes('HEAD DROP')) {
+      return `Phát hiện gục đầu nguy hiểm${durSuffix}`;
+    }
+    if (upper.includes('CANH BAO CAM') || upper.includes('5 LAN VANG')) {
+      return 'Cảnh báo cam: Tích lũy 5 lần cảnh báo vàng trong 10 phút';
+    }
+    if (upper.includes('NGAP SAU')) {
+      return `Phát hiện ngáp sâu kéo dài${durSuffix}`;
+    }
+    if (upper.includes('NGAP NHE') || upper.includes('NGAP') || upper.includes('YAWN')) {
+      return `Phát hiện ngáp liên tục${durSuffix}`;
+    }
+    if (upper.includes('CHOP MAT CHAM') || upper.includes('SLOW_BLINK')) {
+      return `Phát hiện chớp mắt chậm${durSuffix}`;
+    }
+    if (upper.includes('KHONG THAY KHUON MAT') || upper.includes('NO_FACE') || upper.includes('MAT MAT')) {
+      return `Không phát hiện khuôn mặt tài xế${durSuffix}`;
+    }
+    if (upper.includes('NHAM MAT')) {
+      return `Phát hiện nhắm mắt kéo dài${durSuffix}`;
+    }
+    return raw;
+  };
+
   const formatEvidenceTypeName = (typeName: string) => {
     if (!typeName) return '';
     if (typeName.includes('Lái xe an toàn') || typeName.includes('Tỉnh táo') || typeName.includes('Bình thường')) {
@@ -798,8 +840,10 @@ export default function LiveTracking() {
   const [selectedVehicleId, setSelectedVehicleId] = useState<string>(tenantFleet[0]?.id || '');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'RED' | 'ORANGE' | 'YELLOW' | 'NORMAL'>('ALL');
-  // Trạng thái báo động còi cabin khẩn cấp (khai báo trước useEffect sử dụng)
+  // Trạng thái báo động còi cabin khẩn cấp (chỉ dùng cho thao tác của người điều hành)
   const [cabinAlarmAlert, setCabinAlarmAlert] = useState<string | null>(null);
+  // Ghi nhớ khóa cảnh báo đỏ đã được người dùng chủ động đóng để không tự bật lại sau mỗi chu kỳ polling
+  const [dismissedEmergencyKey, setDismissedEmergencyKey] = useState<string | null>(null);
 
   // Cập nhật danh sách xe khi chuyển đổi tenant
   useEffect(() => {
@@ -843,47 +887,21 @@ export default function LiveTracking() {
           ? (alertPayload as RawLiveAlert[])
           : [];
 
-        if (activeAlerts.length > 0) {
-          const activeEmergency = activeAlerts.find(
-            (a) => a.severityLevel === 'CRITICAL' && a.resolutionStatus === 'NEW'
-          );
-          if (activeEmergency) {
-            const emPlate =
-              activeEmergency.vehicle?.licensePlate ||
-              activeEmergency.licensePlate ||
-              activeEmergency.vehiclePlate ||
-              'Xe giám sát';
-            const emTypeLabel =
-              activeEmergency.alertType === 'DROWSINESS'
-                ? 'Phát hiện ngủ gật nguy hiểm'
-                : activeEmergency.alertType === 'YAWN'
-                  ? 'Phát hiện ngáp sâu liên tục'
-                  : activeEmergency.alertType || 'Cảnh báo an toàn khẩn cấp';
-            setCabinAlarmAlert((prev) =>
-              prev && prev.includes(t('tracking.alarmSent'))
-                ? prev
-                : `Cảnh báo khẩn cấp xe ${emPlate}: ${emTypeLabel}`
-            );
-          }
-        }
-
-        // Gom mức cảnh báo cao nhất đang mở theo từng biển số xe từ Backend DB
-        const severityRank: Record<string, number> = { WARNING: 1, DANGER: 2, CRITICAL: 3, HIGH: 3, MEDIUM: 2, LOW: 1 };
-        const alertByPlate = new Map<string, { status: LiveVehicle['status']; occurredMs: number; rank: number; list: RawLiveAlert[] }>();
+        // Gom trạng thái cảnh báo MỚI NHẤT theo từng biển số xe từ Backend DB (không để cảnh báo cũ ghi đè trạng thái mới)
+        const alertByPlate = new Map<string, { status: LiveVehicle['status']; occurredMs: number; list: RawLiveAlert[] }>();
 
         for (const a of activeAlerts) {
           const plate = a.vehicle?.licensePlate || a.licensePlate || a.vehiclePlate || '';
           const key = normalizeKey(plate);
           if (!key) continue;
           const sev = String(a.severityLevel || '').toUpperCase();
-          const rank = severityRank[sev] || 1;
           const status: LiveVehicle['status'] =
             sev === 'CRITICAL' || sev === 'HIGH' ? 'ALERT_RED' : sev === 'DANGER' || a.alertType === 'YAWN' ? 'ALERT_ORANGE' : 'WARNING_YELLOW';
           const occurredMs = a.occurredAt ? new Date(a.occurredAt).getTime() : Date.now();
           const existing = alertByPlate.get(key);
           const mergedList = existing ? [...existing.list, a] : [a];
-          if (!existing || rank > existing.rank || (rank === existing.rank && occurredMs > existing.occurredMs)) {
-            alertByPlate.set(key, { status, occurredMs, rank, list: mergedList });
+          if (!existing || occurredMs >= existing.occurredMs) {
+            alertByPlate.set(key, { status, occurredMs, list: mergedList });
           } else {
             existing.list = mergedList;
           }
@@ -1444,6 +1462,58 @@ export default function LiveTracking() {
     return 'SAFE';
   }, [previewEvidence, currentEvidence, aiServiceStatus, activeVehicle]);
 
+  // Thông báo đỏ khẩn cấp thời gian thực: CHỈ hiển thị khi thực sự có xe đang ở mức ĐỎ (khớp 100% với danh sách & ảnh bằng chứng)
+  const liveEmergencyBanner = useMemo(() => {
+    const redVehicles = vehicles
+      .filter((v) => v.status === 'ALERT_RED' || v.status === 'ALERT_DROWSY')
+      .sort((a, b) => (b.lastUpdatedAt || 0) - (a.lastUpdatedAt || 0));
+
+    if (redVehicles.length === 0) return null;
+
+    const target = redVehicles[0];
+    const isTargetActive = Boolean(activeVehicle && activeVehicle.id === target.id);
+    const liveReasonRaw =
+      (isTargetActive && !previewEvidence && currentEvidence?.alertLevel === 'RED' && currentEvidence.typeName) ||
+      (target.recentEvidence?.alertLevel === 'RED' && target.recentEvidence.typeName) ||
+      (aiServiceStatus?.latestAlert?.alertLevel === 'RED' &&
+      aiServiceStatus.vehiclePlate &&
+      matchesPlate(aiServiceStatus.vehiclePlate, target.plate)
+        ? aiServiceStatus.latestAlert.reason
+        : '') ||
+      target.recentEvidence?.typeName ||
+      target.statusLabel;
+
+    const evidenceId =
+      (isTargetActive && !previewEvidence && currentEvidence?.id) ||
+      target.recentEvidence?.id ||
+      'red';
+    const timeLabel =
+      (isTargetActive && !previewEvidence && currentEvidence?.time && currentEvidence.time !== '--:--:--'
+        ? currentEvidence.time
+        : target.recentEvidence?.time && target.recentEvidence.time !== '--:--:--'
+          ? target.recentEvidence.time
+          : '') || target.lastSeen;
+
+    const hasRealDriver =
+      Boolean(target.driver) &&
+      target.driver !== 'Chưa xếp tài' &&
+      target.driver !== 'Đang vận hành';
+
+    const bannerKey = `${target.plate}:${evidenceId}:${liveReasonRaw}`;
+    if (dismissedEmergencyKey === bannerKey) return null;
+
+    return {
+      key: bannerKey,
+      vehicleId: target.id,
+      plate: target.plate,
+      driverName: hasRealDriver ? target.driver : '',
+      reasonText: formatEmergencyViolationLabel(liveReasonRaw),
+      timeLabel,
+      otherRedCount: Math.max(0, redVehicles.length - 1),
+      isSelected: isTargetActive,
+    };
+  }, [vehicles, activeVehicle, previewEvidence, currentEvidence, aiServiceStatus, dismissedEmergencyKey]);
+
   // Tiêu đề hành vi vi phạm: Đồng bộ 100% với bức ảnh chụp vi phạm đang hiển thị
   const behaviorTitle = useMemo(() => {
     if (previewEvidence?.typeName) {
@@ -1758,21 +1828,53 @@ export default function LiveTracking() {
         </div>
       </div>
 
-      {/* Thông báo còi báo động cabin */}
-      {cabinAlarmAlert && (
-        <div className="mx-4 mt-3 px-4 py-2 bg-rose-600 text-white text-xs font-semibold rounded-xl shadow-sm flex items-center justify-between">
-          <div className="flex items-center gap-2">
+      {/* Thanh thông báo khẩn cấp Mức Đỏ (chỉ hiện khi thực sự có xe đang Cảnh báo đỏ) hoặc phản hồi phát còi */}
+      {(cabinAlarmAlert || liveEmergencyBanner) && (
+        <div className="mx-4 mt-3 px-4 py-2.5 bg-rose-600 text-white text-xs font-semibold rounded-xl shadow-sm flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
             <Siren className="w-4 h-4 shrink-0" />
-            <span>{cabinAlarmAlert}</span>
+            {cabinAlarmAlert ? (
+              <span className="truncate">{cabinAlarmAlert}</span>
+            ) : liveEmergencyBanner ? (
+              <span className="truncate">
+                Cảnh báo khẩn cấp xe <strong>{liveEmergencyBanner.plate}</strong>
+                {liveEmergencyBanner.driverName ? ` (${liveEmergencyBanner.driverName})` : ''}:{' '}
+                {liveEmergencyBanner.reasonText}
+                {liveEmergencyBanner.timeLabel ? ` · ${liveEmergencyBanner.timeLabel}` : ''}
+                {liveEmergencyBanner.otherRedCount > 0
+                  ? ` (+${liveEmergencyBanner.otherRedCount} xe khác)`
+                  : ''}
+              </span>
+            ) : null}
           </div>
-          <button
-            type="button"
-            onClick={() => setCabinAlarmAlert(null)}
-            className="p-1 hover:bg-rose-700 rounded-md cursor-pointer"
-            aria-label="Đóng thông báo"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!cabinAlarmAlert && liveEmergencyBanner && !liveEmergencyBanner.isSelected && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedVehicleId(liveEmergencyBanner.vehicleId);
+                  setPreviewEvidence(null);
+                }}
+                className="px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 text-white text-[11px] font-semibold cursor-pointer transition-colors"
+              >
+                Xem xe
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (cabinAlarmAlert) {
+                  setCabinAlarmAlert(null);
+                } else if (liveEmergencyBanner) {
+                  setDismissedEmergencyKey(liveEmergencyBanner.key);
+                }
+              }}
+              className="p-1 hover:bg-rose-700 rounded-md cursor-pointer"
+              aria-label="Đóng thông báo"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
