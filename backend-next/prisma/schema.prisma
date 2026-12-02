@@ -70,8 +70,8 @@ model User {
 model Customer {
   id             Int          @id @default(autoincrement()) @map("customerid")
   fullName       String       @map("fullname") @db.VarChar(100)
-  phone          String       @unique @map("phone") @db.VarChar(20)
-  idCardNumber   String       @unique @map("idcardnumber") @db.VarChar(20)
+  phone          String       @map("phone") @db.VarChar(20)
+  idCardNumber   String       @map("idcardnumber") @db.VarChar(20)
   drivingLicense String?      @map("drivinglicense") @db.VarChar(50)
   address        String?      @map("address") @db.VarChar(255)
   organizationId Int          @map("organizationid")
@@ -80,6 +80,8 @@ model Customer {
   organization    Organization     @relation(fields: [organizationId], references: [id])
   rentalContracts RentalContract[]
 
+  @@unique([organizationId, phone])
+  @@unique([organizationId, idCardNumber])
   @@map("customers")
 }
 

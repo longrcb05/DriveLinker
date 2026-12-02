@@ -1,12 +1,14 @@
 import { NextRequest } from 'next/server';
 import bcrypt from 'bcryptjs';
 import prisma from '@/lib/prisma';
+import { AuthError } from './RoleGuard';
 
 export interface AuthenticatedDeviceContext {
   deviceId: number;
   deviceCode: string;
   organizationId: number;
   vehicleId: number;
+  licensePlate?: string;
 }
 
 /**
@@ -17,20 +19,37 @@ export class DeviceAuthenticationFilter {
   // Cache xác thực thiết bị trong 60s để tránh chạy lại Prisma + bcrypt (~200-500ms) trên mỗi nhịp AI/ảnh
   private static authCache = new Map<string, { ctx: AuthenticatedDeviceContext; expiresAt: number }>();
   private static readonly AUTH_CACHE_TTL_MS = 60_000;
+  private static readonly MAX_CACHE_ENTRIES = 500;
+
+  static invalidateCache(deviceCode?: string): void {
+    if (!deviceCode) {
+      this.authCache.clear();
+      return;
+    }
+    const prefix = `${deviceCode}::`;
+    for (const key of Array.from(this.authCache.keys())) {
+      if (key.startsWith(prefix)) {
+        this.authCache.delete(key);
+      }
+    }
+  }
 
   static async authenticate(request: NextRequest): Promise<AuthenticatedDeviceContext> {
-    const deviceCode =
+    const deviceCode = (
       request.headers.get('x-device-code') ||
       request.headers.get('X-Device-Code') ||
-      'PI-001';
-    const deviceToken =
+      ''
+    ).trim();
+    const deviceToken = (
       request.headers.get('x-device-token') ||
       request.headers.get('X-Device-Token') ||
       request.headers.get('x-api-key') ||
-      request.headers.get('X-Api-Key');
+      request.headers.get('X-Api-Key') ||
+      ''
+    ).trim();
 
     if (!deviceCode || !deviceToken) {
-      throw new Error('Thiếu Header X-Device-Code hoặc X-Device-Token');
+      throw new AuthError('Thiếu Header X-Device-Code hoặc X-Device-Token', 401);
     }
 
     const cacheKey = `${deviceCode}::${deviceToken}`;
@@ -42,57 +61,44 @@ export class DeviceAuthenticationFilter {
     const envIotSecret = (process.env.IOT_API_KEY || process.env.DEVICE_TOKEN || '').trim();
     const matchesEnvSecret = Boolean(envIotSecret && deviceToken === envIotSecret);
 
-    try {
-      const device = await prisma.device.findUnique({
-        where: { deviceCode },
-        include: {
-          vehicle: true,
-          organization: true,
-        },
-      });
+    const device = await prisma.device.findUnique({
+      where: { deviceCode },
+      include: {
+        vehicle: true,
+        organization: true,
+      },
+    });
 
-      if (device && device.status === 'ACTIVE') {
-        const isMatch = matchesEnvSecret || (await bcrypt.compare(deviceToken, device.secretHash));
-        if (isMatch && device.vehicleId && device.organizationId) {
-          const ctx: AuthenticatedDeviceContext = {
-            deviceId: device.id,
-            deviceCode: device.deviceCode,
-            organizationId: device.organizationId,
-            vehicleId: device.vehicleId,
-          };
-          this.authCache.set(cacheKey, { ctx, expiresAt: Date.now() + this.AUTH_CACHE_TTL_MS });
-          return ctx;
-        }
-      }
-    } catch (dbError: any) {
-      console.warn('[DeviceAuth] Không thể kết nối cơ sở dữ liệu hoặc đang ở chế độ dev độc lập:', dbError.message);
+    if (!device) {
+      throw new AuthError('Thiết bị IoT không tồn tại trên hệ thống.', 401);
     }
 
-    // Chấp nhận khóa IOT_API_KEY / DEVICE_TOKEN cấu hình chuẩn trên môi trường Cloud (Render <-> Hugging Face)
-    if (matchesEnvSecret) {
-      const ctx: AuthenticatedDeviceContext = {
-        deviceId: 1,
-        deviceCode,
-        organizationId: 1,
-        vehicleId: 1,
-      };
-      this.authCache.set(cacheKey, { ctx, expiresAt: Date.now() + this.AUTH_CACHE_TTL_MS });
-      return ctx;
+    if (device.status !== 'ACTIVE') {
+      throw new AuthError('Thiết bị IoT đã bị vô hiệu hóa hoặc đang bảo trì.', 403);
     }
 
-    // Fallback cho môi trường Edge IoT Dev / Demo (Mã mặc định PI-001, token 123456)
-    if (deviceCode === 'PI-001' && deviceToken === '123456') {
-      const ctx: AuthenticatedDeviceContext = {
-        deviceId: 1,
-        deviceCode: 'PI-001',
-        organizationId: 1,
-        vehicleId: 1,
-      };
-      this.authCache.set(cacheKey, { ctx, expiresAt: Date.now() + this.AUTH_CACHE_TTL_MS });
-      return ctx;
+    if (!device.vehicleId || !device.organizationId) {
+      throw new AuthError('Thiết bị IoT chưa được gán vào xe hoặc doanh nghiệp.', 403);
     }
 
-    throw new Error('Thiết bị không tồn tại hoặc xác thực không thành công');
+    const isMatch = matchesEnvSecret || (await bcrypt.compare(deviceToken, device.secretHash));
+    if (!isMatch) {
+      throw new AuthError('Xác thực thiết bị IoT không thành công (sai Token).', 401);
+    }
+
+    const ctx: AuthenticatedDeviceContext = {
+      deviceId: device.id,
+      deviceCode: device.deviceCode,
+      organizationId: device.organizationId,
+      vehicleId: device.vehicleId,
+      licensePlate: device.vehicle?.licensePlate,
+    };
+
+    if (this.authCache.size >= this.MAX_CACHE_ENTRIES) {
+      this.authCache.clear();
+    }
+    this.authCache.set(cacheKey, { ctx, expiresAt: Date.now() + this.AUTH_CACHE_TTL_MS });
+    return ctx;
   }
 }
 

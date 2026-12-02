@@ -3,7 +3,7 @@ import { RentalContractRequest } from '@/rental/dto/RentalContractRequest';
 import { RentalContractResponse } from '@/rental/dto/RentalContractResponse';
 import { ContractStatus } from '@/rental/enums/ContractStatus';
 import { MonitoringStatus } from '@/monitoring/enums/MonitoringStatus';
-import { ConflictError } from '@/common/errors/ApiErrorHandler';
+import { ConflictError, AppError } from '@/common/errors/ApiErrorHandler';
 
 /**
  * Service chứa logic nghiệp vụ về hợp đồng (tạo, duyệt, bàn giao, trả xe, tra cứu).
@@ -16,7 +16,8 @@ export class RentalContractService {
    */
   public static async createContract(
     request: RentalContractRequest,
-    staffId: number
+    staffId: number,
+    organizationId?: number
   ): Promise<RentalContractResponse> {
     const startDate = new Date(request.startTime);
     const endDate = new Date(request.endTime);
@@ -43,7 +44,12 @@ export class RentalContractService {
       include: { organization: true },
     });
     if (!staff) {
-      throw new Error('Không tìm thấy thông tin nhân viên lập hợp đồng.');
+      throw new AppError('Không tìm thấy thông tin nhân viên lập hợp đồng.', 404);
+    }
+
+    const effectiveOrgId = organizationId ?? staff.organizationId;
+    if (staff.organizationId !== effectiveOrgId) {
+      throw new AppError('Nhân viên không thuộc doanh nghiệp hiện tại.', 403);
     }
 
     const customer = await prisma.customer.findUnique({
@@ -51,7 +57,7 @@ export class RentalContractService {
       include: { organization: true },
     });
     if (!customer) {
-      throw new Error('Không tìm thấy khách hàng.');
+      throw new AppError('Không tìm thấy khách hàng.', 404);
     }
 
     const vehicle = await prisma.vehicle.findUnique({
@@ -59,20 +65,20 @@ export class RentalContractService {
       include: { organization: true },
     });
     if (!vehicle) {
-      throw new Error('Không tìm thấy phương tiện.');
+      throw new AppError('Không tìm thấy phương tiện.', 404);
     }
 
     // Kiểm tra cô lập dữ liệu (Multi-tenant Data Isolation)
-    if (customer.organizationId !== staff.organizationId) {
-      throw new Error('Khách hàng không thuộc quyền quản lý của doanh nghiệp bạn.');
+    if (customer.organizationId !== effectiveOrgId) {
+      throw new AppError('Khách hàng không thuộc quyền quản lý của doanh nghiệp bạn.', 403);
     }
 
-    if (vehicle.organizationId !== staff.organizationId) {
-      throw new Error('Phương tiện không thuộc quyền quản lý của doanh nghiệp bạn.');
+    if (vehicle.organizationId !== effectiveOrgId) {
+      throw new AppError('Phương tiện không thuộc quyền quản lý của doanh nghiệp bạn.', 403);
     }
 
-    if (vehicle.status !== 'AVAILABLE') {
-      throw new Error('Phương tiện không sẵn sàng cho thuê.');
+    if (vehicle.status !== 'AVAILABLE' && vehicle.status !== 'RESERVED') {
+      throw new ConflictError('Phương tiện không sẵn sàng cho thuê.');
     }
 
     const overlappingContracts = await prisma.rentalContract.findMany({
@@ -85,7 +91,7 @@ export class RentalContractService {
     });
 
     if (overlappingContracts.length > 0) {
-      throw new Error('Phương tiện này đang có hợp đồng ACTIVE/CONFIRMED trùng khoảng thời gian.');
+      throw new ConflictError('Phương tiện này đang có hợp đồng ACTIVE/CONFIRMED trùng khoảng thời gian.');
     }
 
     const savedContract = await prisma.rentalContract.create({
@@ -93,7 +99,7 @@ export class RentalContractService {
         customerId: customer.id,
         vehicleId: vehicle.id,
         createdByStaffId: staff.id,
-        organizationId: staff.organizationId,
+        organizationId: effectiveOrgId,
         startTime: startDate,
         endTime: endDate,
         status: ContractStatus.DRAFT,
@@ -283,25 +289,49 @@ export class RentalContractService {
    * Quản lý xác nhận hợp đồng (DRAFT -> CONFIRMED)
    */
   public static async confirmContract(contractId: number, organizationId: number): Promise<void> {
-    const contract = await prisma.rentalContract.findFirst({
-      where: { id: contractId, organizationId },
+    await prisma.$transaction(async (tx) => {
+      const contract = await tx.rentalContract.findFirst({
+        where: { id: contractId, organizationId },
+        include: { vehicle: true },
+      });
+
+      if (!contract) {
+        throw new AppError('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.', 404);
+      }
+
+      if (contract.status !== ContractStatus.DRAFT) {
+        throw new ConflictError('Chỉ có thể xác nhận hợp đồng ở trạng thái DRAFT.');
+      }
+
+      const overlapping = await tx.rentalContract.findFirst({
+        where: {
+          id: { not: contractId },
+          vehicleId: contract.vehicleId,
+          status: { in: [ContractStatus.ACTIVE, ContractStatus.CONFIRMED] },
+          startTime: { lt: contract.endTime },
+          endTime: { gt: contract.startTime },
+        },
+        select: { id: true },
+      });
+      if (overlapping) {
+        throw new ConflictError('Phương tiện đã có hợp đồng ACTIVE/CONFIRMED trùng khoảng thời gian.');
+      }
+
+      const res = await tx.rentalContract.updateMany({
+        where: { id: contractId, organizationId, status: ContractStatus.DRAFT },
+        data: { status: ContractStatus.CONFIRMED },
+      });
+      if (res.count === 0) {
+        throw new ConflictError('Hợp đồng vừa được xác nhận hoặc thay đổi bởi người khác.');
+      }
+
+      if (contract.vehicle.status === 'AVAILABLE') {
+        await tx.vehicle.updateMany({
+          where: { id: contract.vehicleId, status: 'AVAILABLE' },
+          data: { status: 'RESERVED' },
+        });
+      }
     });
-
-    if (!contract) {
-      throw new Error('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.');
-    }
-
-    if (contract.status !== ContractStatus.DRAFT) {
-      throw new ConflictError('Chỉ có thể xác nhận hợp đồng ở trạng thái DRAFT.');
-    }
-
-    const res = await prisma.rentalContract.updateMany({
-      where: { id: contractId, organizationId, status: ContractStatus.DRAFT },
-      data: { status: ContractStatus.CONFIRMED },
-    });
-    if (res.count === 0) {
-      throw new ConflictError('Hợp đồng vừa được xác nhận hoặc thay đổi bởi người khác.');
-    }
   }
 
   /**
@@ -314,7 +344,7 @@ export class RentalContractService {
     });
 
     if (!contract) {
-      throw new Error('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.');
+      throw new AppError('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.', 404);
     }
 
     if (contract.status !== ContractStatus.CONFIRMED) {
@@ -322,12 +352,12 @@ export class RentalContractService {
     }
 
     const vehicle = contract.vehicle;
-    if (vehicle.status !== 'AVAILABLE') {
+    if (vehicle.status !== 'AVAILABLE' && vehicle.status !== 'RESERVED') {
       throw new ConflictError('Phương tiện không sẵn sàng.');
     }
 
     // Cập nhật nguyên tử trạng thái hợp đồng & xe chống race condition khi 2 người bàn giao cùng lúc
-    await prisma.$transaction(async (tx: { rentalContract: { updateMany: (arg0: { where: { id: number; organizationId: number; status: ContractStatus; }; data: { status: ContractStatus; }; }) => any; }; vehicle: { updateMany: (arg0: { where: { id: any; status: string; }; data: { status: string; }; }) => any; }; monitoringSession: { create: (arg0: { data: { contractId: any; vehicleId: any; startedAt: Date; status: MonitoringStatus; }; }) => any; }; }) => {
+    await prisma.$transaction(async (tx) => {
       const claimContract = await tx.rentalContract.updateMany({
         where: { id: contractId, organizationId, status: ContractStatus.CONFIRMED },
         data: { status: ContractStatus.ACTIVE },
@@ -337,7 +367,7 @@ export class RentalContractService {
       }
 
       const claimVehicle = await tx.vehicle.updateMany({
-        where: { id: vehicle.id, status: 'AVAILABLE' },
+        where: { id: vehicle.id, status: { in: ['AVAILABLE', 'RESERVED'] } },
         data: { status: 'RENTED' },
       });
       if (claimVehicle.count === 0) {
@@ -365,45 +395,39 @@ export class RentalContractService {
     });
 
     if (!contract) {
-      throw new Error('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.');
+      throw new AppError('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.', 404);
     }
 
     if (contract.status !== ContractStatus.ACTIVE) {
-      throw new Error('Hợp đồng chưa bàn giao (không ACTIVE) hoặc đã kết thúc.');
+      throw new ConflictError('Hợp đồng chưa bàn giao (không ACTIVE) hoặc đã kết thúc.');
     }
 
     const vehicle = contract.vehicle;
-
-    const activeSession = await prisma.monitoringSession.findFirst({
-      where: {
-        contractId: contract.id,
-        status: MonitoringStatus.ACTIVE,
-      },
-    });
-
-    if (!activeSession) {
-      throw new Error('Không tìm thấy phiên giám sát ACTIVE cho hợp đồng này.');
-    }
-
     const now = new Date();
 
-    // Đóng hợp đồng & giải phóng xe & đóng phiên giám sát theo Transaction
-    await prisma.$transaction(async (tx: { rentalContract: { update: (arg0: { where: { id: any; }; data: { status: ContractStatus; actualReturnTime: Date; }; }) => any; }; vehicle: { update: (arg0: { where: { id: any; }; data: { status: string; }; }) => any; }; monitoringSession: { update: (arg0: { where: { id: any; }; data: { status: MonitoringStatus; endedAt: Date; }; }) => any; }; }) => {
-      await tx.rentalContract.update({
-        where: { id: contract.id },
+    // Đóng hợp đồng & giải phóng xe & đóng mọi phiên giám sát ACTIVE theo Transaction
+    await prisma.$transaction(async (tx) => {
+      const claimed = await tx.rentalContract.updateMany({
+        where: { id: contract.id, organizationId, status: ContractStatus.ACTIVE },
         data: {
           status: ContractStatus.COMPLETED,
           actualReturnTime: now,
         },
       });
+      if (claimed.count === 0) {
+        throw new ConflictError('Hợp đồng vừa được trả xe hoặc thay đổi bởi người khác.');
+      }
 
       await tx.vehicle.update({
         where: { id: vehicle.id },
         data: { status: 'AVAILABLE' },
       });
 
-      await tx.monitoringSession.update({
-        where: { id: activeSession.id },
+      await tx.monitoringSession.updateMany({
+        where: {
+          contractId: contract.id,
+          status: MonitoringStatus.ACTIVE,
+        },
         data: {
           status: MonitoringStatus.CLOSED,
           endedAt: now,
@@ -416,21 +440,47 @@ export class RentalContractService {
    * Hủy hợp đồng (DRAFT | CONFIRMED -> CANCELLED)
    */
   public static async cancelContract(contractId: number, organizationId: number): Promise<void> {
-    const contract = await prisma.rentalContract.findFirst({
-      where: { id: contractId, organizationId },
-    });
+    await prisma.$transaction(async (tx) => {
+      const contract = await tx.rentalContract.findFirst({
+        where: { id: contractId, organizationId },
+        include: { vehicle: true },
+      });
 
-    if (!contract) {
-      throw new Error('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.');
-    }
+      if (!contract) {
+        throw new AppError('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.', 404);
+      }
 
-    if (contract.status !== ContractStatus.DRAFT && contract.status !== ContractStatus.CONFIRMED) {
-      throw new Error('Chỉ có thể hủy hợp đồng ở trạng thái DRAFT hoặc CONFIRMED.');
-    }
+      if (contract.status !== ContractStatus.DRAFT && contract.status !== ContractStatus.CONFIRMED) {
+        throw new ConflictError('Chỉ có thể hủy hợp đồng ở trạng thái DRAFT hoặc CONFIRMED.');
+      }
 
-    await prisma.rentalContract.update({
-      where: { id: contractId },
-      data: { status: ContractStatus.CANCELLED },
+      const claimed = await tx.rentalContract.updateMany({
+        where: {
+          id: contractId,
+          organizationId,
+          status: { in: [ContractStatus.DRAFT, ContractStatus.CONFIRMED] },
+        },
+        data: { status: ContractStatus.CANCELLED },
+      });
+      if (claimed.count === 0) {
+        throw new ConflictError('Hợp đồng vừa thay đổi trạng thái.');
+      }
+
+      if (contract.vehicle.status === 'RESERVED') {
+        const anotherConfirmed = await tx.rentalContract.findFirst({
+          where: {
+            vehicleId: contract.vehicleId,
+            status: ContractStatus.CONFIRMED,
+          },
+          select: { id: true },
+        });
+        if (!anotherConfirmed) {
+          await tx.vehicle.updateMany({
+            where: { id: contract.vehicleId, status: 'RESERVED' },
+            data: { status: 'AVAILABLE' },
+          });
+        }
+      }
     });
   }
 
@@ -447,25 +497,28 @@ export class RentalContractService {
     });
 
     if (!contract) {
-      throw new Error('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.');
+      throw new AppError('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.', 404);
     }
 
     if (contract.status !== ContractStatus.ACTIVE) {
-      throw new Error('Chỉ có thể yêu cầu thu hồi đối với hợp đồng đang ACTIVE.');
+      throw new ConflictError('Chỉ có thể yêu cầu thu hồi đối với hợp đồng đang ACTIVE.');
     }
 
     if (contract.recallStatus !== 'NONE') {
-      throw new Error('Hợp đồng này đã được đưa vào quy trình thu hồi trước đó.');
+      throw new ConflictError('Hợp đồng này đã được đưa vào quy trình thu hồi trước đó.');
     }
 
-    await prisma.rentalContract.update({
-      where: { id: contractId },
+    const res = await prisma.rentalContract.updateMany({
+      where: { id: contractId, organizationId, status: ContractStatus.ACTIVE, recallStatus: 'NONE' },
       data: {
         recallStatus: 'PENDING_RECALL',
         recallNote: note?.trim() || null,
         recalledAt: new Date(),
       },
     });
+    if (res.count === 0) {
+      throw new ConflictError('Hợp đồng vừa thay đổi trạng thái thu hồi.');
+    }
   }
 
   /**
@@ -480,21 +533,33 @@ export class RentalContractService {
     });
 
     if (!contract) {
-      throw new Error('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.');
+      throw new AppError('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.', 404);
+    }
+
+    if (contract.status !== ContractStatus.ACTIVE) {
+      throw new ConflictError('Chỉ có thể nhận xe thu hồi đối với hợp đồng đang ACTIVE.');
     }
 
     if (contract.recallStatus !== 'PENDING_RECALL') {
-      throw new Error('Hợp đồng phải ở bước PENDING_RECALL mới có thể xác nhận nhận xe.');
+      throw new ConflictError('Hợp đồng phải ở bước PENDING_RECALL mới có thể xác nhận nhận xe.');
     }
 
-    await prisma.$transaction(async (tx: { rentalContract: { update: (arg0: { where: { id: number; }; data: { recallStatus: string; receivedAt: Date; }; }) => any; }; vehicle: { update: (arg0: { where: { id: any; }; data: { status: string; }; }) => any; }; }) => {
-      await tx.rentalContract.update({
-        where: { id: contractId },
+    await prisma.$transaction(async (tx) => {
+      const res = await tx.rentalContract.updateMany({
+        where: {
+          id: contractId,
+          organizationId,
+          status: ContractStatus.ACTIVE,
+          recallStatus: 'PENDING_RECALL',
+        },
         data: {
           recallStatus: 'RECEIVED',
           receivedAt: new Date(),
         },
       });
+      if (res.count === 0) {
+        throw new ConflictError('Trạng thái thu hồi vừa thay đổi bởi người khác.');
+      }
 
       await tx.vehicle.update({
         where: { id: contract.vehicleId },
@@ -512,23 +577,31 @@ export class RentalContractService {
     });
 
     if (!contract) {
-      throw new Error('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.');
+      throw new AppError('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.', 404);
     }
 
-    if (contract.recallStatus !== 'RECEIVED') {
-      throw new Error('Hợp đồng phải ở bước RECEIVED mới có thể hoàn tất thu hồi.');
+    if (contract.status !== ContractStatus.ACTIVE || contract.recallStatus !== 'RECEIVED') {
+      throw new ConflictError('Hợp đồng phải đang ACTIVE và ở bước RECEIVED mới có thể hoàn tất thu hồi.');
     }
 
     const now = new Date();
-    await prisma.$transaction(async (tx: { rentalContract: { update: (arg0: { where: { id: number; }; data: { recallStatus: string; status: ContractStatus; actualReturnTime: Date; }; }) => any; }; monitoringSession: { updateMany: (arg0: { where: { contractId: any; status: MonitoringStatus; }; data: { status: MonitoringStatus; endedAt: Date; }; }) => any; }; }) => {
-      await tx.rentalContract.update({
-        where: { id: contractId },
+    await prisma.$transaction(async (tx) => {
+      const res = await tx.rentalContract.updateMany({
+        where: {
+          id: contractId,
+          organizationId,
+          status: ContractStatus.ACTIVE,
+          recallStatus: 'RECEIVED',
+        },
         data: {
           recallStatus: 'COMPLETED',
           status: ContractStatus.COMPLETED,
           actualReturnTime: now,
         },
       });
+      if (res.count === 0) {
+        throw new ConflictError('Hợp đồng vừa được hoàn tất hoặc thay đổi bởi người khác.');
+      }
 
       await tx.monitoringSession.updateMany({
         where: {

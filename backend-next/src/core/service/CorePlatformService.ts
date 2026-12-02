@@ -1,10 +1,13 @@
 import prisma from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
 import { ConflictError } from '@/common/errors/ApiErrorHandler';
+import { DeviceAuthenticationFilter } from '@/common/security/DeviceAuthenticationFilter';
 
 const VALID_CORE_ROLES = ['SUPER_ADMIN', 'SUPPORT_ADMIN', 'BILLING_ADMIN'];
 const VALID_PLANS = ['TRIAL_14D', 'STARTER', 'PRO', 'ENTERPRISE'];
 const VALID_INVENTORY_STATUSES = ['IN_STOCK', 'INSTALLING', 'IN_USE', 'FAULTY', 'WARRANTY'];
+const VALID_DEVICE_STATUSES = ['ACTIVE', 'LOCKED', 'INACTIVE', 'MAINTENANCE'];
+const VALID_TENANT_STATUSES = ['ACTIVE', 'LOCKED', 'SUSPENDED', 'TRIAL'];
 
 export class CorePlatformService {
   // ========================
@@ -13,6 +16,7 @@ export class CorePlatformService {
   static async getCoreAccounts() {
     const list = await prisma.coreAdmin.findMany({
       orderBy: { createdAt: 'desc' },
+      take: 200,
     });
     return list.map((a) => ({
       id: a.id,
@@ -138,6 +142,7 @@ export class CorePlatformService {
         linkHistories: { orderBy: { createdAt: 'desc' }, take: 5 },
       },
       orderBy: { createdAt: 'desc' },
+      take: 200,
     });
 
     return devices.map((d) => ({
@@ -235,6 +240,9 @@ export class CorePlatformService {
     if (data.inventoryStatus && !VALID_INVENTORY_STATUSES.includes(data.inventoryStatus)) {
       throw new Error('Trạng thái kho thiết bị không hợp lệ.');
     }
+    if (data.status && !VALID_DEVICE_STATUSES.includes(data.status)) {
+      throw new Error('Trạng thái hoạt động thiết bị không hợp lệ.');
+    }
 
     const updated = await prisma.device.update({
       where: { id: deviceId },
@@ -245,6 +253,7 @@ export class CorePlatformService {
         serialNumber: data.serialNumber?.trim(),
       },
     });
+    DeviceAuthenticationFilter.invalidateCache(updated.deviceCode);
     return updated;
   }
 
@@ -269,7 +278,7 @@ export class CorePlatformService {
 
     // Tháo thiết bị về kho khi không chỉ định cả xe lẫn doanh nghiệp
     if (!hasVehicleTarget && !hasOrgTarget) {
-      return await prisma.$transaction(async (tx) => {
+      const unlinked = await prisma.$transaction(async (tx) => {
         const updated = await tx.device.update({
           where: { id: deviceId },
           data: { vehicleId: null, organizationId: null, inventoryStatus: 'IN_STOCK' },
@@ -286,6 +295,12 @@ export class CorePlatformService {
         });
         return updated;
       });
+      DeviceAuthenticationFilter.invalidateCache(device.deviceCode);
+      return unlinked;
+    }
+
+    if (device.inventoryStatus === 'FAULTY' || device.status !== 'ACTIVE') {
+      throw new ConflictError('Không thể gắn thiết bị đang lỗi (FAULTY) hoặc không ở trạng thái ACTIVE.');
     }
 
     // Xác định doanh nghiệp mục tiêu (nếu có)
@@ -322,7 +337,20 @@ export class CorePlatformService {
       throw new Error('Không xác định được doanh nghiệp nhận thiết bị.');
     }
 
-    return await prisma.$transaction(async (tx) => {
+    if (vehicle) {
+      const conflictingDevice = await prisma.device.findFirst({
+        where: {
+          vehicleId: vehicle.id,
+          id: { not: deviceId },
+        },
+        select: { deviceCode: true },
+      });
+      if (conflictingDevice) {
+        throw new ConflictError(`Xe ${vehicle.licensePlate} đã được gắn thiết bị ${conflictingDevice.deviceCode}. Vui lòng tháo thiết bị cũ trước.`);
+      }
+    }
+
+    const linkedResult = await prisma.$transaction(async (tx) => {
       const updated = await tx.device.update({
         where: { id: deviceId },
         data: {
@@ -347,6 +375,8 @@ export class CorePlatformService {
       });
       return updated;
     });
+    DeviceAuthenticationFilter.invalidateCache(device.deviceCode);
+    return linkedResult;
   }
 
   // ========================
@@ -370,6 +400,10 @@ export class CorePlatformService {
   ) {
     const org = await prisma.organization.findUnique({ where: { id: tenantId } });
     if (!org) throw new Error('Không tìm thấy doanh nghiệp.');
+
+    if (data.status && !VALID_TENANT_STATUSES.includes(data.status)) {
+      throw new Error('Trạng thái doanh nghiệp không hợp lệ (ACTIVE, LOCKED, SUSPENDED, TRIAL).');
+    }
 
     const normalizedPlan = data.plan
       ? String(data.plan).trim().toUpperCase() === 'BASIC'
@@ -550,16 +584,19 @@ export class CorePlatformService {
     const paidVal = Number(data.paidAmount ?? 0);
     const isPaid =
       data.status === 'PAID' || (Number.isFinite(paidVal) && paidVal >= data.amount && data.amount > 0);
-    const parsedDue = new Date(data.dueDate);
-    const validDue = Number.isNaN(parsedDue.getTime())
-      ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
-      : parsedDue;
+    const parsedDue = data.dueDate ? new Date(data.dueDate) : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    if (Number.isNaN(parsedDue.getTime())) {
+      throw new Error('Ngày đến hạn hóa đơn (dueDate) không hợp lệ.');
+    }
 
     const normalizedPlan = data.plan
       ? String(data.plan).trim().toUpperCase() === 'BASIC'
         ? 'STARTER'
         : String(data.plan).trim().toUpperCase()
       : org.plan;
+    if (data.plan && !VALID_PLANS.includes(normalizedPlan)) {
+      throw new Error('Gói SaaS trên hóa đơn không hợp lệ.');
+    }
 
     const created = await prisma.billingInvoice.create({
       data: {
@@ -569,8 +606,8 @@ export class CorePlatformService {
         vehicleCount: org._count.vehicles,
         amount: data.amount,
         status: isPaid ? 'PAID' : 'PENDING',
-        billingPeriod: data.billingPeriod || `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
-        dueDate: validDue,
+        billingPeriod: data.billingPeriod?.trim() || `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
+        dueDate: parsedDue,
         paidAt: isPaid ? new Date() : null,
       },
     });
@@ -622,6 +659,9 @@ export class CorePlatformService {
     }
     if (invoice.status === 'PAID') {
       throw new ConflictError('Hóa đơn này đã được thanh toán trước đó.');
+    }
+    if (data.amount !== undefined && data.amount < invoice.amount) {
+      throw new Error(`Số tiền thanh toán (${data.amount}) phải đủ tổng giá trị hóa đơn (${invoice.amount}).`);
     }
 
     const now = new Date();

@@ -1,15 +1,19 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
 import RoleGuard from '@/common/security/RoleGuard';
+import JwtService from '@/common/security/JwtService';
+import { handleApiError } from '@/common/errors/ApiErrorHandler';
+import { parsePositiveIntId } from '@/common/validation/InputValidator';
 import { execSync } from 'child_process';
 import os from 'os';
+import prisma from '@/lib/prisma';
 import AiLiveStateManager from '@/ai/service/AiLiveStateManager';
 
 /**
  * GET /api/ai/status
  * Kiểm tra trạng thái hoạt động thực tế của tiến trình DriverLinkerAI (Online / Offline)
  * kết hợp với bộ nhớ đệm trạng thái thời gian thực (Telemetry, Alert, Evidence)
- * để hiển thị trực tiếp và liên tục trên giao diện LiveTracking.
+ * cô lập theo doanh nghiệp của tài khoản đang đăng nhập.
  */
 const globalForAiProc = globalThis as unknown as {
   __aiOsProcessCache?: { isRunning: boolean; pid: number | null; checkedAt: number };
@@ -24,17 +28,35 @@ function getOsProcessCache() {
 
 export async function GET(request: NextRequest) {
   try {
+    const user = await RoleGuard.requireAuth(request);
+
+    const { searchParams } = new URL(request.url);
+    const requestedDeviceCode = searchParams.get('deviceCode')?.trim() || undefined;
+    const vehicleIdParam = searchParams.get('vehicleId');
+    const requestedVehicleId = vehicleIdParam ? parsePositiveIntId(vehicleIdParam) ?? undefined : undefined;
+
+    const device = await prisma.device.findFirst({
+      where: {
+        organizationId: user.organizationId,
+        ...(requestedDeviceCode ? { deviceCode: requestedDeviceCode } : {}),
+        ...(requestedVehicleId ? { vehicleId: requestedVehicleId } : {}),
+      },
+      include: {
+        vehicle: { select: { licensePlate: true } },
+      },
+      orderBy: { id: 'asc' },
+    });
+
+    const localAiDeviceCode = (process.env.LOCAL_AI_DEVICE_CODE || process.env.DEFAULT_DEVICE_CODE || 'PI-001').trim();
+    const ownsLocalAiDevice = Boolean(device && device.deviceCode === localAiDeviceCode);
+    const isCloudEnv = Boolean(process.env.VERCEL || process.env.RENDER);
+
     let isRunning = false;
     let pid: number | null = null;
 
-    const isCloudEnv = Boolean(process.env.VERCEL || process.env.RENDER);
-    // Trên môi trường Cloud bắt buộc xác thực JWT; ở local cho phép probe kiểm thử nếu không gửi Bearer
-    if (isCloudEnv || request.headers.get('authorization')) {
-      await RoleGuard.requireAuth(request);
-    }
-    if (AiLiveStateManager.isTelemetryFresh()) {
+    if (device && AiLiveStateManager.isTelemetryFresh(device.deviceCode)) {
       isRunning = true;
-    } else if (!isCloudEnv) {
+    } else if (!isCloudEnv && ownsLocalAiDevice) {
       const now = Date.now();
       const cachedOsProcessCheck = getOsProcessCache();
       if (now - cachedOsProcessCheck.checkedAt < 4000) {
@@ -56,17 +78,21 @@ export async function GET(request: NextRequest) {
               isRunning = true;
               pid = parsedPid;
             }
-          } catch (err) {
+          } catch {
             // Bỏ qua lỗi nếu kiểm tra tiến trình gặp trục trặc
           }
         } else {
           try {
-            const output = execSync(`pgrep -f "DriverLinkerAI.*main.py"`, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], timeout: 3000 }).trim();
+            const output = execSync(`pgrep -f "DriverLinkerAI.*main.py"`, {
+              encoding: 'utf8',
+              stdio: ['pipe', 'pipe', 'ignore'],
+              timeout: 3000,
+            }).trim();
             if (output) {
               isRunning = true;
               pid = parseInt(output.split('\n')[0], 10);
             }
-          } catch (err) {
+          } catch {
             // Không tìm thấy tiến trình
           }
         }
@@ -74,24 +100,21 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // Truy xuất trạng thái kết hợp từ AiLiveStateManager
-    const liveState = await AiLiveStateManager.getLiveState(isRunning, pid);
+    const liveState = await AiLiveStateManager.getLiveState(isRunning, pid, {
+      deviceCode: device?.deviceCode,
+      vehiclePlate: device?.vehicle?.licensePlate,
+      organizationId: user.organizationId,
+      allowDiskHydrate: ownsLocalAiDevice,
+    });
+
+    if (liveState.latestEvidenceUrl?.startsWith('/api/tracking/ai-evidence/file')) {
+      const evidenceToken = await JwtService.signEvidenceToken(user.organizationId);
+      const separator = liveState.latestEvidenceUrl.includes('?') ? '&' : '?';
+      liveState.latestEvidenceUrl = `${liveState.latestEvidenceUrl}${separator}token=${encodeURIComponent(evidenceToken)}`;
+    }
 
     return ApiResponse.success(liveState);
-  } catch (error: any) {
-    const authErr = RoleGuard.toErrorResponse(error);
-    if (authErr) return authErr;
-    return ApiResponse.success({
-      online: false,
-      pid: null,
-      serviceName: 'DriverLinkerAI - Edge Vision DMS',
-      deviceCode: '',
-      vehiclePlate: AiLiveStateManager.getVehiclePlate() || '',
-      latestTelemetry: null,
-      latestAlert: null,
-      latestEvidenceUrl: null,
-      error: error?.message || 'Không thể kiểm tra tiến trình AI',
-      lastSyncTime: new Date().toISOString()
-    });
+  } catch (error: unknown) {
+    return handleApiError(error, 'Không thể kiểm tra trạng thái tiến trình AI.');
   }
 }

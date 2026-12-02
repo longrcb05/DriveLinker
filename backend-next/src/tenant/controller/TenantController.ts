@@ -19,7 +19,10 @@ export class TenantController {
         return ApiResponse.error('Vui lòng nhập mã doanh nghiệp mới.', 400);
       }
 
-      const result = await TenantService.updateCompanyCode(user.organizationId, newCode, user.userId);
+      const result = await TenantService.updateCompanyCode(user.organizationId, newCode, user.userId, {
+        isImpersonating: user.isImpersonating,
+        coreAdminId: user.coreAdminId,
+      });
       return ApiResponse.success({
         message: 'Đổi mã doanh nghiệp thành công!',
         companyCode: result.companyCode,
@@ -69,7 +72,11 @@ export class TenantController {
         numericId,
         status,
         user.organizationId,
-        user.userId
+        user.userId,
+        {
+          isImpersonating: user.isImpersonating,
+          coreAdminId: user.coreAdminId,
+        }
       );
       return ApiResponse.success(result);
     } catch (error: unknown) {
@@ -138,7 +145,8 @@ export class TenantController {
         user.userId,
         body,
         user.role,
-        Boolean(user.isImpersonating)
+        Boolean(user.isImpersonating),
+        user.coreAdminId
       );
       return ApiResponse.success(created, 'Tạo tài khoản nhân sự thành công.');
     } catch (error: unknown) {
@@ -161,7 +169,8 @@ export class TenantController {
         targetUserId,
         body,
         user.role,
-        Boolean(user.isImpersonating)
+        Boolean(user.isImpersonating),
+        user.coreAdminId
       );
       return ApiResponse.success(updated, 'Cập nhật tài khoản nhân sự thành công.');
     } catch (error: unknown) {

@@ -1,6 +1,5 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
-import JwtService from '@/common/security/JwtService';
 import RoleGuard from '@/common/security/RoleGuard';
 import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import RentalContractService from '@/rental/service/RentalContractService';
@@ -16,22 +15,18 @@ export class RentalContractController {
    */
   static async createContract(request: NextRequest) {
     try {
-      const authHeader = request.headers.get('authorization');
-      const token = JwtService.getTokenFromHeader(authHeader);
-      if (!token) {
-        return ApiResponse.unauthorized('Chưa xác thực người dùng.');
-      }
-
-      const userPayload = await JwtService.extractUser(token);
-      if (!userPayload) {
-        return ApiResponse.unauthorized('Token không hợp lệ hoặc đã hết hạn.');
-      }
+      const userPayload = await RoleGuard.requireAuth(request);
+      RoleGuard.requireWriteAccess(userPayload);
 
       const body = await request.json();
-      const response = await RentalContractService.createContract(body, userPayload.userId);
+      const response = await RentalContractService.createContract(
+        body,
+        userPayload.userId,
+        userPayload.organizationId
+      );
       return ApiResponse.success(response);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi lập hợp đồng thuê xe.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi lập hợp đồng thuê xe.');
     }
   }
 
@@ -40,24 +35,15 @@ export class RentalContractController {
    */
   static async getAllContracts(request: NextRequest) {
     try {
-      const authHeader = request.headers.get('authorization');
-      const token = JwtService.getTokenFromHeader(authHeader);
-      if (!token) {
-        return ApiResponse.unauthorized('Chưa xác thực người dùng.');
-      }
-
-      const userPayload = await JwtService.extractUser(token);
-      if (!userPayload) {
-        return ApiResponse.unauthorized('Token không hợp lệ hoặc đã hết hạn.');
-      }
+      const userPayload = await RoleGuard.requireAuth(request);
 
       const { searchParams } = new URL(request.url);
       const status = searchParams.get('status') || undefined;
 
       const list = await RentalContractService.getAllContracts(userPayload.organizationId, status);
       return ApiResponse.success(list);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi lấy danh sách hợp đồng.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi lấy danh sách hợp đồng.');
     }
   }
 
@@ -66,21 +52,12 @@ export class RentalContractController {
    */
   static async getContractById(request: NextRequest, id: number) {
     try {
-      const authHeader = request.headers.get('authorization');
-      const token = JwtService.getTokenFromHeader(authHeader);
-      if (!token) {
-        return ApiResponse.unauthorized('Chưa xác thực người dùng.');
-      }
-
-      const userPayload = await JwtService.extractUser(token);
-      if (!userPayload) {
-        return ApiResponse.unauthorized('Token không hợp lệ hoặc đã hết hạn.');
-      }
+      const userPayload = await RoleGuard.requireAuth(request);
 
       const contract = await RentalContractService.getContractById(id, userPayload.organizationId);
       return ApiResponse.success(contract);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi lấy chi tiết hợp đồng.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi lấy chi tiết hợp đồng.');
     }
   }
 
@@ -155,8 +132,8 @@ export class RentalContractController {
 
       await RentalContractService.cancelContract(id, userPayload.organizationId);
       return ApiResponse.success(null, 'Đã hủy hợp đồng thành công.');
-    } catch (error: any) {
-      return RoleGuard.toErrorResponse(error) || ApiResponse.error(error.message || 'Lỗi hủy hợp đồng.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi hủy hợp đồng.');
     }
   }
 
@@ -178,8 +155,8 @@ export class RentalContractController {
 
       await RentalContractService.recallContract(id, userPayload.organizationId, note);
       return ApiResponse.success(null, 'Đã khởi tạo yêu cầu thu hồi xe (PENDING_RECALL).');
-    } catch (error: any) {
-      return RoleGuard.toErrorResponse(error) || ApiResponse.error(error.message || 'Lỗi yêu cầu thu hồi xe.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi yêu cầu thu hồi xe.');
     }
   }
 
@@ -193,8 +170,8 @@ export class RentalContractController {
 
       await RentalContractService.receiveRecalledVehicle(id, userPayload.organizationId);
       return ApiResponse.success(null, 'Đã nhận xe thu hồi về bãi (Chờ kiểm tra).');
-    } catch (error: any) {
-      return RoleGuard.toErrorResponse(error) || ApiResponse.error(error.message || 'Lỗi xác nhận nhận xe thu hồi.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi xác nhận nhận xe thu hồi.');
     }
   }
 
@@ -208,8 +185,8 @@ export class RentalContractController {
 
       await RentalContractService.completeRecall(id, userPayload.organizationId);
       return ApiResponse.success(null, 'Đã hoàn tất thu hồi và đóng hợp đồng.');
-    } catch (error: any) {
-      return RoleGuard.toErrorResponse(error) || ApiResponse.error(error.message || 'Lỗi hoàn tất thu hồi.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi hoàn tất thu hồi.');
     }
   }
 }

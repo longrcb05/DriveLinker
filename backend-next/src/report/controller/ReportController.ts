@@ -1,8 +1,8 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
-import JwtService from '@/common/security/JwtService';
+import RoleGuard from '@/common/security/RoleGuard';
+import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import ReportService from '@/report/service/ReportService';
-import prisma from '@/lib/prisma';
 
 /**
  * Controller xử lý các API báo cáo thống kê vận hành.
@@ -14,30 +14,11 @@ export class ReportController {
    */
   static async getAnalytics(request: NextRequest) {
     try {
-      const authHeader = request.headers.get('authorization');
-      const token = JwtService.getTokenFromHeader(authHeader);
-      if (!token) {
-        return ApiResponse.unauthorized('Chưa xác thực người dùng.');
-      }
-
-      const userPayload = await JwtService.extractUser(token);
-      if (!userPayload) {
-        return ApiResponse.unauthorized('Token không hợp lệ hoặc đã hết hạn.');
-      }
-
-      const currentUser = await prisma.user.findUnique({
-        where: { id: userPayload.userId },
-        include: { organization: true },
-      });
-
-      if (!currentUser) {
-        return ApiResponse.notFound('Không tìm thấy User');
-      }
-
-      const report = await ReportService.getAnalytics(currentUser.organizationId);
+      const userPayload = await RoleGuard.requireAuth(request);
+      const report = await ReportService.getAnalytics(userPayload.organizationId);
       return ApiResponse.success(report);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi lấy báo cáo phân tích.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi lấy báo cáo phân tích.');
     }
   }
 }

@@ -1,6 +1,8 @@
 import bcrypt from 'bcryptjs';
 import prisma from '@/lib/prisma';
 import JwtService from '@/common/security/JwtService';
+import { AuthError } from '@/common/security/RoleGuard';
+import { AppError } from '@/common/errors/ApiErrorHandler';
 import { LoginRequest } from '@/auth/dto/LoginRequest';
 import { AuthResponse } from '@/auth/dto/AuthResponse';
 import { UserMeResponse } from '@/auth/dto/UserMeResponse';
@@ -17,15 +19,16 @@ export interface LoginClientMeta {
 
 // Ma trận phân quyền chuẩn theo từng doanh nghiệp cho bộ tài khoản demo
 // (owner.an chỉ được phép truy cập CTA2026 & CTB2026, tuyệt đối KHÔNG được vào CTC2026)
+// (Khớp thứ tự ID trong seed.ts: ORG_1=1, CTA2026=2, CTB2026=3, CTC2026=4)
 const DEMO_TENANT_META: Record<string, { id: string; code: string; name: string; organizationId: number }> = {
-  CTA2026: { id: 'COMPANY_A', code: 'CTA2026', name: 'Demo CTY A', organizationId: 1 },
-  CTB2026: { id: 'COMPANY_B', code: 'CTB2026', name: 'Demo CTY B', organizationId: 2 },
-  CTC2026: { id: 'COMPANY_C', code: 'CTC2026', name: 'Demo CTY C', organizationId: 3 },
+  CTA2026: { id: 'COMPANY_A', code: 'CTA2026', name: 'Demo CTY A', organizationId: 2 },
+  CTB2026: { id: 'COMPANY_B', code: 'CTB2026', name: 'Demo CTY B', organizationId: 3 },
+  CTC2026: { id: 'COMPANY_C', code: 'CTC2026', name: 'Demo CTY C', organizationId: 4 },
 };
 
 const DEMO_USER_ACCESS: Record<string, { codes: string[]; role: 'ADMIN' | 'STAFF' }> = {
   'owner.an': { codes: ['CTA2026', 'CTB2026'], role: 'ADMIN' },
-  'owner.long': { codes: ['CTA2026'], role: 'ADMIN' },
+  'owner.binh': { codes: ['CTB2026'], role: 'ADMIN' },
   'staff.a': { codes: ['CTA2026'], role: 'STAFF' },
   'staff.b': { codes: ['CTB2026'], role: 'STAFF' },
   'owner.c': { codes: ['CTC2026'], role: 'ADMIN' },
@@ -37,7 +40,7 @@ export class AuthService {
     const { companyCode, username, password } = request;
 
     if (!companyCode || !username || !password) {
-      throw new Error('Vui lòng kiểm tra lại thông tin.');
+      throw new AppError('Vui lòng kiểm tra lại thông tin.', 400);
     }
 
     const trimmedCompanyCode = companyCode.trim();
@@ -63,22 +66,28 @@ export class AuthService {
       DEMO_TENANT_META[aliasNormalizedCode] &&
       !demoAccessRule.codes.includes(aliasNormalizedCode)
     ) {
-      throw new Error(
-        `Tài khoản "${trimmedUsername}" không có quyền truy cập vào doanh nghiệp "${DEMO_TENANT_META[aliasNormalizedCode].name}".`
+      throw new AuthError(
+        `Tài khoản "${trimmedUsername}" không có quyền truy cập vào doanh nghiệp "${DEMO_TENANT_META[aliasNormalizedCode].name}".`,
+        403
       );
     }
 
-    // Hỗ trợ đăng nhập tài khoản demo mượt mà kể cả khi cơ sở dữ liệu PostgreSQL chưa khởi chạy
-    const isStandardDemo = Boolean(demoAccessRule) && password === '123456';
+    // Hỗ trợ đăng nhập tài khoản demo ở môi trường dev/demo nếu PostgreSQL chưa khởi chạy
+    const allowOfflineDemo =
+      process.env.NODE_ENV !== 'production' || process.env.ALLOW_OFFLINE_DEMO_AUTH === 'true';
+    const isStandardDemo = allowOfflineDemo && Boolean(demoAccessRule) && password === '123456';
 
     const buildDemoResponse = async () => {
       console.warn('[AuthService] PostgreSQL server offline, phát hành JWT Demo chuẩn an toàn.');
       const tenantMeta = DEMO_TENANT_META[aliasNormalizedCode];
       if (!tenantMeta) {
-        throw new Error('Mã doanh nghiệp không tồn tại.');
+        throw new AuthError('Mã doanh nghiệp không tồn tại.', 401);
       }
       if (!demoAccessRule || !demoAccessRule.codes.includes(aliasNormalizedCode)) {
-        throw new Error(`Tài khoản "${trimmedUsername}" không có quyền truy cập vào doanh nghiệp "${tenantMeta.name}".`);
+        throw new AuthError(
+          `Tài khoản "${trimmedUsername}" không có quyền truy cập vào doanh nghiệp "${tenantMeta.name}".`,
+          403
+        );
       }
 
       const jwtToken = await JwtService.generateToken({
@@ -103,10 +112,10 @@ export class AuthService {
     try {
       org = await prisma.organization.findFirst({
         where: {
-          companyCode: {
-            equals: trimmedCompanyCode,
-            mode: 'insensitive',
-          },
+          OR: [
+            { companyCode: { equals: trimmedCompanyCode, mode: 'insensitive' } },
+            { companyCode: { equals: aliasNormalizedCode, mode: 'insensitive' } },
+          ],
         },
       });
     } catch (dbErr: any) {
@@ -122,17 +131,20 @@ export class AuthService {
         if (isStandardDemo) {
           return await buildDemoResponse();
         }
-        throw new Error('Không thể kết nối đến máy chủ cơ sở dữ liệu. Vui lòng kiểm tra lại dịch vụ PostgreSQL hoặc đăng nhập bằng tài khoản Demo (owner.an / 123456).');
+        throw new AppError(
+          'Không thể kết nối đến máy chủ cơ sở dữ liệu. Vui lòng kiểm tra lại dịch vụ PostgreSQL.',
+          503
+        );
       }
       throw dbErr;
     }
 
     if (!org) {
-      throw new Error('Mã doanh nghiệp không tồn tại.');
+      throw new AuthError('Mã doanh nghiệp không tồn tại.', 401);
     }
 
     if (org.status !== 'ACTIVE') {
-      throw new Error('Tổ chức đã bị vô hiệu hóa.');
+      throw new AuthError('Tổ chức đã bị vô hiệu hóa.', 403);
     }
 
     user = await prisma.user.findFirst({
@@ -243,11 +255,11 @@ export class AuthService {
     }
 
     if (!user) {
-      throw new Error('Tài khoản không tồn tại trong doanh nghiệp này.');
+      throw new AuthError('Tài khoản không tồn tại trong doanh nghiệp này.', 401);
     }
 
     if (user.status !== 'ACTIVE') {
-      throw new Error('Tài khoản đã bị vô hiệu hóa.');
+      throw new AuthError('Tài khoản đã bị vô hiệu hóa.', 403);
     }
 
     const isMatch = await bcrypt.compare(password, user.passwordHash);
@@ -262,7 +274,7 @@ export class AuthService {
           metadata: JSON.stringify({ ipAddress: clientMeta?.ipAddress || 'unknown' }),
         },
       });
-      throw new Error('Mật khẩu không chính xác.');
+      throw new AuthError('Mật khẩu không chính xác.', 401);
     }
 
     const ua = (clientMeta?.userAgent || 'Unknown Browser').slice(0, 200);
@@ -279,7 +291,7 @@ export class AuthService {
     });
 
     if (existingDevice && existingDevice.status === 'LOCKED') {
-      throw new Error('Thiết bị truy cập này đã bị Quản lý khóa.');
+      throw new AuthError('Thiết bị truy cập này đã bị Quản lý khóa.', 403);
     }
 
     await prisma.userAccessDevice.upsert({

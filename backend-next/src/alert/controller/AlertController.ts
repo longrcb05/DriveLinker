@@ -18,12 +18,11 @@ export class AlertController {
       const deviceContext = await DeviceAuthenticationFilter.authenticate(request);
       const body = await request.json();
 
-      await AlertService.saveAlert(body, deviceContext.deviceId);
+      await AlertService.saveAlert(body, deviceContext);
 
       return ApiResponse.success('Đã ghi nhận cảnh báo thành công');
-    } catch (error: any) {
-      const statusCode = error.message.includes('Header') || error.message.includes('Token') ? 401 : 400;
-      return ApiResponse.error(error.message || 'Lỗi tiếp nhận cảnh báo.', statusCode);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi tiếp nhận cảnh báo.');
     }
   }
 

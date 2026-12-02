@@ -160,7 +160,7 @@ async function main() {
         passwordHash: passDefaultHash,
         fullName: 'Hải Bằng (Hỗ trợ Kỹ thuật)',
         email: 'bang.support@drivelinker.vn',
-        role: 'SUPPORT',
+        role: 'SUPPORT_ADMIN',
         status: 'ACTIVE',
         createdAt: daysAgo(105),
       },
@@ -171,7 +171,7 @@ async function main() {
         passwordHash: passDefaultHash,
         fullName: 'Nhật Minh (Kế toán Hệ thống)',
         email: 'minh.billing@drivelinker.vn',
-        role: 'BILLING',
+        role: 'BILLING_ADMIN',
         status: 'ACTIVE',
         createdAt: daysAgo(105),
       },
@@ -1733,6 +1733,28 @@ async function main() {
         createdAt: daysAgo(4, 1),
       },
     ],
+  });
+
+  // =========================================================================
+  // 14. AI LIVE STATE (Trạng thái khởi tạo cho thiết bị mặc định PI-001)
+  // =========================================================================
+  await prisma.aiLiveState.create({
+    data: {
+      deviceCode: 'PI-001',
+      vehiclePlate: vA1.licensePlate,
+      liveAlertLevel: 'SAFE',
+      telemetryJson: JSON.stringify({
+        drowsinessScore: 12,
+        eyeStatus: 'OPEN',
+        headPoseStatus: 'NORMAL',
+        alertLevel: 'SAFE',
+        ear: 0.31,
+        mar: 0.05,
+        fps: 24,
+        occurredAt: minutesAgo(2).toISOString(),
+        updatedAt: minutesAgo(2).getTime(),
+      }),
+    },
   });
 
   console.log('✅ Khởi tạo dữ liệu seed 3 tháng hoàn tất!');

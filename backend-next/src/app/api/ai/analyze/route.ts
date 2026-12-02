@@ -1,7 +1,8 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
 import RoleGuard from '@/common/security/RoleGuard';
-import AiLiveStateManager from '@/ai/service/AiLiveStateManager';
+import { handleApiError } from '@/common/errors/ApiErrorHandler';
+import prisma from '@/lib/prisma';
 
 const AI_SERVICE_URL = (
   process.env.AI_SERVICE_URL || 'https://longrcb05-drivelinker-ai.hf.space'
@@ -17,7 +18,8 @@ const AI_SERVICE_URL = (
  */
 export async function POST(request: NextRequest) {
   try {
-    await RoleGuard.requireAuth(request);
+    const user = await RoleGuard.requireAuth(request);
+    RoleGuard.requireWriteAccess(user);
 
     if (!AI_SERVICE_URL) {
       return ApiResponse.error('Chưa cấu hình AI_SERVICE_URL trên Backend.', 503);
@@ -29,15 +31,27 @@ export async function POST(request: NextRequest) {
       return ApiResponse.error('Thiếu trường ảnh "file" trong form-data.', 400);
     }
 
-    const plate = String(
-      incomingForm.get('plate') ||
-        request.nextUrl.searchParams.get('plate') ||
-        AiLiveStateManager.getVehiclePlate() ||
-        ''
-    ).trim();
-    const deviceCode = String(
+    const requestedDeviceCode = String(
       incomingForm.get('deviceCode') || request.nextUrl.searchParams.get('deviceCode') || ''
     ).trim();
+    const requestedPlate = String(
+      incomingForm.get('plate') || request.nextUrl.searchParams.get('plate') || ''
+    ).trim();
+
+    const device = await prisma.device.findFirst({
+      where: {
+        organizationId: user.organizationId,
+        ...(requestedDeviceCode ? { deviceCode: requestedDeviceCode } : {}),
+      },
+      include: { vehicle: { select: { licensePlate: true } } },
+      orderBy: { id: 'asc' },
+    });
+    if (!device) {
+      return ApiResponse.error('Doanh nghiệp chưa có thiết bị AI hợp lệ để phân tích.', 403);
+    }
+
+    const plate = requestedPlate || device.vehicle?.licensePlate || '';
+    const deviceCode = device.deviceCode;
     const sessionId =
       String(incomingForm.get('sessionId') || request.nextUrl.searchParams.get('sessionId') || 'backend-proxy').trim();
 
@@ -70,15 +84,13 @@ export async function POST(request: NextRequest) {
     } finally {
       clearTimeout(timer);
     }
-  } catch (error: any) {
+  } catch (error: unknown) {
     const authErr = RoleGuard.toErrorResponse(error);
     if (authErr) return authErr;
-    const isTimeout = error?.name === 'AbortError';
-    return ApiResponse.error(
-      isTimeout
-        ? 'Kết nối tới AI Service (Hugging Face) bị quá thời gian chờ.'
-        : error?.message || 'Không thể chuyển tiếp yêu cầu tới AI Service.',
-      isTimeout ? 504 : 502
-    );
+    const err = error as any;
+    if (err?.name === 'AbortError') {
+      return ApiResponse.error('Kết nối tới AI Service (Hugging Face) bị quá thời gian chờ.', 504);
+    }
+    return handleApiError(error, 'Không thể chuyển tiếp yêu cầu tới AI Service.');
   }
 }
