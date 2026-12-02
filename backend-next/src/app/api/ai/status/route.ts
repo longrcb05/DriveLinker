@@ -10,6 +10,17 @@ import AiLiveStateManager from '@/ai/service/AiLiveStateManager';
  * kết hợp với bộ nhớ đệm trạng thái thời gian thực (Telemetry, Alert, Evidence)
  * để hiển thị trực tiếp và liên tục trên giao diện LiveTracking.
  */
+const globalForAiProc = globalThis as unknown as {
+  __aiOsProcessCache?: { isRunning: boolean; pid: number | null; checkedAt: number };
+};
+
+function getOsProcessCache() {
+  if (!globalForAiProc.__aiOsProcessCache) {
+    globalForAiProc.__aiOsProcessCache = { isRunning: false, pid: null, checkedAt: 0 };
+  }
+  return globalForAiProc.__aiOsProcessCache;
+}
+
 export async function GET(request: NextRequest) {
   try {
     let isRunning = false;
@@ -18,31 +29,43 @@ export async function GET(request: NextRequest) {
     const isCloudEnv = Boolean(process.env.VERCEL || process.env.RENDER);
     if (AiLiveStateManager.isTelemetryFresh()) {
       isRunning = true;
-    } else if (!isCloudEnv && os.platform() === 'win32') {
-      try {
-        const output = execSync('tasklist /FI "IMAGENAME eq python.exe" /NH /FO CSV', {
-          encoding: 'utf8',
-          stdio: ['pipe', 'pipe', 'ignore'],
-          timeout: 1200,
-        }).trim();
-        if (output && output.toLowerCase().includes('python.exe')) {
-          isRunning = true;
-          const firstLine = output.split(/\r?\n/)[0];
-          const match = firstLine.match(/"python\.exe","(\d+)"/i);
-          if (match) pid = parseInt(match[1], 10);
-        }
-      } catch (err) {
-        // Bỏ qua lỗi nếu tasklist gặp trục trặc
-      }
     } else if (!isCloudEnv) {
-      try {
-        const output = execSync(`pgrep -f "DriverLinkerAI.*main.py"`, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], timeout: 3000 }).trim();
-        if (output) {
-          isRunning = true;
-          pid = parseInt(output.split('\n')[0], 10);
+      const now = Date.now();
+      const cachedOsProcessCheck = getOsProcessCache();
+      if (now - cachedOsProcessCheck.checkedAt < 4000) {
+        isRunning = cachedOsProcessCheck.isRunning;
+        pid = cachedOsProcessCheck.pid;
+      } else {
+        if (os.platform() === 'win32') {
+          try {
+            const output = execSync(
+              'powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name=\'python.exe\' OR Name=\'pythonw.exe\'\\" | Where-Object { $_.CommandLine -match \'main\\.py\' } | Select-Object -First 1 -ExpandProperty ProcessId"',
+              {
+                encoding: 'utf8',
+                stdio: ['pipe', 'pipe', 'ignore'],
+                timeout: 1800,
+              }
+            ).trim();
+            const parsedPid = parseInt(output, 10);
+            if (!Number.isNaN(parsedPid) && parsedPid > 0) {
+              isRunning = true;
+              pid = parsedPid;
+            }
+          } catch (err) {
+            // Bỏ qua lỗi nếu kiểm tra tiến trình gặp trục trặc
+          }
+        } else {
+          try {
+            const output = execSync(`pgrep -f "DriverLinkerAI.*main.py"`, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], timeout: 3000 }).trim();
+            if (output) {
+              isRunning = true;
+              pid = parseInt(output.split('\n')[0], 10);
+            }
+          } catch (err) {
+            // Không tìm thấy tiến trình
+          }
         }
-      } catch (err) {
-        // Không tìm thấy tiến trình
+        globalForAiProc.__aiOsProcessCache = { isRunning, pid, checkedAt: now };
       }
     }
 

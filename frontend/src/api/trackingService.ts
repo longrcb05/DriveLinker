@@ -73,6 +73,14 @@ export const trackingService = {
     const res = await axiosClient.get('/ai/status');
     return res.data;
   },
+
+  /**
+   * Bật hoặc tắt nhanh tiến trình Camera (DriverLinkerAI) phục vụ demo trực tiếp trên giao diện.
+   */
+  controlAiCamera: async (action: 'start' | 'stop') => {
+    const res = await axiosClient.post('/ai/control', { action });
+    return res.data;
+  },
 };
 
 export default trackingService;

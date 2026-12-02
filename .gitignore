@@ -20,6 +20,8 @@ canh_bao_log.json
 canh_bao_log.txt
 bang_chung/
 runs/
+backend-next/public/uploads/evidence/
+DriverLinkerAI/.camera_runtime.log
 
 # Editor & OS files
 .vscode/

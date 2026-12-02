@@ -62,7 +62,20 @@ async function main() {
     },
   });
 
-  console.log('✅ Đã tạo Organizations: ORG_1, CTA2026, CTB2026');
+  const orgC = await prisma.organization.upsert({
+    where: { companyCode: 'CTC2026' },
+    update: {},
+    create: {
+      name: 'Demo CTY C',
+      companyCode: 'CTC2026',
+      phone: '0923456789',
+      email: 'admin@ctyc.com',
+      address: '789 Nguyễn Huệ, TP. Hồ Chí Minh',
+      status: 'ACTIVE',
+    },
+  });
+
+  console.log('✅ Đã tạo Organizations: ORG_1, CTA2026, CTB2026, CTC2026');
 
   // 4. Băm mật khẩu mặc định
   const passwordHash = await bcrypt.hash('password123', 10);
@@ -357,6 +370,69 @@ async function main() {
   });
 
   console.log('✅ Đã tạo Users CTB2026: owner.an (Multi-Tenant Admin), owner.binh (Admin), staff.b (Staff)');
+
+  // 12b. Tạo User owner.long (chỉ CTA2026) và bộ tài khoản độc lập cho CTC2026 (owner.c, staff.c)
+  await prisma.user.upsert({
+    where: {
+      uq_users_org_username: {
+        organizationId: orgA.id,
+        username: 'owner.long',
+      },
+    },
+    update: { passwordHash: password123456Hash },
+    create: {
+      organizationId: orgA.id,
+      roleId: adminRole.id,
+      username: 'owner.long',
+      passwordHash: password123456Hash,
+      fullName: 'Nguyễn Hoàng Long (Admin Cty A)',
+      email: 'long.ctya@drivelinker.vn',
+      phone: '0886557205',
+      status: 'ACTIVE',
+    },
+  });
+
+  await prisma.user.upsert({
+    where: {
+      uq_users_org_username: {
+        organizationId: orgC.id,
+        username: 'owner.c',
+      },
+    },
+    update: { passwordHash: password123456Hash },
+    create: {
+      organizationId: orgC.id,
+      roleId: adminRole.id,
+      username: 'owner.c',
+      passwordHash: password123456Hash,
+      fullName: 'Trần Minh Cường (Admin Cty C)',
+      email: 'owner.c@drivelinker.vn',
+      phone: '0923456789',
+      status: 'ACTIVE',
+    },
+  });
+
+  await prisma.user.upsert({
+    where: {
+      uq_users_org_username: {
+        organizationId: orgC.id,
+        username: 'staff.c',
+      },
+    },
+    update: { passwordHash: password123456Hash },
+    create: {
+      organizationId: orgC.id,
+      roleId: staffRole.id,
+      username: 'staff.c',
+      passwordHash: password123456Hash,
+      fullName: 'Phạm Thị Nhân Viên (Staff Cty C)',
+      email: 'staff.c@drivelinker.vn',
+      phone: '0923456790',
+      status: 'ACTIVE',
+    },
+  });
+
+  console.log('✅ Đã tạo Users CTA2026 (owner.long) & CTC2026 (owner.c, staff.c)');
 
   // 13. Tạo Thiết bị IoT mẫu (PI-001) gắn vào xe 43C-67890
   const deviceSecretHash = await bcrypt.hash('123456', 10);

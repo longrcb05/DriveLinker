@@ -74,7 +74,7 @@ export class EvidenceController {
       const licensePlate = searchParams.get('plate') || undefined;
       const folderParam = (searchParams.get('folder') || 'ALL').toUpperCase();
 
-      const validFolders = ['YELLOW', 'ORANGE', 'RED', 'ALL'];
+      const validFolders = ['YELLOW', 'ORANGE', 'RED', 'UNKNOWN', 'ALL'];
       const folderFilter = validFolders.includes(folderParam) ? (folderParam as any) : 'ALL';
 
       const data = await EvidenceService.getAiFolderEvidence({

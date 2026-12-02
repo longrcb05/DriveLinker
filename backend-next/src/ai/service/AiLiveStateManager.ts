@@ -436,14 +436,36 @@ class AiLiveStateManagerClass {
   }
 
   /**
+   * Đánh dấu Camera vừa được tắt thủ công để trạng thái chuyển CAMERA OFFLINE ngay lập tức
+   * (không phải chờ hết 15-20s timeout telemetry), vẫn giữ lại ảnh bằng chứng gần nhất.
+   */
+  public markOffline(): void {
+    this.latestTelemetry = null;
+    this.lastUpdateTime = 0;
+    this.lastDbHydrateTime = Date.now();
+  }
+
+  /**
    * Truy xuất toàn bộ bức tranh trạng thái thời gian thực của AI.
    * 
    * @param osOnline - Trạng thái tiến trình python.exe có đang chạy trên máy hay không
    * @param osPid - PID của tiến trình
    */
+  private lastDbHydrateTime = 0;
+
   public async getLiveState(osOnline: boolean, osPid: number | null): Promise<AiLiveFullState> {
     const isCloudEnv = Boolean(process.env.VERCEL || process.env.RENDER);
-    await this.hydrateFromDbIfAvailable();
+    const nowBefore = Date.now();
+    // Local: khi RAM đang nhận dữ liệu trực tiếp từ AI thì trả về ngay lập tức (0ms), không chặn chờ Supabase DB.
+    // Cloud: chỉ đồng bộ DB tối đa mỗi 1000ms để vừa nhanh vừa tránh nghẽn kết nối.
+    const shouldHydrateDb = isCloudEnv
+      ? (nowBefore - this.lastDbHydrateTime >= 1000)
+      : (!this.isTelemetryFresh() && nowBefore - this.lastDbHydrateTime >= 4000);
+
+    if (shouldHydrateDb) {
+      this.lastDbHydrateTime = nowBefore;
+      await this.hydrateFromDbIfAvailable();
+    }
     if (!isCloudEnv) {
       await this.hydrateFromDiskIfNeeded();
     }
@@ -475,6 +497,11 @@ class AiLiveStateManagerClass {
 
 // Gắn singleton vào globalThis để tránh mất dữ liệu khi Next.js hot-reload
 const globalForAiState = globalThis as unknown as { aiLiveStateManager: AiLiveStateManagerClass };
+
+if (globalForAiState.aiLiveStateManager) {
+  // Cập nhật prototype sau khi Next.js hot-reload để các method mới (như markOffline) luôn khả dụng
+  Object.setPrototypeOf(globalForAiState.aiLiveStateManager, AiLiveStateManagerClass.prototype);
+}
 
 export const AiLiveStateManager = globalForAiState.aiLiveStateManager || new AiLiveStateManagerClass();
 

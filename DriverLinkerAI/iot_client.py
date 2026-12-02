@@ -29,39 +29,56 @@ class IoTClient:
         self.device_code = device_code or os.getenv("DEVICE_CODE", "PI-001")
         self.device_token = device_token or os.getenv("DEVICE_TOKEN", "123456")
         self._queue: queue.Queue[Dict[str, Any]] = queue.Queue(maxsize=max(1, maxsize))
+        # Hàng đợi ưu tiên riêng cho ảnh bằng chứng & cảnh báo để không bao giờ bị nghẽn sau nhịp tim ai-results
+        self._priority_queue: queue.Queue[Dict[str, Any]] = queue.Queue(maxsize=max(1, maxsize))
         self._stop_event = threading.Event()
+        base_headers = {
+            "Content-Type": "application/json",
+            "X-Device-Code": self.device_code,
+            "X-Device-Token": self.device_token,
+        }
         self._session = requests.Session()
-        self._session.headers.update(
-            {
-                "Content-Type": "application/json",
-                "X-Device-Code": self.device_code,
-                "X-Device-Token": self.device_token,
-            }
-        )
+        self._session.headers.update(base_headers)
+        self._priority_session = requests.Session()
+        self._priority_session.headers.update(base_headers)
         self._worker: Optional[threading.Thread] = None
+        self._priority_worker: Optional[threading.Thread] = None
 
     def start(self) -> None:
-        if self._worker and self._worker.is_alive():
-            return
         self._stop_event.clear()
-        self._worker = threading.Thread(target=self._run_worker, daemon=True)
-        self._worker.start()
+        if not (self._worker and self._worker.is_alive()):
+            self._worker = threading.Thread(
+                target=self._run_worker,
+                args=(self._queue, self._session),
+                daemon=True,
+            )
+            self._worker.start()
+        if not (self._priority_worker and self._priority_worker.is_alive()):
+            self._priority_worker = threading.Thread(
+                target=self._run_worker,
+                args=(self._priority_queue, self._priority_session),
+                daemon=True,
+            )
+            self._priority_worker.start()
 
     def stop(self) -> None:
         self._stop_event.set()
         if self._worker and self._worker.is_alive():
             self._worker.join(timeout=2.0)
+        if self._priority_worker and self._priority_worker.is_alive():
+            self._priority_worker.join(timeout=2.0)
 
-    def _enqueue(self, endpoint: str, payload: Dict[str, Any]) -> bool:
+    def _enqueue(self, endpoint: str, payload: Dict[str, Any], priority: bool = False) -> bool:
+        target_q = self._priority_queue if priority else self._queue
         item = {"endpoint": endpoint, "payload": payload}
         try:
-            self._queue.put_nowait(item)
+            target_q.put_nowait(item)
             return True
         except queue.Full:
             # Drop oldest item when network is down to prevent OOM
             try:
-                self._queue.get_nowait()
-                self._queue.put_nowait(item)
+                target_q.get_nowait()
+                target_q.put_nowait(item)
                 return True
             except queue.Empty:
                 return False
@@ -150,7 +167,7 @@ class IoTClient:
             except Exception:
                 pass
 
-        self._enqueue("/api/iot/alerts", payload)
+        self._enqueue("/api/iot/alerts", payload, priority=True)
         return eid
 
     def enqueue_evidence_file(
@@ -199,21 +216,21 @@ class IoTClient:
             payload["duration"] = str(duration)[:30]
         if vehicle_plate:
             payload["vehiclePlate"] = str(vehicle_plate)[:30]
-        return self._enqueue("/api/iot/evidence", payload)
+        return self._enqueue("/api/iot/evidence", payload, priority=True)
 
-    def _run_worker(self) -> None:
+    def _run_worker(self, target_q: "queue.Queue[Dict[str, Any]]", session: requests.Session) -> None:
         while not self._stop_event.is_set():
             try:
-                item = self._queue.get(timeout=0.5)
+                item = target_q.get(timeout=0.3)
             except queue.Empty:
                 continue
             try:
                 url = f"{self.backend_url}{item['endpoint']}"
-                resp = self._session.post(url, json=item["payload"], timeout=12)
+                resp = session.post(url, json=item["payload"], timeout=6)
                 if resp.status_code >= 400:
                     logger.warning("IoT POST %s failed (%s): %s", url, resp.status_code, resp.text[:200])
             except Exception as exc:
                 logger.warning("IoT POST error: %s", exc)
             finally:
-                self._queue.task_done()
+                target_q.task_done()
 

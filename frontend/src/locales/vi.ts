@@ -511,6 +511,7 @@ export const vi = {
     "folderYellow": "Cảnh báo vàng",
     "folderOrange": "Cảnh báo cam",
     "folderRed": "Cảnh báo đỏ",
+    "folderUnknown": "Unknown",
     "folderAll": "Tất cả",
     "emptyFolderTitle": "Chưa ghi nhận ảnh vi phạm",
     "emptyFolderDesc": "Phương tiện vận hành an toàn trong cấp độ này, chưa có hình ảnh cảnh báo nào được lưu.",

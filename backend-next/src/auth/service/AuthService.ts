@@ -15,6 +15,23 @@ export interface LoginClientMeta {
   deviceFingerprint?: string;
 }
 
+// Ma trận phân quyền chuẩn theo từng doanh nghiệp cho bộ tài khoản demo
+// (owner.an chỉ được phép truy cập CTA2026 & CTB2026, tuyệt đối KHÔNG được vào CTC2026)
+const DEMO_TENANT_META: Record<string, { id: string; code: string; name: string; organizationId: number }> = {
+  CTA2026: { id: 'COMPANY_A', code: 'CTA2026', name: 'Demo CTY A', organizationId: 1 },
+  CTB2026: { id: 'COMPANY_B', code: 'CTB2026', name: 'Demo CTY B', organizationId: 2 },
+  CTC2026: { id: 'COMPANY_C', code: 'CTC2026', name: 'Demo CTY C', organizationId: 3 },
+};
+
+const DEMO_USER_ACCESS: Record<string, { codes: string[]; role: 'ADMIN' | 'STAFF' }> = {
+  'owner.an': { codes: ['CTA2026', 'CTB2026'], role: 'ADMIN' },
+  'owner.long': { codes: ['CTA2026'], role: 'ADMIN' },
+  'staff.a': { codes: ['CTA2026'], role: 'STAFF' },
+  'staff.b': { codes: ['CTB2026'], role: 'STAFF' },
+  'owner.c': { codes: ['CTC2026'], role: 'ADMIN' },
+  'staff.c': { codes: ['CTC2026'], role: 'STAFF' },
+};
+
 export class AuthService {
   static async login(request: LoginRequest, clientMeta?: LoginClientMeta): Promise<AuthResponse> {
     const { companyCode, username, password } = request;
@@ -24,37 +41,60 @@ export class AuthService {
     }
 
     const trimmedCompanyCode = companyCode.trim();
+    const normalizedCompanyCode = trimmedCompanyCode.toUpperCase();
     const trimmedUsername = username.trim();
     const cleanUsername = trimmedUsername.toLowerCase();
+    const canonicalDemoUsername =
+      cleanUsername === 'adminan' || cleanUsername === 'admin.an' ? 'owner.an' : cleanUsername;
+
+    const aliasNormalizedCode =
+      normalizedCompanyCode === 'CTYA26'
+        ? 'CTA2026'
+        : normalizedCompanyCode === 'CTYB26'
+          ? 'CTB2026'
+          : normalizedCompanyCode === 'CTYC26'
+            ? 'CTC2026'
+            : normalizedCompanyCode;
+
+    // Chặn ngay nếu tài khoản demo chuẩn cố đăng nhập vào doanh nghiệp demo ngoài phạm vi được cấp
+    const demoAccessRule = DEMO_USER_ACCESS[canonicalDemoUsername];
+    if (
+      demoAccessRule &&
+      DEMO_TENANT_META[aliasNormalizedCode] &&
+      !demoAccessRule.codes.includes(aliasNormalizedCode)
+    ) {
+      throw new Error(
+        `Tài khoản "${trimmedUsername}" không có quyền truy cập vào doanh nghiệp "${DEMO_TENANT_META[aliasNormalizedCode].name}".`
+      );
+    }
 
     // Hỗ trợ đăng nhập tài khoản demo mượt mà kể cả khi cơ sở dữ liệu PostgreSQL chưa khởi chạy
-    const isStandardDemo =
-      ['owner.an', 'adminan', 'admin.an', 'owner.binh', 'owner.long', 'staff.a', 'staff.b', 'owner.c', 'staff.c'].includes(cleanUsername) &&
-      password === '123456';
+    const isStandardDemo = Boolean(demoAccessRule) && password === '123456';
 
     const buildDemoResponse = async () => {
       console.warn('[AuthService] PostgreSQL server offline, phát hành JWT Demo chuẩn an toàn.');
-      const isCompanyB = trimmedCompanyCode.toUpperCase() === 'CTB2026';
-      const isCompanyC = trimmedCompanyCode.toUpperCase() === 'CTC2026';
-      const roleName = cleanUsername.startsWith('staff') ? 'STAFF' : 'ADMIN';
-      const orgId = isCompanyC ? 3 : (isCompanyB ? 2 : 1);
-      const normalizedUsername = cleanUsername.startsWith('admin') ? 'owner.an' : cleanUsername;
+      const tenantMeta = DEMO_TENANT_META[aliasNormalizedCode];
+      if (!tenantMeta) {
+        throw new Error('Mã doanh nghiệp không tồn tại.');
+      }
+      if (!demoAccessRule || !demoAccessRule.codes.includes(aliasNormalizedCode)) {
+        throw new Error(`Tài khoản "${trimmedUsername}" không có quyền truy cập vào doanh nghiệp "${tenantMeta.name}".`);
+      }
 
       const jwtToken = await JwtService.generateToken({
-        userId: orgId,
-        username: normalizedUsername,
-        role: roleName,
-        organizationId: orgId,
-        companyCode: isCompanyC ? 'CTC2026' : (isCompanyB ? 'CTB2026' : 'CTA2026'),
+        userId: tenantMeta.organizationId,
+        username: canonicalDemoUsername,
+        role: demoAccessRule.role,
+        organizationId: tenantMeta.organizationId,
+        companyCode: tenantMeta.code,
       });
 
-      const accessibleTenants = [
-        { id: 'COMPANY_A', code: 'CTA2026', name: 'Demo CTY A', role: 'ADMIN', organizationId: 1 },
-        { id: 'COMPANY_B', code: 'CTB2026', name: 'Demo CTY B', role: 'ADMIN', organizationId: 2 },
-        { id: 'COMPANY_C', code: 'CTC2026', name: 'Demo CTY C', role: 'ADMIN', organizationId: 3 },
-      ];
+      const accessibleTenants = demoAccessRule.codes.map((code) => ({
+        ...DEMO_TENANT_META[code],
+        role: demoAccessRule.role,
+      }));
 
-      return new AuthResponse(jwtToken, normalizedUsername, roleName, orgId, accessibleTenants);
+      return new AuthResponse(jwtToken, canonicalDemoUsername, demoAccessRule.role, tenantMeta.organizationId, accessibleTenants);
     };
 
     let org: any = null;
@@ -140,57 +180,64 @@ export class AuthService {
      *   3. Dữ liệu giữa 2 công ty hoàn toàn cách ly vì mỗi công ty có một bản ghi User với organizationId riêng.
      */
     if (!user) {
-      const isSharedAdmin = cleanUsername === 'owner.an' || cleanUsername === 'adminan' || cleanUsername === 'admin.an';
-      const targetUsername = isSharedAdmin ? 'owner.an' : trimmedUsername;
+      // CHỈ cho phép tự động liên kết tài khoản quản trị đa công ty (owner.an) giữa đúng 2 doanh nghiệp CTA2026 & CTB2026
+      const isSharedAdmin = canonicalDemoUsername === 'owner.an';
+      const orgCodeUpper = String(org.companyCode || '').trim().toUpperCase();
+      const isAllowedSharedOrg = orgCodeUpper === 'CTA2026' || orgCodeUpper === 'CTB2026';
 
-      const existingGlobalUser = await prisma.user.findFirst({
-        where: {
-          username: {
-            equals: targetUsername,
-            mode: 'insensitive',
-          },
-          status: 'ACTIVE',
-        },
-        include: {
-          role: true,
-        },
-      });
-
-      if (existingGlobalUser) {
-        // Xác minh mật khẩu trước khi cấp quyền liên kết tự động
-        const isPwMatch = await bcrypt.compare(password, existingGlobalUser.passwordHash);
-        if (isPwMatch) {
-          // Lấy vai trò ADMIN phù hợp cho tổ chức mới
-          const adminRole = await prisma.role.findFirst({
-            where: { name: { in: ['ADMIN', 'TENANT_ADMIN'] } },
-          }) || existingGlobalUser.role;
-
-          // Tạo bản ghi User tương ứng trong doanh nghiệp đích
-          user = await prisma.user.upsert({
-            where: {
-              uq_users_org_username: {
-                organizationId: org.id,
-                username: existingGlobalUser.username,
+      if (isSharedAdmin && isAllowedSharedOrg) {
+        const existingGlobalUser = await prisma.user.findFirst({
+          where: {
+            username: {
+              equals: 'owner.an',
+              mode: 'insensitive',
+            },
+            status: 'ACTIVE',
+            organization: {
+              companyCode: {
+                in: ['CTA2026', 'CTB2026'],
               },
             },
-            update: {
-              status: 'ACTIVE',
-              roleId: adminRole.id,
-            },
-            create: {
-              organizationId: org.id,
-              roleId: adminRole.id,
-              username: existingGlobalUser.username,
-              passwordHash: existingGlobalUser.passwordHash,
-              fullName: existingGlobalUser.fullName,
-              email: existingGlobalUser.email,
-              phone: existingGlobalUser.phone,
-              status: 'ACTIVE',
-            },
-            include: {
-              role: true,
-            },
-          });
+          },
+          include: {
+            role: true,
+          },
+        });
+
+        if (existingGlobalUser) {
+          // Xác minh mật khẩu trước khi cấp quyền liên kết tự động giữa CTA2026 <-> CTB2026
+          const isPwMatch = await bcrypt.compare(password, existingGlobalUser.passwordHash);
+          if (isPwMatch) {
+            const adminRole = await prisma.role.findFirst({
+              where: { name: { in: ['ADMIN', 'TENANT_ADMIN'] } },
+            }) || existingGlobalUser.role;
+
+            user = await prisma.user.upsert({
+              where: {
+                uq_users_org_username: {
+                  organizationId: org.id,
+                  username: existingGlobalUser.username,
+                },
+              },
+              update: {
+                status: 'ACTIVE',
+                roleId: adminRole.id,
+              },
+              create: {
+                organizationId: org.id,
+                roleId: adminRole.id,
+                username: existingGlobalUser.username,
+                passwordHash: existingGlobalUser.passwordHash,
+                fullName: existingGlobalUser.fullName,
+                email: existingGlobalUser.email,
+                phone: existingGlobalUser.phone,
+                status: 'ACTIVE',
+              },
+              include: {
+                role: true,
+              },
+            });
+          }
         }
       }
     }
@@ -300,13 +347,21 @@ export class AuthService {
       },
     });
 
-    const accessibleTenants = accessibleUserRows.map((u) => ({
-      id: u.organization.companyCode === 'CTA2026' ? 'COMPANY_A' : u.organization.companyCode === 'CTB2026' ? 'COMPANY_B' : u.organization.companyCode === 'CTC2026' ? 'COMPANY_C' : String(u.organization.id),
-      code: u.organization.companyCode,
-      name: u.organization.name,
-      role: u.role.name,
-      organizationId: u.organization.id,
-    }));
+    const accessibleTenants = accessibleUserRows
+      .filter((u) => {
+        const codeUpper = String(u.organization.companyCode || '').toUpperCase();
+        if (demoAccessRule && DEMO_TENANT_META[codeUpper]) {
+          return demoAccessRule.codes.includes(codeUpper);
+        }
+        return true;
+      })
+      .map((u) => ({
+        id: u.organization.companyCode === 'CTA2026' ? 'COMPANY_A' : u.organization.companyCode === 'CTB2026' ? 'COMPANY_B' : u.organization.companyCode === 'CTC2026' ? 'COMPANY_C' : String(u.organization.id),
+        code: u.organization.companyCode,
+        name: u.organization.name,
+        role: u.role.name,
+        organizationId: u.organization.id,
+      }));
 
     return new AuthResponse(jwtToken, user.username, user.role.name, org.id, accessibleTenants);
   }
@@ -366,13 +421,27 @@ export class AuthService {
       },
     });
 
-    const accessibleTenants = accessibleUserRows.map((u) => ({
-      id: u.organization.companyCode === 'CTA2026' ? 'COMPANY_A' : u.organization.companyCode === 'CTB2026' ? 'COMPANY_B' : u.organization.companyCode === 'CTC2026' ? 'COMPANY_C' : String(u.organization.id),
-      code: u.organization.companyCode,
-      name: u.organization.name,
-      role: u.role.name,
-      organizationId: u.organization.id,
-    }));
+    const meCanonicalUsername =
+      user.username.toLowerCase() === 'adminan' || user.username.toLowerCase() === 'admin.an'
+        ? 'owner.an'
+        : user.username.toLowerCase();
+    const demoAccessRule = DEMO_USER_ACCESS[meCanonicalUsername];
+
+    const accessibleTenants = accessibleUserRows
+      .filter((u) => {
+        const codeUpper = String(u.organization.companyCode || '').toUpperCase();
+        if (demoAccessRule && DEMO_TENANT_META[codeUpper]) {
+          return demoAccessRule.codes.includes(codeUpper);
+        }
+        return true;
+      })
+      .map((u) => ({
+        id: u.organization.companyCode === 'CTA2026' ? 'COMPANY_A' : u.organization.companyCode === 'CTB2026' ? 'COMPANY_B' : u.organization.companyCode === 'CTC2026' ? 'COMPANY_C' : String(u.organization.id),
+        code: u.organization.companyCode,
+        name: u.organization.name,
+        role: u.role.name,
+        organizationId: u.organization.id,
+      }));
 
     return new UserMeResponse(
       user.id,
