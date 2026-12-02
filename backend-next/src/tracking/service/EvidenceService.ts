@@ -111,12 +111,24 @@ export class EvidenceService {
 
     // 1. Lưu trực tiếp vào Cloud PostgreSQL (tương thích hoàn toàn với Vercel Serverless)
     try {
+      let resolvedPlate = String(data.vehiclePlate || '').trim();
+      if (!resolvedPlate && vehicleId) {
+        const vehicleRow = await prisma.vehicle.findUnique({
+          where: { id: vehicleId },
+          select: { licensePlate: true },
+        });
+        resolvedPlate = vehicleRow?.licensePlate || '';
+      }
+      if (!resolvedPlate) {
+        resolvedPlate = AiLiveStateManager.getVehiclePlate() || '';
+      }
+
       const savedRow = await prisma.aiEvidenceImage.create({
         data: {
           organizationId: organizationId || 1,
           vehicleId: vehicleId || 1,
-          vehiclePlate: (data.vehiclePlate || '43A-112.22').slice(0, 30),
-          deviceCode: (data.deviceCode || 'PI-001').slice(0, 50),
+          vehiclePlate: resolvedPlate.slice(0, 30),
+          deviceCode: (data.deviceCode || '').slice(0, 50),
           alertEventId: data.alertEventId ? String(data.alertEventId).slice(0, 80) : null,
           folder,
           alertLevel,
@@ -318,16 +330,17 @@ export class EvidenceService {
    * @param options - Tham số lọc gồm vehicleId, licensePlate, và folderFilter ('YELLOW' | 'ORANGE' | 'RED' | 'ALL')
    */
   static async getAiFolderEvidence(options?: {
+    organizationId?: number;
     vehicleId?: number;
     licensePlate?: string;
     folderFilter?: 'YELLOW' | 'ORANGE' | 'RED' | 'UNKNOWN' | 'ALL';
   }) {
     // Danh sách đường dẫn khả dĩ đến thư mục bang_chung của DriverLinkerAI
     const candidatePaths = [
+      process.env.AI_EVIDENCE_DIR ? path.resolve(process.env.AI_EVIDENCE_DIR) : '',
       path.resolve(process.cwd(), '../DriverLinkerAI/bang_chung'),
       path.resolve(process.cwd(), 'DriverLinkerAI/bang_chung'),
-      'D:\\Capstone 1\\drivelinker\\DriverLinkerAI\\bang_chung'
-    ];
+    ].filter(Boolean);
 
     let aiBasePath = '';
     for (const p of candidatePaths) {
@@ -337,7 +350,7 @@ export class EvidenceService {
           aiBasePath = p;
           break;
         }
-      } catch (e) {
+      } catch {
         // Tiếp tục kiểm tra đường dẫn dự phòng
       }
     }
@@ -346,11 +359,17 @@ export class EvidenceService {
       return this.getCloudDbEvidence(options);
     }
 
-    // Kiểm tra liên kết phương tiện:
-    // Đảm bảo ảnh của xe được giám sát AI không bị hiển thị nhầm lẫn sang các xe khác trong đội xe.
-    const normalizedTargetPlate = (options?.licensePlate || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const isMonitoredVehicle = !normalizedTargetPlate || 
-      ['43A11222', '51F12345', '43C67890', 'V01'].some(p => normalizedTargetPlate.includes(p) || p.includes(normalizedTargetPlate));
+    // Kiểm tra liên kết phương tiện theo biển số thực tế của camera AI đang kết nối (không hardcode biển số)
+    const normalizePlate = (p?: string | null) =>
+      String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const normalizedTargetPlate = normalizePlate(options?.licensePlate);
+    const activeMonitoredPlate = normalizePlate(AiLiveStateManager.getVehiclePlate());
+    const isMonitoredVehicle =
+      !normalizedTargetPlate ||
+      !activeMonitoredPlate ||
+      normalizedTargetPlate === activeMonitoredPlate ||
+      normalizedTargetPlate.includes(activeMonitoredPlate) ||
+      activeMonitoredPlate.includes(normalizedTargetPlate);
 
     if (!isMonitoredVehicle) {
       // Phương tiện khác chưa phát sinh cảnh báo hoặc chưa lắp Camera AI
@@ -456,8 +475,8 @@ export class EvidenceService {
         typeCode = 'DISTRACTION';
       }
 
-      // Gán biển số xe từ Config AI (mặc định 51F-123.45 hoặc theo xe được chỉ định)
-      const licensePlate = options?.licensePlate || '51F-123.45';
+      // Gán biển số xe động theo phương tiện yêu cầu hoặc xe đang gắn thiết bị AI
+      const licensePlate = options?.licensePlate || AiLiveStateManager.getVehiclePlate() || '';
 
       // Tính toán chỉ số EAR, MAR và Điểm mệt mỏi đồng bộ chính xác với khoảnh khắc vi phạm trong ảnh
       let evEar = 0.31;
@@ -684,6 +703,7 @@ export class EvidenceService {
    * Đọc danh sách bằng chứng AI từ Cloud PostgreSQL (dành cho Vercel / môi trường không có thư mục bang_chung cục bộ).
    */
   static async getCloudDbEvidence(options?: {
+    organizationId?: number;
     vehicleId?: number;
     licensePlate?: string;
     folderFilter?: 'YELLOW' | 'ORANGE' | 'RED' | 'UNKNOWN' | 'ALL';
@@ -695,6 +715,10 @@ export class EvidenceService {
 
     try {
       const rows = await prisma.aiEvidenceImage.findMany({
+        where: {
+          ...(options?.organizationId ? { organizationId: options.organizationId } : {}),
+          ...(options?.vehicleId ? { vehicleId: options.vehicleId } : {}),
+        },
         select: {
           id: true,
           vehiclePlate: true,
@@ -794,7 +818,7 @@ export class EvidenceService {
           score: isUnknown ? 0 : (row.drowsinessScore ?? (alertLevel === 'RED' ? 100 : alertLevel === 'ORANGE' ? 80 : 60)),
           speed: '52 km/h',
           location: 'Tọa độ GPS Trạm Giám Sát',
-          licensePlate: options?.licensePlate || row.vehiclePlate || '43A-112.22',
+          licensePlate: options?.licensePlate || row.vehiclePlate || '',
           actionTaken: defaultAction,
           sizeBytes: row.sizeBytes,
         };
@@ -876,10 +900,10 @@ export class EvidenceService {
     }
 
     const candidatePaths = [
+      process.env.AI_EVIDENCE_DIR ? path.resolve(process.env.AI_EVIDENCE_DIR, folderName, safeFile) : '',
       path.resolve(process.cwd(), '../DriverLinkerAI/bang_chung', folderName, safeFile),
       path.resolve(process.cwd(), 'DriverLinkerAI/bang_chung', folderName, safeFile),
-      path.join('D:\\Capstone 1\\drivelinker\\DriverLinkerAI\\bang_chung', folderName, safeFile)
-    ];
+    ].filter(Boolean);
 
     let targetFilePath = '';
     for (const p of candidatePaths) {

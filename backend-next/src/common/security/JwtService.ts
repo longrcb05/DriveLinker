@@ -1,7 +1,20 @@
 import { SignJWT, jwtVerify } from 'jose';
 
-const JWT_SECRET = process.env.JWT_SECRET || '404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970';
-const encodedSecret = new TextEncoder().encode(JWT_SECRET);
+const DEV_FALLBACK_JWT_SECRET = 'drivelinker-local-dev-only-jwt-secret-change-in-production';
+
+function getEncodedSecret(): Uint8Array {
+  const envSecret = (process.env.JWT_SECRET || '').trim();
+  if (envSecret) {
+    return new TextEncoder().encode(envSecret);
+  }
+  const isProdRuntime =
+    (process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL || process.env.RENDER)) &&
+    process.env.NEXT_PHASE !== 'phase-production-build';
+  if (isProdRuntime) {
+    throw new Error('Thiếu biến môi trường JWT_SECRET trên môi trường Production.');
+  }
+  return new TextEncoder().encode(DEV_FALLBACK_JWT_SECRET);
+}
 
 export interface JwtUserPayload {
   userId: number;
@@ -35,7 +48,7 @@ export class JwtService {
       .setProtectedHeader({ alg: 'HS256' })
       .setIssuedAt()
       .setExpirationTime('24h')
-      .sign(encodedSecret);
+      .sign(getEncodedSecret());
   }
 
   /**
@@ -43,7 +56,7 @@ export class JwtService {
    */
   static async extractUser(token: string): Promise<JwtUserPayload | null> {
     try {
-      const { payload } = await jwtVerify(token, encodedSecret);
+      const { payload } = await jwtVerify(token, getEncodedSecret());
       return {
         userId: Number(payload.userId),
         username: String(payload.username),

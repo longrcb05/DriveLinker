@@ -41,7 +41,8 @@ import {
 import type { AdminAuditLog } from './adminAudit';
 import { getAdminAccounts } from './adminAccounts';
 import type { AdminRole } from './adminAccounts';
-import AdminBillingManagement, {
+import AdminBillingManagement from './AdminBillingManagement';
+import {
   syncUnifiedPlatformData,
   commitUnifiedPlatformData,
   computeUnifiedPlatformMetrics,
@@ -58,7 +59,7 @@ import AdminBillingManagement, {
   RENTAL_PACKAGES,
   SERVICE_TIERS,
   compressImageToDataURL
-} from './AdminBillingManagement';
+} from './adminBillingShared';
 import type {
   AdminLang,
   UnifiedTenantRecord,
@@ -66,7 +67,8 @@ import type {
   ServiceTier,
   ContractEvidenceItem,
   BillingInvoice
-} from './AdminBillingManagement';
+} from './adminBillingShared';
+import { getErrorMessage } from '../../utils/errorUtils';
 import AdminDashboard from './AdminDashboard';
 import AdminAccountList from './AdminAccountList';
 import AdminDevices from './AdminDevices';
@@ -142,6 +144,8 @@ const DEFAULT_DEMO_DEVICES: LinkedInventoryDevice[] = [
   }
 ];
 
+const generateTimestampToken = (): number => new Date().getTime();
+
 const readInventoryDevices = (): LinkedInventoryDevice[] => {
   try {
     const raw = localStorage.getItem(INVENTORY_STORAGE_KEY);
@@ -151,16 +155,26 @@ const readInventoryDevices = (): LinkedInventoryDevice[] => {
     }
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.map((d: any) => ({
-      ...d,
-      type:
-        d.type === 'AI Camera'
-          ? 'Camera'
-          : d.type === 'GPS Tracker' || d.type === 'DL GPS'
-            ? 'Định vị GPS'
-            : d.type,
-      status: d.status === 'Trong kho' ? 'Tồn kho' : d.status
-    }));
+    return (parsed as Array<Record<string, unknown>>).map((d) => {
+      const rawType = String(d.type ?? 'Camera');
+      const rawStatus = String(d.status ?? 'Tồn kho');
+      return {
+        id: String(d.id ?? ''),
+        imei: String(d.imei ?? ''),
+        serial: String(d.serial ?? ''),
+        type:
+          rawType === 'AI Camera'
+            ? 'Camera'
+            : rawType === 'GPS Tracker' || rawType === 'DL GPS'
+              ? 'Định vị GPS'
+              : rawType,
+        received: String(d.received ?? ''),
+        status: rawStatus === 'Trong kho' ? 'Tồn kho' : rawStatus,
+        tenantId: String(d.tenantId ?? ''),
+        vehicle: String(d.vehicle ?? ''),
+        history: Array.isArray(d.history) ? (d.history as LinkedInventoryDevice['history']) : [],
+      };
+    });
   } catch {
     return [];
   }
@@ -178,7 +192,7 @@ const ROLE_LABELS_EN: Record<AdminRole, string> = {
   BILLING_ADMIN: 'Billing Admin'
 };
 
-export const PACKAGE_CONFIGS: Record<SubscriptionPlan, PackageConfig> = {
+const PACKAGE_CONFIGS: Record<SubscriptionPlan, PackageConfig> = {
   PKG_6M: {
     key: 'PKG_6M',
     packageId: RENTAL_PACKAGES[0].id,
@@ -439,16 +453,19 @@ export default function AdminTenantList() {
   };
 
   useEffect(() => {
-    loadData();
+    const initialTimer = window.setTimeout(() => {
+      loadData();
+    }, 0);
     const fetchBackendTenants = async () => {
       if (!hasRealCoreToken()) return;
       try {
         const res = await coreAdminService.getTenants();
         const list = res?.data || res;
         if (Array.isArray(list)) {
+          const rawList = list as Array<Record<string, unknown>>;
           const map: Record<string, { id: number; totalVehicles: number }> = {};
-          const byCode = new Map<string, any>();
-          list.forEach((item: any) => {
+          const byCode = new Map<string, Record<string, unknown>>();
+          rawList.forEach((item) => {
             if (item?.companyCode && item?.id) {
               const codeU = String(item.companyCode).toUpperCase();
               map[codeU] = {
@@ -490,19 +507,21 @@ export default function AdminTenantList() {
               const beExpires = matched.planExpiresAt
                 ? String(matched.planExpiresAt).slice(0, 10)
                 : t.expiresAt;
+              const matchedName = String(matched.name ?? t.name);
+              const matchedCode = String(matched.companyCode ?? t.code).toUpperCase();
               if (
-                t.name !== matched.name ||
-                t.code !== String(matched.companyCode).toUpperCase() ||
+                t.name !== matchedName ||
+                t.code !== matchedCode ||
                 t.status !== beStatus ||
                 (beExpires && t.expiresAt !== beExpires)
               ) {
                 currentTenants[idx] = {
                   ...t,
-                  name: matched.name,
-                  code: String(matched.companyCode).toUpperCase(),
-                  email: matched.contactEmail || t.email,
-                  phone: matched.contactPhone || t.phone,
-                  address: matched.address || t.address,
+                  name: matchedName,
+                  code: matchedCode,
+                  email: String(matched.contactEmail || t.email || ''),
+                  phone: String(matched.contactPhone || t.phone || ''),
+                  address: String(matched.address || t.address || ''),
                   status: beStatus,
                   tier: beTier,
                   expiresAt: beExpires || t.expiresAt,
@@ -512,7 +531,7 @@ export default function AdminTenantList() {
             }
           });
 
-          list.forEach((item: any) => {
+          rawList.forEach((item) => {
             const codeU = String(item?.companyCode || '').toUpperCase();
             if (!codeU || codeU === 'ORG_1') return;
             const hasMatch =
@@ -521,7 +540,7 @@ export default function AdminTenantList() {
               (codeU === 'CTB2026' && seenCodes.has('CTYB26')) ||
               (codeU === 'CTC2026' && seenCodes.has('CTYC26'));
             if (!hasMatch) {
-              const newId = `ORG_${item.id}`;
+              const newId = `ORG_${String(item.id ?? '')}`;
               const tierVal: ServiceTier =
                 item.plan === 'ENTERPRISE'
                   ? 'ENTERPRISE'
@@ -537,12 +556,12 @@ export default function AdminTenantList() {
               const pkgPrice = getTierPlanPrice(tierVal, 'PKG_6M');
               currentTenants.push({
                 id: newId,
-                name: item.name,
+                name: String(item.name ?? ''),
                 code: codeU,
                 ownerName: Number(item.totalUsers || 0) === 0 ? 'Chưa khởi tạo' : 'Đã khởi tạo',
-                phone: item.contactPhone || '',
-                email: item.contactEmail || '',
-                address: item.address || tr('admin.unassigned'),
+                phone: String(item.contactPhone || ''),
+                email: String(item.contactEmail || ''),
+                address: String(item.address || tr('admin.unassigned')),
                 status: item.status === 'ACTIVE' ? 'ACTIVE' : 'SUSPENDED',
                 tier: tierVal,
                 plan: 'PKG_6M',
@@ -554,7 +573,7 @@ export default function AdminTenantList() {
                 expiresAt: expiresDate,
                 evidenceHistory: [],
                 notes: 'Đồng bộ từ máy chủ Backend',
-                updatedAt: item.createdAt || new Date().toISOString(),
+                updatedAt: String(item.createdAt || new Date().toISOString()),
               });
               changed = true;
             }
@@ -585,6 +604,7 @@ export default function AdminTenantList() {
     window.addEventListener(PLATFORM_SYNC_EVENT, handleSync);
     window.addEventListener('storage', handleSync);
     return () => {
+      window.clearTimeout(initialTimer);
       window.removeEventListener(PLATFORM_SYNC_EVENT, handleSync);
       window.removeEventListener('storage', handleSync);
     };
@@ -642,18 +662,18 @@ export default function AdminTenantList() {
           'username',
           sessionStorage.getItem('sys_core_username') || `superadmin_view_${tenantCode}`
         );
-      } catch (err: any) {
-        const errMsg =
-          err?.response?.data?.message ||
-          err?.message ||
-          (adminLang === 'en'
+      } catch (err: unknown) {
+        const errMsg = getErrorMessage(
+          err,
+          adminLang === 'en'
             ? 'Failed to start impersonation session from Backend.'
-            : 'Không thể khởi tạo phiên xem hộ từ Backend.');
+            : 'Không thể khởi tạo phiên xem hộ từ Backend.'
+        );
         alert(errMsg);
         return;
       }
     } else if (isLocalDev) {
-      localStorage.setItem('token', `dl_impersonate_${tenantId}_${Date.now()}`);
+      localStorage.setItem('token', `dl_impersonate_${tenantId}_${generateTimestampToken()}`);
       if (tenantCode) localStorage.setItem('tenantCode', tenantCode);
       localStorage.setItem('username', sessionStorage.getItem('sys_core_username') || 'superadmin');
     } else {
@@ -1145,13 +1165,14 @@ export default function AdminTenantList() {
                 return next;
               });
             }
-          } catch (beErr: any) {
+          } catch (beErr: unknown) {
             setFormError(
-              beErr?.response?.data?.message ||
-                beErr?.message ||
-                (adminLang === 'en'
+              getErrorMessage(
+                beErr,
+                adminLang === 'en'
                   ? 'Failed to update enterprise on server.'
-                  : 'Không thể cập nhật thông tin doanh nghiệp trên máy chủ.')
+                  : 'Không thể cập nhật thông tin doanh nghiệp trên máy chủ.'
+              )
             );
             return;
           }
@@ -1163,7 +1184,7 @@ export default function AdminTenantList() {
       ];
       if (formValues.contractImage) {
         nextHistory.unshift({
-          id: `ev-${Date.now()}`,
+          id: `ev-${generateTimestampToken()}`,
           type: 'INITIAL',
           title: 'Bổ sung minh chứng hợp đồng',
           tierLabel: tierOpt.label,
@@ -1273,7 +1294,7 @@ export default function AdminTenantList() {
       }
 
       let createdBackendId: number | undefined;
-      let newId = `COMPANY_${Date.now()}`;
+      let newId = `COMPANY_${generateTimestampToken()}`;
       if (hasRealCoreToken()) {
         try {
           const bePlan =
@@ -1306,19 +1327,20 @@ export default function AdminTenantList() {
             createdBackendId = Number(createdOrg.id);
             newId = `ORG_${createdBackendId}`;
           }
-        } catch (beErr: any) {
+        } catch (beErr: unknown) {
           setFormError(
-            beErr?.response?.data?.message ||
-              beErr?.message ||
-              (adminLang === 'en'
+            getErrorMessage(
+              beErr,
+              adminLang === 'en'
                 ? 'Failed to create organization on server.'
-                : 'Không thể khởi tạo doanh nghiệp trên máy chủ.')
+                : 'Không thể khởi tạo doanh nghiệp trên máy chủ.'
+            )
           );
           return;
         }
       }
       const initialEvidence: ContractEvidenceItem = {
-        id: `ev-${Date.now()}`,
+        id: `ev-${generateTimestampToken()}`,
         type: 'INITIAL',
         title: 'Hợp đồng đăng ký mới',
         tierLabel: tierOpt.label,
@@ -1354,7 +1376,7 @@ export default function AdminTenantList() {
       };
 
       const newInvoice: BillingInvoice = {
-        id: `inv-${Date.now()}`,
+        id: `inv-${generateTimestampToken()}`,
         invoiceCode: `INV-2026-${String(currentInvoices.length + 1).padStart(3, '0')}`,
         tenantId: newId,
         tenantName: cleanName,
@@ -1382,7 +1404,7 @@ export default function AdminTenantList() {
           const existingAccounts = JSON.parse(localStorage.getItem('sys_accounts') || '[]');
           const passwordHash = btoa(unescape(encodeURIComponent(cleanAdminPassword)));
           const adminAccount = {
-            id: `ACC-${Date.now().toString().slice(-6)}`,
+            id: `ACC-${generateTimestampToken().toString().slice(-6)}`,
             tenantId: newId,
             username: cleanAdminUsername,
             fullName: cleanOwner || cleanAdminUsername,
@@ -1427,12 +1449,8 @@ export default function AdminTenantList() {
       if (beId) {
         try {
           await coreAdminService.updateTenant(beId, { status: nextStatus });
-        } catch (beErr: any) {
-          alert(
-            beErr?.response?.data?.message ||
-              beErr?.message ||
-              'Không thể cập nhật trạng thái doanh nghiệp trên máy chủ.'
-          );
+        } catch (beErr: unknown) {
+          alert(getErrorMessage(beErr, 'Không thể cập nhật trạng thái doanh nghiệp trên máy chủ.'));
           return;
         }
       }
@@ -1470,12 +1488,8 @@ export default function AdminTenantList() {
           `Thu đủ phần còn lại ${remaining.toLocaleString('vi-VN')} ₫ cho ${tenant.name} • ${tenant.code}`
         );
       }
-    } catch (beErr: any) {
-      alert(
-        beErr?.response?.data?.message ||
-          beErr?.message ||
-          'Không thể quyết toán công nợ trên máy chủ.'
-      );
+    } catch (beErr: unknown) {
+      alert(getErrorMessage(beErr, 'Không thể quyết toán công nợ trên máy chủ.'));
     }
   };
 
@@ -1497,12 +1511,8 @@ export default function AdminTenantList() {
       if (beId) {
         try {
           await coreAdminService.deleteTenant(beId);
-        } catch (beErr: any) {
-          alert(
-            beErr?.response?.data?.message ||
-              beErr?.message ||
-              'Không thể xóa doanh nghiệp trên máy chủ.'
-          );
+        } catch (beErr: unknown) {
+          alert(getErrorMessage(beErr, 'Không thể xóa doanh nghiệp trên máy chủ.'));
           return;
         }
       }

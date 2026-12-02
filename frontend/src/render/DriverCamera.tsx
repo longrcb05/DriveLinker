@@ -626,7 +626,7 @@ export default function DriverCamera() {
               <ul className="list-disc pl-4 space-y-1">
                 <li>
                   Giữ tab này (hoặc mở trên điện thoại) chạy Camera AI cho xe{' '}
-                  <strong className="text-white font-mono">{plate || '43A-112.22'}</strong>.
+                  <strong className="text-white font-mono">{plate || 'đã chọn'}</strong>.
                 </li>
                 <li>
                   Mở trang quản trị <strong className="text-sky-400">Theo dõi &amp; AI</strong> ở máy/tab khác để quan sát trạng thái và ảnh bằng chứng cập nhật tự động.

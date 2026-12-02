@@ -26,11 +26,34 @@ import { useLanguage } from '../context/languageStore';
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import authService from '../api/authService';
+import { asApiError, getErrorMessage } from '../utils/errorUtils';
 import {
   User, Lock, Building2, AlertCircle,
   Eye, EyeOff, CheckCircle2, ArrowRight, ShieldCheck,
   Loader2, Globe, FileText, X
 } from 'lucide-react';
+
+interface StoredTenantSummary {
+  id: string;
+  name: string;
+  code: string;
+}
+
+interface StoredAccountSummary {
+  username?: string;
+  email?: string;
+  password?: string;
+  role?: string;
+  status?: string;
+  tenantId?: string;
+}
+
+interface AccessibleTenantItem {
+  id: string;
+  code: string;
+  name: string;
+  role: string;
+}
 
 // === CƠ SỞ DỮ LIỆU GIẢ LẬP (MOCK DATABASE FRONTEND CHO MÔI TRƯỜNG OFFLINE / TEST) ===
 const DEMO_DB = {
@@ -84,14 +107,9 @@ export default function Login() {
   }, [legalModal]);
 
   useEffect(() => {
-    // Đảm bảo các ô nhập luôn rỗng khi mở trang
-    setTenantCode('');
-    setUsername('');
-    setPassword('');
-
     try {
-      const stored = JSON.parse(localStorage.getItem('sys_tenants') || '[]');
-      if (stored.length === 0 || stored.some((t: any) => t.code === 'CTYA26')) {
+      const stored: StoredTenantSummary[] = JSON.parse(localStorage.getItem('sys_tenants') || '[]');
+      if (stored.length === 0 || stored.some((t) => t.code === 'CTYA26')) {
         localStorage.setItem('sys_tenants', JSON.stringify([
           { id: 'COMPANY_A', name: 'Demo CTY A', code: 'CTA2026' },
           { id: 'COMPANY_B', name: 'Demo CTY B', code: 'CTB2026' },
@@ -99,9 +117,9 @@ export default function Login() {
         ]));
       }
       // Đồng bộ mật khẩu cho các tài khoản hệ thống (sys_accounts)
-      const accounts = JSON.parse(localStorage.getItem('sys_accounts') || '[]');
-      if (accounts.length > 0 && accounts.some((a: any) => !a.password)) {
-        const fixedAccounts = accounts.map((a: any) => ({ ...a, password: a.password || '123456' }));
+      const accounts: StoredAccountSummary[] = JSON.parse(localStorage.getItem('sys_accounts') || '[]');
+      if (accounts.length > 0 && accounts.some((a) => !a.password)) {
+        const fixedAccounts = accounts.map((a) => ({ ...a, password: a.password || '123456' }));
         localStorage.setItem('sys_accounts', JSON.stringify(fixedAccounts));
       }
     } catch {
@@ -117,8 +135,8 @@ export default function Login() {
   const getMatchedTenant = () => {
     if (!tenantCode || !tenantCode.trim()) return null;
     const code = tenantCode.trim().toUpperCase();
-    const stored = JSON.parse(localStorage.getItem('sys_tenants') || '[]');
-    let match = DEMO_DB.tenants.find(t => t.code === code) || stored.find((t: any) => t.code === code);
+    const stored: StoredTenantSummary[] = JSON.parse(localStorage.getItem('sys_tenants') || '[]');
+    let match = DEMO_DB.tenants.find(t => t.code === code) || stored.find((t) => t.code === code);
     if (!match) {
       if (code === 'CTA2026' || code === 'CTYA26') match = DEMO_DB.tenants.find(t => t.id === 'COMPANY_A');
       else if (code === 'CTB2026' || code === 'CTYB26') match = DEMO_DB.tenants.find(t => t.id === 'COMPANY_B');
@@ -220,8 +238,9 @@ export default function Login() {
         navigate('/overview');
         return;
       }
-    } catch (apiErr: any) {
-      const errorMsg = apiErr.response?.data?.message || apiErr.message || '';
+    } catch (apiErr: unknown) {
+      const parsedErr = asApiError(apiErr);
+      const errorMsg = getErrorMessage(apiErr, '');
       const isDbConnectionError =
         errorMsg.includes("Can't reach database server") ||
         errorMsg.includes('DATABASE_URL') ||
@@ -237,9 +256,9 @@ export default function Login() {
 
       // Khi Backend đã phản hồi lỗi nghiệp vụ thật (sai mật khẩu, sai mã công ty, khóa tài khoản, không có quyền):
       // TUYỆT ĐỐI hiển thị lỗi thật từ Backend, không rơi xuống fallback giả lập để che lỗi.
-      if (apiErr.response && !isDbConnectionError) {
+      if (parsedErr.response && !isDbConnectionError) {
         setError(
-          apiErr.response?.data?.message ||
+          parsedErr.response?.data?.message ||
             (language === 'vi'
               ? 'Đăng nhập thất bại. Vui lòng kiểm tra lại mã doanh nghiệp, tài khoản và mật khẩu.'
               : 'Login failed. Please check your enterprise code, username, and password.')
@@ -265,10 +284,10 @@ export default function Login() {
     // 2. Fallback xử lý giả lập DEMO_DB & sys_accounts (đảm bảo không bao giờ bị gián đoạn khi offline/test)
     setTimeout(() => {
       // 1. Tìm Doanh nghiệp theo Mã đăng nhập (ưu tiên DEMO_DB chuẩn và hỗ trợ sys_tenants tùy biến)
-      const storedTenants = JSON.parse(localStorage.getItem('sys_tenants') || '[]');
+      const storedTenants: StoredTenantSummary[] = JSON.parse(localStorage.getItem('sys_tenants') || '[]');
 
       let tenant = DEMO_DB.tenants.find(t => t.code === codeInput)
-        || storedTenants.find((st: any) => String(st.code || '').toUpperCase() === codeInput);
+        || storedTenants.find((st) => String(st.code || '').toUpperCase() === codeInput);
 
       // Hỗ trợ alias linh hoạt (CTA2026 / CTYA26 -> COMPANY_A)
       if (!tenant) {
@@ -288,12 +307,12 @@ export default function Login() {
 
       // 2. Tìm Người dùng: Kiểm tra DEMO_DB.users và sys_accounts (hỗ trợ đăng nhập bằng Tên đăng nhập HOẶC Gmail)
       const demoUser = DEMO_DB.users.find(u => u.username === userInput || (u.username === 'owner.an' && (userInput === 'adminan' || userInput === 'admin.an')));
-      const storedAccounts = JSON.parse(localStorage.getItem('sys_accounts') || '[]');
-      const matchesIdentity = (a: any) =>
+      const storedAccounts: StoredAccountSummary[] = JSON.parse(localStorage.getItem('sys_accounts') || '[]');
+      const matchesIdentity = (a: StoredAccountSummary) =>
         String(a.username || '').toLowerCase() === userInput ||
         String(a.email || '').toLowerCase() === userInput;
-      const customAccountForTenant = storedAccounts.find((a: any) => matchesIdentity(a) && a.tenantId === tenant.id);
-      const anyCustomAccount = storedAccounts.find((a: any) => matchesIdentity(a));
+      const customAccountForTenant = storedAccounts.find((a) => matchesIdentity(a) && a.tenantId === tenant.id);
+      const anyCustomAccount = storedAccounts.find((a) => matchesIdentity(a));
 
       if (!demoUser && !customAccountForTenant && !anyCustomAccount) {
         setError(language === 'vi' ? 'Tài khoản người dùng không tồn tại.' : 'User account does not exist.');
@@ -301,9 +320,9 @@ export default function Login() {
         return;
       }
 
-      let userRoleForTenant: string | null = null;
+      let userRoleForTenant: string | null;
       let resolvedUsername = userInput;
-      let accessibleTenants: any[] = [];
+      let accessibleTenants: AccessibleTenantItem[];
 
       // ƯU TIÊN 1: Kiểm tra tài khoản Demo chuẩn từ DEMO_DB (mật khẩu mặc định 123456)
       if (demoUser) {
@@ -320,9 +339,9 @@ export default function Login() {
           return;
         }
 
-        userRoleForTenant = demoUser.access[tenant.id as keyof typeof demoUser.access];
+        userRoleForTenant = demoUser.access[tenant.id as keyof typeof demoUser.access] || null;
         if (!userRoleForTenant && customAccountForTenant) {
-          userRoleForTenant = customAccountForTenant.role;
+          userRoleForTenant = customAccountForTenant.role || null;
         }
 
         if (!userRoleForTenant) {
@@ -333,7 +352,7 @@ export default function Login() {
 
         // Lập danh sách tất cả các doanh nghiệp được cấp quyền cho tài khoản đa công ty này
         accessibleTenants = Object.entries(demoUser.access).map(([tId, role]) => {
-          const tObj = DEMO_DB.tenants.find(t => t.id === tId) || storedTenants.find((st: any) => st.id === tId);
+          const tObj = DEMO_DB.tenants.find(t => t.id === tId) || storedTenants.find((st) => st.id === tId);
           return {
             id: tId,
             code: tObj?.code || tId,
