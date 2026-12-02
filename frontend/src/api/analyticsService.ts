@@ -26,8 +26,8 @@ export interface AnalyticsKpi {
   resolutionRate: number;
   severityBreakdown: {
     critical: number;
-    high: number;
-    medium: number;
+    danger: number;
+    warning: number;
     low: number;
   };
   typeBreakdown: Record<string, number>;

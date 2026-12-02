@@ -27,6 +27,8 @@ import { useLanguage } from '../context/LanguageContext';
 import { isManagerRole } from '../utils/roleUtils';
 import { vehicleService } from '../services/vehicleService';
 import { dashboardService, alertService } from '../api/dashboardService';
+import contractService from '../api/contractService';
+import { hasRealTenantToken } from '../api/axiosClient';
 import {
   ChevronRight, ChevronLeft, Truck, AlertTriangle,
   MapPin, CheckCircle2, RefreshCw,
@@ -85,15 +87,15 @@ const createVehicleIcon = (safetyStatus: string, plate: string) => {
 /**
  * Component tự động cập nhật tâm bản đồ và làm mới kích thước Leaflet.
  */
-function MapUpdater({ center, refreshKey }: { center: [number, number]; refreshKey: number }) {
+function MapUpdater({ center, zoom, refreshKey }: { center: [number, number]; zoom: number; refreshKey: number }) {
   const map = useMap();
   useEffect(() => {
-    map.setView(center, 13);
+    map.setView(center, zoom);
     const timer = setTimeout(() => {
       map.invalidateSize();
     }, 150);
     return () => clearTimeout(timer);
-  }, [center, map, refreshKey]);
+  }, [center, zoom, map, refreshKey]);
   return null;
 }
 
@@ -167,7 +169,19 @@ const MOCK_DATA_BY_TENANT: Record<string, DashboardData> = {
   }
 };
 
+const VIETNAM_OVERVIEW_CENTER: [number, number] = [16.0471, 108.2068];
 const DEFAULT_DATA = MOCK_DATA_BY_TENANT['COMPANY_A'];
+
+const isValidGpsCoord = (lat?: number | null, lng?: number | null): boolean =>
+  typeof lat === 'number' &&
+  typeof lng === 'number' &&
+  Number.isFinite(lat) &&
+  Number.isFinite(lng) &&
+  !(lat === 0 && lng === 0) &&
+  lat >= -90 &&
+  lat <= 90 &&
+  lng >= -180 &&
+  lng <= 180;
 
 export default function Overview() {
   const navigate = useNavigate();
@@ -210,13 +224,15 @@ export default function Overview() {
   };
 
   // Dữ liệu xe thực tế từ vehicleService & MOCK_DATA (không rò rỉ dữ liệu mẫu vào công ty mới/đang kết nối BE)
-  const isStrictEmptyTenant =
-    Boolean(localStorage.getItem('token') && !localStorage.getItem('token')?.startsWith('dl_')) ||
-    !MOCK_DATA_BY_TENANT[tenantId];
+  const isStrictEmptyTenant = hasRealTenantToken() || !MOCK_DATA_BY_TENANT[tenantId];
   const defaultTenantData = MOCK_DATA_BY_TENANT[tenantId] || DEFAULT_DATA;
-  const [mapCenter, setMapCenter] = useState<[number, number]>(defaultTenantData.center);
+  const [mapCenter, setMapCenter] = useState<[number, number]>(
+    isStrictEmptyTenant ? VIETNAM_OVERVIEW_CENTER : defaultTenantData.center
+  );
+  const [mapZoom, setMapZoom] = useState<number>(isStrictEmptyTenant ? 6 : 13);
   const [vehicles, setVehicles] = useState<OverviewVehicle[]>(isStrictEmptyTenant ? [] : defaultTenantData.vehicles);
   const [alerts, setAlerts] = useState<OverviewAlert[]>(isStrictEmptyTenant ? [] : defaultTenantData.alerts);
+  const [backendContracts, setBackendContracts] = useState<any[] | null>(null);
   const [mapType, setMapType] = useState<'m' | 'y'>('m');
   const [backendSummary, setBackendSummary] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -227,40 +243,101 @@ export default function Overview() {
   const fetchDashboardData = useCallback(async (isManual: boolean = false) => {
     setIsLoading(true);
     try {
-      // 1. Truy xuất danh sách xe thực tế từ vehicleService (kèm sync backend nếu có token)
-      const fleet = await vehicleService.getFleetList(tenantId);
-      const token = localStorage.getItem('token');
-      const isRealToken = Boolean(token && !token.startsWith('dl_'));
+      const isRealToken = hasRealTenantToken();
       const demoTenantData = MOCK_DATA_BY_TENANT[tenantId];
-      const baseData = demoTenantData || DEFAULT_DATA;
-      setMapCenter(baseData.center);
+      const normalizePlate = (p: string) => String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
+      // 1. Tải song song danh sách xe, tổng quan KPI, cảnh báo đang mở & hợp đồng từ Backend (khi dùng JWT thật)
+      const [fleetRes, summaryRes, alertsRes, contractsRes] = await Promise.allSettled([
+        vehicleService.getFleetList(tenantId),
+        isRealToken ? dashboardService.getSummary() : Promise.resolve(null),
+        isRealToken ? alertService.getAlerts('NEW') : Promise.resolve(null),
+        isRealToken ? contractService.getAll() : Promise.resolve(null),
+      ]);
+
+      const fleet = fleetRes.status === 'fulfilled' ? fleetRes.value : [];
+
+      if (summaryRes.status === 'fulfilled' && summaryRes.value) {
+        const data = summaryRes.value.data || summaryRes.value;
+        setBackendSummary(data);
+      }
+
+      if (contractsRes.status === 'fulfilled' && contractsRes.value) {
+        const cList = contractsRes.value.data || contractsRes.value;
+        if (Array.isArray(cList)) {
+          setBackendContracts(cList);
+        }
+      }
+
+      // 2. Gom mức độ cảnh báo thực tế đang mở theo từng biển số xe (FE-H4: không tô màu giả bằng idx % 4)
+      const alertRankMap: Record<string, number> = { WARNING: 1, LOW: 1, MEDIUM: 2, DANGER: 2, HIGH: 3, CRITICAL: 3 };
+      const alertSeverityByPlate = new Map<string, { safetyStatus: string; safetyLabel: string; rank: number }>();
+
+      if (isRealToken) {
+        const rawAlerts =
+          alertsRes.status === 'fulfilled' && alertsRes.value
+            ? (alertsRes.value.data || alertsRes.value)
+            : [];
+        if (Array.isArray(rawAlerts)) {
+          const mappedAlerts: OverviewAlert[] = rawAlerts.map((a: any) => {
+            const plate = a.vehiclePlate || a.vehicle?.licensePlate || 'Xe hệ thống';
+            const sev = String(a.severityLevel || '').toUpperCase();
+            const rank = alertRankMap[sev] || 1;
+            const safetyStatus =
+              sev === 'CRITICAL' || sev === 'HIGH'
+                ? 'RED'
+                : sev === 'DANGER' || a.alertType === 'YAWN'
+                  ? 'ORANGE'
+                  : 'YELLOW';
+            const safetyLabel =
+              safetyStatus === 'RED'
+                ? 'Cảnh báo đỏ / Nguy cơ ngủ gật'
+                : safetyStatus === 'ORANGE'
+                  ? 'Cảnh báo cam / Ngáp sâu liên tục'
+                  : 'Cảnh báo vàng / Chú ý lái xe';
+
+            const key = normalizePlate(plate);
+            if (key) {
+              const prev = alertSeverityByPlate.get(key);
+              if (!prev || rank > prev.rank) {
+                alertSeverityByPlate.set(key, { safetyStatus, safetyLabel, rank });
+              }
+            }
+
+            return {
+              id: String(a.id || a.eventId || Math.random()),
+              type: a.alertType === 'DROWSINESS' ? 'Cảnh báo Ngủ gật' : a.alertType === 'YAWN' ? 'Cảnh báo Ngáp sâu' : (a.alertType || 'Cảnh báo an toàn'),
+              vehicle: plate,
+              time: a.occurredAt ? new Date(a.occurredAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : 'Vừa xong',
+              message: a.message || a.alertMessage || a.description || 'Phát hiện dấu hiệu rủi ro an toàn từ camera AI'
+            };
+          });
+          setAlerts(mappedAlerts);
+        } else {
+          setAlerts([]);
+        }
+      } else if (!demoTenantData) {
+        setAlerts([]);
+      }
+
+      // 3. Ánh xạ đội xe & tính tâm bản đồ từ tọa độ GPS thực tế của doanh nghiệp (không ép Đà Nẵng)
       if (fleet && fleet.length > 0) {
-        const mappedVehicles: OverviewVehicle[] = fleet.map((v, idx) => {
-          const lat = v.lat || (baseData.center[0] + (idx * 0.006 - 0.015));
-          const lng = v.lng || (baseData.center[1] + (idx * 0.007 - 0.015));
+        const mappedVehicles: OverviewVehicle[] = fleet.map((v) => {
+          const hasGps = isValidGpsCoord(v.lat, v.lng);
+          const lat = hasGps ? Number(v.lat) : (!isRealToken && demoTenantData ? demoTenantData.center[0] : 0);
+          const lng = hasGps ? Number(v.lng) : (!isRealToken && demoTenantData ? demoTenantData.center[1] : 0);
           const isRenting = v.status === 'RENTED';
           const isMaint = v.status === 'MAINTENANCE' || v.status === 'PENDING_INSPECTION';
 
-          let safetyStatus = 'GREEN';
-          let safetyLabel = 'Lái xe an toàn / Tỉnh táo';
-          if (isRenting) {
-            // Phân bổ trạng thái cảnh báo 3 cấp độ: Vàng (mức 1), Cam (mức 2), Đỏ (mức 3) & Xanh (an toàn)
-            if (idx % 4 === 1) {
-              safetyStatus = 'YELLOW';
-              safetyLabel = 'Cảnh báo vàng / Chú ý lái xe';
-            } else if (idx % 4 === 2) {
-              safetyStatus = 'ORANGE';
-              safetyLabel = 'Cảnh báo cam / Ngáp sâu liên tục';
-            } else if (idx % 4 === 3 && fleet.length >= 4) {
-              safetyStatus = 'RED';
-              safetyLabel = 'Cảnh báo đỏ / Nguy cơ ngủ gật';
-            }
-          } else if (isMaint) {
-            safetyLabel = 'Đang bảo dưỡng định kỳ';
-          } else {
-            safetyLabel = 'Sẵn sàng vận hành';
-          }
+          const realAlert = alertSeverityByPlate.get(normalizePlate(v.plate || v.id));
+          let safetyStatus = realAlert ? realAlert.safetyStatus : 'GREEN';
+          let safetyLabel = realAlert
+            ? realAlert.safetyLabel
+            : isMaint
+              ? 'Đang bảo dưỡng định kỳ'
+              : isRenting
+                ? 'Lái xe an toàn / Tỉnh táo'
+                : 'Sẵn sàng vận hành';
 
           return {
             id: v.plate || v.id,
@@ -271,47 +348,34 @@ export default function Overview() {
             safetyLabel,
             type: `${v.brand} ${v.model}`,
             driver: v.driver || 'Chưa xếp tài',
-            speed: isRenting ? (v.speed || '54 km/h') : '0 km/h'
+            speed: v.speed || '0 km/h'
           };
         });
         setVehicles(mappedVehicles);
-      } else {
-        setVehicles(!isRealToken && demoTenantData ? demoTenantData.vehicles : []);
-      }
 
-      if (isRealToken || !demoTenantData) {
-        setAlerts([]);
-      }
-
-      // 2. Đồng bộ số liệu KPI và Alerts từ backend API nếu có token xác thực thực
-      try {
-        if (isRealToken) {
-          const [summaryRes, alertsRes] = await Promise.allSettled([
-            dashboardService.getSummary(),
-            alertService.getAlerts('NEW')
-          ]);
-
-          if (summaryRes.status === 'fulfilled' && summaryRes.value) {
-            const data = summaryRes.value.data || summaryRes.value;
-            setBackendSummary(data);
-          }
-
-          if (alertsRes.status === 'fulfilled' && alertsRes.value) {
-            const list = alertsRes.value.data || alertsRes.value;
-            if (Array.isArray(list)) {
-              const mappedAlerts: OverviewAlert[] = list.map((a: any) => ({
-                id: String(a.id || a.eventId || Math.random()),
-                type: a.alertType === 'DROWSINESS' ? 'Cảnh báo Ngủ gật' : (a.alertType || 'Cảnh báo an toàn'),
-                vehicle: a.vehiclePlate || (a.vehicle ? a.vehicle.licensePlate : 'Xe hệ thống'),
-                time: a.occurredAt ? new Date(a.occurredAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : 'Vừa xong',
-                message: a.message || a.alertMessage || a.description || 'Phát hiện dấu hiệu rủi ro an toàn từ camera AI'
-              }));
-              setAlerts(mappedAlerts);
-            }
-          }
+        const gpsVehicles = mappedVehicles.filter((mv) => isValidGpsCoord(mv.lat, mv.lng));
+        if (gpsVehicles.length > 0) {
+          const avgLat = gpsVehicles.reduce((sum, mv) => sum + mv.lat, 0) / gpsVehicles.length;
+          const avgLng = gpsVehicles.reduce((sum, mv) => sum + mv.lng, 0) / gpsVehicles.length;
+          setMapCenter([avgLat, avgLng]);
+          setMapZoom(13);
+        } else if (!isRealToken && demoTenantData) {
+          setMapCenter(demoTenantData.center);
+          setMapZoom(13);
+        } else {
+          setMapCenter(VIETNAM_OVERVIEW_CENTER);
+          setMapZoom(6);
         }
-      } catch (beErr) {
-        console.warn('Backend overview sync fallback to local storage:', beErr);
+      } else {
+        const fallbackList = !isRealToken && demoTenantData ? demoTenantData.vehicles : [];
+        setVehicles(fallbackList);
+        if (!isRealToken && demoTenantData) {
+          setMapCenter(demoTenantData.center);
+          setMapZoom(13);
+        } else {
+          setMapCenter(VIETNAM_OVERVIEW_CENTER);
+          setMapZoom(6);
+        }
       }
 
       if (isManual) {
@@ -378,10 +442,9 @@ export default function Overview() {
     };
   }, [vehicles, alerts, backendSummary]);
 
-  // Tính toán số liệu Hiệu suất Doanh thu dựa trên tháng được chọn (currentViewDate) và dữ liệu thực tế
+  // Tính toán số liệu Hiệu suất Doanh thu dựa trên tháng được chọn (currentViewDate) và dữ liệu hợp đồng thực tế (FE-H4)
   const revenueData = useMemo(() => {
-    const token = localStorage.getItem('token');
-    const isRealOrCustom = Boolean(token && !token.startsWith('dl_')) || !MOCK_DATA_BY_TENANT[tenantId];
+    const isRealOrCustom = hasRealTenantToken() || !MOCK_DATA_BY_TENANT[tenantId];
     const baseRevenue = (MOCK_DATA_BY_TENANT[tenantId] || DEFAULT_DATA).revenue;
     const baseAmountNum = isRealOrCustom ? 0 : (parseFloat(baseRevenue.amount) || 128.5);
 
@@ -389,35 +452,47 @@ export default function Overview() {
     const viewMonth = currentViewDate.getMonth();
     const todayYear = today.getFullYear();
     const todayMonth = today.getMonth();
-
-    // Chênh lệch số tháng so với tháng hiện tại (0: tháng này, -1: 1 tháng trước,...)
     const monthDiff = (viewYear - todayYear) * 12 + (viewMonth - todayMonth);
 
-    // Tính toán từ hợp đồng thực tế (sys_e_contracts)
+    const prevM = viewMonth === 0 ? 11 : viewMonth - 1;
+    const prevY = viewMonth === 0 ? viewYear - 1 : viewYear;
+
     let monthContractsTotal = 0;
+    let monthCollectedTotal = 0;
     let prevMonthContractsTotal = 0;
-    try {
-      const rawContracts = localStorage.getItem('sys_e_contracts');
-      if (rawContracts) {
-        const contracts = JSON.parse(rawContracts);
-        if (Array.isArray(contracts)) {
-          contracts.forEach((c: any) => {
-            if (c.tenantId && c.tenantId !== tenantId) return;
-            const cDate = new Date(c.rentStartDate || c.date || c.createdAt || Date.now());
-            if (cDate.getFullYear() === viewYear && cDate.getMonth() === viewMonth) {
-              monthContractsTotal += (Number(c.totalRentalAmount) || Number(c.price) || 0);
+
+    const sourceContracts: any[] =
+      backendContracts !== null
+        ? backendContracts
+        : (() => {
+            try {
+              const raw = localStorage.getItem('sys_e_contracts');
+              const parsed = raw ? JSON.parse(raw) : [];
+              return Array.isArray(parsed)
+                ? parsed.filter((c: any) => !c.tenantId || c.tenantId === tenantId)
+                : [];
+            } catch {
+              return [];
             }
-            const prevM = viewMonth === 0 ? 11 : viewMonth - 1;
-            const prevY = viewMonth === 0 ? viewYear - 1 : viewYear;
-            if (cDate.getFullYear() === prevY && cDate.getMonth() === prevM) {
-              prevMonthContractsTotal += (Number(c.totalRentalAmount) || Number(c.price) || 0);
-            }
-          });
-        }
+          })();
+
+    sourceContracts.forEach((c: any) => {
+      if (c.status === 'CANCELLED') return;
+      const dateRaw = c.startTime || c.rentStartDate || c.createdAt || c.date;
+      const cDate = dateRaw ? new Date(dateRaw) : null;
+      if (!cDate || Number.isNaN(cDate.getTime())) return;
+
+      const amount = Number(c.totalRentalAmount) || Number(c.price) || 0;
+      const isCollected = c.status === 'ACTIVE' || c.status === 'COMPLETED' || c.status === 'CONFIRMED';
+
+      if (cDate.getFullYear() === viewYear && cDate.getMonth() === viewMonth) {
+        monthContractsTotal += amount;
+        if (isCollected) monthCollectedTotal += amount;
       }
-    } catch {
-      // Bỏ qua lỗi parse
-    }
+      if (cDate.getFullYear() === prevY && cDate.getMonth() === prevM) {
+        prevMonthContractsTotal += amount;
+      }
+    });
 
     let finalAmount: number;
     let finalGrowthPercent: string;
@@ -430,15 +505,14 @@ export default function Overview() {
         finalGrowthPercent = (rate >= 0 ? '+' : '') + rate.toFixed(1) + '%';
         finalGrowthText = (rate >= 0 ? 'Tăng ' : 'Giảm ') + Math.abs(Math.round(rate)) + '%';
       } else {
-        finalGrowthPercent = '+12.4%';
-        finalGrowthText = 'Tăng 12%';
+        finalGrowthPercent = 'Mới';
+        finalGrowthText = 'Phát sinh mới';
       }
     } else if (isRealOrCustom) {
       finalAmount = 0;
       finalGrowthPercent = '0.0%';
       finalGrowthText = 'Chưa phát sinh doanh thu';
     } else {
-      // Hệ số tăng trưởng theo tháng lịch sử (tháng trước thấp hơn, tạo xu hướng tăng trưởng thực tế)
       const factor = Math.max(0.65, 1 + monthDiff * 0.08);
       finalAmount = parseFloat((baseAmountNum * factor).toFixed(1));
       const prevFactor = Math.max(0.60, 1 + (monthDiff - 1) * 0.08);
@@ -453,7 +527,21 @@ export default function Overview() {
     const rentingCount = vehicles.filter(v => v.status === 'RENTING' || v.status === 'RENTED').length;
     const totalCount = vehicles.length;
     const currentUtil = totalCount > 0 ? Math.round((rentingCount / totalCount) * 100) : 0;
-    const historicalUtil = totalCount > 0 ? Math.max(40, Math.min(95, currentUtil + monthDiff * 4)) : 0;
+
+    // Không bịa tỷ lệ thu (88%) hay hiệu suất khai thác giả khi công ty chưa có dữ liệu
+    const collectionRate = isRealOrCustom
+      ? monthContractsTotal > 0
+        ? Math.round((monthCollectedTotal / monthContractsTotal) * 100)
+        : 0
+      : Math.max(75, Math.min(98, 88 + monthDiff * 2));
+
+    const utilizationRate = isRealOrCustom
+      ? currentUtil
+      : monthDiff === 0
+        ? currentUtil
+        : totalCount > 0
+          ? Math.max(40, Math.min(95, currentUtil + monthDiff * 4))
+          : 0;
 
     return {
       amount: finalAmount.toFixed(1),
@@ -461,14 +549,14 @@ export default function Overview() {
       growthPercent: finalGrowthPercent,
       rentalRevenue: `${rentalPart} Tr`,
       serviceRevenue: `${servicePart} Tr`,
-      utilization: `${monthDiff === 0 ? currentUtil : historicalUtil}%`,
-      collection: `${Math.max(75, Math.min(98, 88 + monthDiff * 2))}%`
+      utilization: `${utilizationRate}%`,
+      collection: `${collectionRate}%`
     };
-  }, [tenantId, currentViewDate, vehicles, today]);
+  }, [tenantId, currentViewDate, vehicles, backendContracts, today]);
 
-  // Giữ nguyên icon và tọa độ Leaflet khi tìm kiếm hoặc mở ngăn chi tiết, hỗ trợ lọc linh hoạt theo cấp độ cảnh báo
+  // Chỉ đưa xe có tọa độ GPS thực tế lên bản đồ Leaflet (tránh cắm marker tại (0, 0) hoặc Đà Nẵng giả)
   const mapVehicles = useMemo(() => vehicles
-    .filter((vehicle) => vehicle.status !== 'MAINTENANCE')
+    .filter((vehicle) => vehicle.status !== 'MAINTENANCE' && isValidGpsCoord(vehicle.lat, vehicle.lng))
     .filter((vehicle) => {
       if (safetyFilter === 'ALL') return true;
       if (safetyFilter === 'RED') return vehicle.safetyStatus === 'RED' || vehicle.safetyStatus === 'ALERT';
@@ -777,7 +865,7 @@ export default function Overview() {
                   className="w-full h-full z-0"
                   style={{ height: '100%', width: '100%' }}
                 >
-                  <MapUpdater center={mapCenter} refreshKey={refreshKey} />
+                  <MapUpdater center={mapCenter} zoom={mapZoom} refreshKey={refreshKey} />
                   <TileLayer
                     attribution='&copy; <a href="https://maps.google.com" target="_blank" rel="noopener noreferrer">Google Maps</a>'
                     url={`https://{s}.google.com/vt/lyrs=${mapType}&x={x}&y={y}&z={z}`}
