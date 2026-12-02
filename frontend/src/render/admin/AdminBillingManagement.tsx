@@ -28,6 +28,7 @@ import { recordAdminAction } from './adminAudit';
 import { vi } from '../../locales/vi';
 import { en } from '../../locales/en';
 import coreAdminService from '../../api/coreAdminService';
+import { hasRealCoreToken } from '../../api/axiosClient';
 
 // ==========================================
 // 1. SHARED TYPES & CONSTANTS (DÙNG CHUNG CHO CÁC TRANG)
@@ -573,7 +574,7 @@ const evaluateTenantLifecycle = (params: {
     !isPartialPayment &&
     daysUntilExpiry <= 0;
 
-  if (isExpired || isPartialOverdue || isUnpaidAtDue) {
+  if (params.rawStatus === 'SUSPENDED' || isExpired || isPartialOverdue || isUnpaidAtDue) {
     return {
       status: 'SUSPENDED',
       lifecycleStatus: 'SUSPENDED',
@@ -654,7 +655,7 @@ const buildDefaultUnifiedData = (): {
     {
       id: 'COMPANY_A',
       name: 'Demo CTY A',
-      code: 'CTYA26',
+      code: 'CTA2026',
       ownerName: 'Trần Văn A',
       phone: '0901234567',
       email: 'vanhanh@ctya-rental.vn',
@@ -673,7 +674,7 @@ const buildDefaultUnifiedData = (): {
     {
       id: 'COMPANY_B',
       name: 'Demo CTY B',
-      code: 'CTYB26',
+      code: 'CTB2026',
       ownerName: 'Lê Thị B',
       phone: '0912345678',
       email: 'contact@ctyb-fleet.vn',
@@ -692,7 +693,7 @@ const buildDefaultUnifiedData = (): {
     {
       id: 'COMPANY_C',
       name: 'Demo CTY C',
-      code: 'CTYC26',
+      code: 'CTC2026',
       ownerName: 'Phạm Văn C',
       phone: '0987654321',
       email: 'admin@ctyc-car.vn',
@@ -716,7 +717,7 @@ const buildDefaultUnifiedData = (): {
       invoiceCode: 'INV-2026-001',
       tenantId: 'COMPANY_A',
       tenantName: 'Demo CTY A',
-      tenantCode: 'CTYA26',
+      tenantCode: 'CTA2026',
       tier: 'PRO',
       tierName: SERVICE_TIERS.PRO.label,
       packageId: pkg6.id,
@@ -736,7 +737,7 @@ const buildDefaultUnifiedData = (): {
       invoiceCode: 'INV-2026-002',
       tenantId: 'COMPANY_B',
       tenantName: 'Demo CTY B',
-      tenantCode: 'CTYB26',
+      tenantCode: 'CTB2026',
       tier: 'BASIC',
       tierName: SERVICE_TIERS.BASIC.label,
       packageId: pkg6.id,
@@ -756,7 +757,7 @@ const buildDefaultUnifiedData = (): {
       invoiceCode: 'INV-2026-003',
       tenantId: 'COMPANY_C',
       tenantName: 'Demo CTY C',
-      tenantCode: 'CTYC26',
+      tenantCode: 'CTC2026',
       tier: 'PRO',
       tierName: SERVICE_TIERS.PRO.label,
       packageId: pkg6.id,
@@ -827,13 +828,22 @@ export const syncUnifiedPlatformData = (): {
               ? totalAmount
               : 0;
         const paidAmount = Math.min(totalAmount, Math.max(0, rawPaid));
-        const rawStart =
+        const start =
           item.startDate ||
           (typeof item.createdAt === 'string' ? item.createdAt.slice(0, 10) : addDays(today, -30));
-        const start =
-          item.invoiceCode === 'HD-DV-202611-02' ? '2026-05-30' : rawStart;
-        const end = calculateExactEndDate(start, duration);
-        const code = String(item.tenantCode || item.companyCode || `DN${idx + 1}`).toUpperCase();
+        const end =
+          typeof item.endDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(item.endDate)
+            ? item.endDate.slice(0, 10)
+            : calculateExactEndDate(start, duration);
+        const rawCode = String(item.tenantCode || item.companyCode || `DN${idx + 1}`).toUpperCase();
+        const code =
+          rawCode === 'CTYA26'
+            ? 'CTA2026'
+            : rawCode === 'CTYB26'
+              ? 'CTB2026'
+              : rawCode === 'CTYC26'
+                ? 'CTC2026'
+                : rawCode;
         const resolvedTenantId =
           item.tenantId ||
           (code === 'CTA2026' ? 'COMPANY_A' : code === 'CTB2026' ? 'COMPANY_B' : code === 'CTC2026' ? 'COMPANY_C' : undefined);
@@ -896,7 +906,15 @@ export const syncUnifiedPlatformData = (): {
     const sourceTenants = hasTenants ? rawTenants : [];
 
     sourceTenants.forEach((t: any, idx: number) => {
-      const code = String(t.code || `CTY${260 + idx}`).toUpperCase();
+      const rawTenantCode = String(t.code || `CTY${260 + idx}`).toUpperCase();
+      const code =
+        rawTenantCode === 'CTYA26'
+          ? 'CTA2026'
+          : rawTenantCode === 'CTYB26'
+            ? 'CTB2026'
+            : rawTenantCode === 'CTYC26'
+              ? 'CTC2026'
+              : rawTenantCode;
       const id = String(t.id || `COMPANY_${idx + 1}`);
 
       const latestAnyInv =
@@ -1224,13 +1242,32 @@ export const commitUnifiedPlatformData = (
   return synced;
 };
 
-export const settleTenantRemainingBalance = (tenantId: string): boolean => {
+export const settleTenantRemainingBalance = async (tenantId: string): Promise<boolean> => {
   try {
     const synced = syncUnifiedPlatformData();
     const targetTenant = synced.tenants.find((t) => t.id === tenantId);
     if (!targetTenant) return false;
 
     const nowIso = new Date().toISOString();
+    const tenantInvoices = synced.invoices.filter(
+      (inv) =>
+        inv.tenantId === targetTenant.id ||
+        inv.tenantCode.toUpperCase() === targetTenant.code.toUpperCase()
+    );
+    const latestInv = tenantInvoices.reduce<BillingInvoice | undefined>(
+      (acc, cur) => pickLatestInvoice(acc, cur),
+      undefined
+    );
+
+    if (hasRealCoreToken() && latestInv) {
+      await coreAdminService.settleInvoice({
+        invoiceId: /^\d+$/.test(String(latestInv.id)) ? latestInv.id : undefined,
+        invoiceCode: latestInv.invoiceCode,
+        amount: Math.max(1, (latestInv.totalAmount || 0) - (latestInv.paidAmount || 0)),
+        paymentNote: `Quyết toán công nợ cho doanh nghiệp ${targetTenant.name}`
+      });
+    }
+
     const nextTenants = synced.tenants.map((t) => {
       if (t.id !== targetTenant.id) return t;
       const lifecycle = evaluateTenantLifecycle({
@@ -1256,16 +1293,6 @@ export const settleTenantRemainingBalance = (tenantId: string): boolean => {
       };
     });
 
-    const tenantInvoices = synced.invoices.filter(
-      (inv) =>
-        inv.tenantId === targetTenant.id ||
-        inv.tenantCode.toUpperCase() === targetTenant.code.toUpperCase()
-    );
-    const latestInv = tenantInvoices.reduce<BillingInvoice | undefined>(
-      (acc, cur) => pickLatestInvoice(acc, cur),
-      undefined
-    );
-
     const nextInvoices = synced.invoices.map((inv) => {
       if (!latestInv || inv.id !== latestInv.id) return inv;
       return {
@@ -1277,19 +1304,11 @@ export const settleTenantRemainingBalance = (tenantId: string): boolean => {
       };
     });
 
-    if (latestInv) {
-      coreAdminService.settleInvoice({
-        invoiceId: /^\d+$/.test(String(latestInv.id)) ? latestInv.id : undefined,
-        invoiceCode: latestInv.invoiceCode,
-        amount: Math.max(0, (latestInv.totalAmount || 0) - (latestInv.paidAmount || 0)),
-        paymentNote: `Quyết toán công nợ cho doanh nghiệp ${targetTenant.name}`
-      } as any).catch(() => {});
-    }
-
     commitUnifiedPlatformData(nextTenants, nextInvoices);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    console.error('Lỗi quyết toán công nợ:', err);
+    throw err;
   }
 };
 
@@ -1630,7 +1649,7 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
     if (formError) setFormError('');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!validateSelectionStep()) {
       setStep('SELECT');
@@ -1676,6 +1695,44 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
         : `[Chuyển khoản · Mã thanh toán: ${portalRefCode.trim().toUpperCase()}]`;
 
     const combinedNote = `${channelPrefix} ${note.trim()}`.trim();
+
+    if (hasRealCoreToken()) {
+      try {
+        const bePlan =
+          selectedTier === 'ENTERPRISE'
+            ? 'ENTERPRISE'
+            : selectedTier === 'BASIC'
+              ? 'STARTER'
+              : 'PRO';
+        const orgMatch = /^ORG_(\d+)$/.exec(tenantId);
+        const beInvRes = await coreAdminService.createBillingInvoice({
+          organizationId: orgMatch ? Number(orgMatch[1]) : undefined,
+          companyCode: tenantCode.trim().toUpperCase(),
+          plan: bePlan,
+          amount: financialSummary.totalAmount,
+          paidAmount: financialSummary.paidAmount,
+          status: financialSummary.remainingAmount === 0 ? 'PAID' : 'PENDING',
+          billingPeriod: `${startDate.slice(0, 7)}-${selectedDuration}M`,
+          dueDate: addDays(startDate, 7),
+        });
+        const beInvData = beInvRes?.data || beInvRes;
+        const resolvedOrgId = beInvData?.organizationId || (orgMatch ? Number(orgMatch[1]) : 0);
+        if (resolvedOrgId) {
+          await coreAdminService.updateTenant(resolvedOrgId, {
+            plan: bePlan,
+            planExpiresAt: computedEndDate,
+            status: 'ACTIVE',
+          });
+        }
+      } catch (apiErr: any) {
+        setFormError(
+          apiErr?.response?.data?.message ||
+            apiErr?.message ||
+            'Không thể đồng bộ gia hạn lên máy chủ.'
+        );
+        return;
+      }
+    }
 
     const result = applyRenewalCycleShared({
       tenantId,
@@ -2360,7 +2417,7 @@ export const AdminBillingManagement: React.FC = () => {
     };
   };
 
-  const handleSaveInvoice = (e: React.FormEvent) => {
+  const handleSaveInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tenantName.trim()) {
       setFormError(
@@ -2404,6 +2461,49 @@ export const AdminBillingManagement: React.FC = () => {
     const effectiveStart = startDate;
     const exactEnd = calculateExactEndDate(effectiveStart, activePackage.duration);
 
+    let newInvoiceId = `inv-${Date.now()}`;
+    let newCode = `INV-${cleanCode}-${Date.now().toString().slice(-6)}`;
+
+    if (hasRealCoreToken()) {
+      try {
+        const bePlan =
+          selectedTier === 'ENTERPRISE'
+            ? 'ENTERPRISE'
+            : selectedTier === 'BASIC'
+              ? 'STARTER'
+              : 'PRO';
+        const orgMatch = /^ORG_(\d+)$/.exec(resolvedTenantId);
+        const createdRes = await coreAdminService.createBillingInvoice({
+          organizationId: orgMatch ? Number(orgMatch[1]) : undefined,
+          companyCode: cleanCode,
+          invoiceCode: newCode,
+          plan: bePlan,
+          amount: activePackage.price,
+          paidAmount,
+          status: remainingAmount === 0 ? 'PAID' : 'PENDING',
+          billingPeriod: `${effectiveStart.slice(0, 7)}-${activePackage.duration}M`,
+          dueDate: dueDate || addDays(effectiveStart, 7),
+        });
+        const createdData = createdRes?.data || createdRes;
+        if (createdData?.id) newInvoiceId = String(createdData.id);
+        if (createdData?.invoiceCode) newCode = String(createdData.invoiceCode);
+        const resolvedOrgId = createdData?.organizationId || (orgMatch ? Number(orgMatch[1]) : 0);
+        if (resolvedOrgId) {
+          await coreAdminService.updateTenant(resolvedOrgId, {
+            plan: bePlan,
+            planExpiresAt: exactEnd,
+          });
+        }
+      } catch (apiErr: any) {
+        setFormError(
+          apiErr?.response?.data?.message ||
+            apiErr?.message ||
+            'Không thể lưu hóa đơn lên máy chủ.'
+        );
+        return;
+      }
+    }
+
     const newEvidence: ContractEvidenceItem = {
       id: `ev-${Date.now()}`,
       type: 'INITIAL',
@@ -2427,9 +2527,8 @@ export const AdminBillingManagement: React.FC = () => {
       isAdvanceForNextCycle: false,
     });
 
-    const newCode = `INV-2026-${String(invoices.length + 1).padStart(3, '0')}`;
     const newInvoice: BillingInvoice = {
-      id: `inv-${Date.now()}`,
+      id: newInvoiceId,
       invoiceCode: newCode,
       tenantId: resolvedTenantId,
       tenantName: tenantName.trim(),
@@ -2516,7 +2615,25 @@ export const AdminBillingManagement: React.FC = () => {
     setIsModalOpen(false);
   };
 
-  const handleConfirmPaid = (inv: BillingInvoice) => {
+  const handleConfirmPaid = async (inv: BillingInvoice) => {
+    if (hasRealCoreToken()) {
+      try {
+        await coreAdminService.settleInvoice({
+          invoiceId: /^\d+$/.test(String(inv.id)) ? inv.id : undefined,
+          invoiceCode: inv.invoiceCode,
+          amount: Math.max(1, (inv.totalAmount || 0) - (inv.paidAmount || 0)),
+          paymentNote: `Xác nhận thu đủ ${inv.invoiceCode} từ ${inv.tenantName}`
+        });
+      } catch (apiErr: any) {
+        alert(
+          apiErr?.response?.data?.message ||
+            apiErr?.message ||
+            'Không thể xác nhận thanh toán hóa đơn trên máy chủ.'
+        );
+        return;
+      }
+    }
+
     const nowIso = new Date().toISOString();
     const pkg = inv.duration === 12 ? RENTAL_PACKAGES[1] : RENTAL_PACKAGES[0];
     const pkgPrice = inv.totalAmount || getPackagePrice(inv.tier || 'PRO', inv.duration);
@@ -2573,16 +2690,6 @@ export const AdminBillingManagement: React.FC = () => {
     });
 
     persistAll(nextInvoices, nextTenants);
-    try {
-      coreAdminService.settleInvoice({
-        invoiceId: /^\d+$/.test(String(inv.id)) ? inv.id : undefined,
-        invoiceCode: inv.invoiceCode,
-        amount: Math.max(0, (inv.totalAmount || 0) - (inv.paidAmount || 0)),
-        paymentNote: `Xác nhận thu đủ ${inv.invoiceCode} từ ${inv.tenantName}`
-      }).catch(() => {});
-    } catch {
-      // ignore
-    }
     logBillingAction(
       adminLang === 'en' ? 'COLLECT' : 'THU TIỀN',
       `Xác nhận thu đủ ${formatVND(pkgPrice)} (${inv.invoiceCode}) từ ${inv.tenantName}`
@@ -2602,7 +2709,7 @@ export const AdminBillingManagement: React.FC = () => {
     setTopUpError('');
   };
 
-  const handleConfirmPartialTopUp = (e: React.FormEvent) => {
+  const handleConfirmPartialTopUp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!partialTopUpInv) return;
 
@@ -2702,17 +2809,25 @@ export const AdminBillingManagement: React.FC = () => {
       };
     });
 
-    persistAll(nextInvoices, nextTenants);
-    try {
-      coreAdminService.settleInvoice({
-        invoiceId: /^\d+$/.test(String(partialTopUpInv.id)) ? partialTopUpInv.id : undefined,
-        invoiceCode: partialTopUpInv.invoiceCode,
-        amount: addPaid,
-        paymentNote: `Thu thêm ${formatVND(addPaid)} cho ${partialTopUpInv.tenantName} (${partialTopUpInv.invoiceCode})`
-      }).catch(() => {});
-    } catch {
-      // ignore
+    if (hasRealCoreToken() && nextRemaining === 0) {
+      try {
+        await coreAdminService.settleInvoice({
+          invoiceId: /^\d+$/.test(String(partialTopUpInv.id)) ? partialTopUpInv.id : undefined,
+          invoiceCode: partialTopUpInv.invoiceCode,
+          amount: addPaid,
+          paymentNote: `Thu thêm ${formatVND(addPaid)} cho ${partialTopUpInv.tenantName} (${partialTopUpInv.invoiceCode})`
+        });
+      } catch (apiErr: any) {
+        setTopUpError(
+          apiErr?.response?.data?.message ||
+            apiErr?.message ||
+            'Không thể đồng bộ thanh toán lên máy chủ.'
+        );
+        return;
+      }
     }
+
+    persistAll(nextInvoices, nextTenants);
     logBillingAction(
       adminLang === 'en' ? 'COLLECT' : 'THU TIỀN',
       `Thu thêm ${formatVND(addPaid)} cho ${partialTopUpInv.tenantName} (${partialTopUpInv.invoiceCode})`
@@ -2720,7 +2835,7 @@ export const AdminBillingManagement: React.FC = () => {
     setPartialTopUpInv(null);
   };
 
-  const handleDeleteInvoice = (inv: BillingInvoice) => {
+  const handleDeleteInvoice = async (inv: BillingInvoice) => {
     const cleanCode = inv.tenantCode.trim().toUpperCase();
     const remainingForTenant = invoices.filter(
       (item) =>
@@ -2736,6 +2851,19 @@ export const AdminBillingManagement: React.FC = () => {
 
     if (!window.confirm(confirmMsg)) {
       return;
+    }
+
+    if (hasRealCoreToken() && /^\d+$/.test(String(inv.id))) {
+      try {
+        await coreAdminService.deleteBillingInvoice(inv.id);
+      } catch (apiErr: any) {
+        alert(
+          apiErr?.response?.data?.message ||
+            apiErr?.message ||
+            'Không thể xóa hóa đơn trên máy chủ.'
+        );
+        return;
+      }
     }
 
     const nextInvoices = invoices.filter((item) => item.id !== inv.id);

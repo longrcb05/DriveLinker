@@ -165,6 +165,121 @@ export class RentalContractService {
   }
 
   /**
+   * Chỉnh sửa thông tin hợp đồng (chỉ Admin/Manage thuộc đúng tổ chức).
+   */
+  public static async updateContract(
+    contractId: number,
+    organizationId: number,
+    dto: {
+      vehicleId?: number;
+      startTime?: string;
+      endTime?: string;
+      price?: number;
+      depositAmount?: number;
+      notes?: string;
+    }
+  ): Promise<RentalContractResponse> {
+    const existing = await prisma.rentalContract.findFirst({
+      where: { id: contractId, organizationId },
+      include: { customer: true, vehicle: true, createdByStaff: true },
+    });
+
+    if (!existing) {
+      throw new Error('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.');
+    }
+
+    if (existing.status === ContractStatus.COMPLETED || existing.status === ContractStatus.CANCELLED) {
+      throw new ConflictError('Không thể chỉnh sửa hợp đồng đã kết thúc hoặc đã hủy.');
+    }
+
+    const updateData: Record<string, unknown> = {};
+
+    let nextStart = existing.startTime;
+    let nextEnd = existing.endTime;
+    if (dto.startTime !== undefined) {
+      const parsedStart = new Date(dto.startTime);
+      if (Number.isNaN(parsedStart.getTime())) {
+        throw new Error('Thời gian bắt đầu thuê không hợp lệ.');
+      }
+      nextStart = parsedStart;
+      updateData.startTime = parsedStart;
+    }
+    if (dto.endTime !== undefined) {
+      const parsedEnd = new Date(dto.endTime);
+      if (Number.isNaN(parsedEnd.getTime())) {
+        throw new Error('Thời gian kết thúc thuê không hợp lệ.');
+      }
+      nextEnd = parsedEnd;
+      updateData.endTime = parsedEnd;
+    }
+    if (nextEnd <= nextStart) {
+      throw new Error('Thời gian trả xe phải sau thời gian nhận xe.');
+    }
+
+    if (dto.price !== undefined) {
+      const numPrice = Number(dto.price);
+      if (!Number.isFinite(numPrice) || numPrice <= 0 || numPrice > 10_000_000_000) {
+        throw new Error('Đơn giá thuê không hợp lệ.');
+      }
+      updateData.price = numPrice;
+    }
+    if (dto.depositAmount !== undefined) {
+      const numDep = Number(dto.depositAmount);
+      if (!Number.isFinite(numDep) || numDep < 0 || numDep > 10_000_000_000) {
+        throw new Error('Tiền đặt cọc không hợp lệ.');
+      }
+      updateData.depositAmount = numDep;
+    }
+    if (dto.notes !== undefined) {
+      updateData.notes = String(dto.notes).slice(0, 1000);
+    }
+
+    const requestedVehicleId =
+      dto.vehicleId !== undefined && Number.isInteger(Number(dto.vehicleId)) && Number(dto.vehicleId) > 0
+        ? Number(dto.vehicleId)
+        : undefined;
+    const isChangingVehicle = Boolean(requestedVehicleId && requestedVehicleId !== existing.vehicleId);
+
+    if (isChangingVehicle && requestedVehicleId) {
+      const nextVehicle = await prisma.vehicle.findFirst({
+        where: { id: requestedVehicleId, organizationId },
+      });
+      if (!nextVehicle) {
+        throw new Error('Phương tiện mới không tồn tại hoặc không thuộc doanh nghiệp của bạn.');
+      }
+      if (nextVehicle.status !== 'AVAILABLE') {
+        throw new ConflictError(`Phương tiện ${nextVehicle.licensePlate} hiện không ở trạng thái Sẵn sàng cho thuê.`);
+      }
+      updateData.vehicleId = requestedVehicleId;
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      if (isChangingVehicle && requestedVehicleId && existing.status === ContractStatus.ACTIVE) {
+        await tx.vehicle.update({
+          where: { id: existing.vehicleId },
+          data: { status: 'AVAILABLE' },
+        });
+        await tx.vehicle.update({
+          where: { id: requestedVehicleId },
+          data: { status: 'RENTED' },
+        });
+      }
+
+      return tx.rentalContract.update({
+        where: { id: contractId },
+        data: updateData,
+        include: {
+          customer: true,
+          vehicle: true,
+          createdByStaff: true,
+        },
+      });
+    });
+
+    return new RentalContractResponse(updated as any);
+  }
+
+  /**
    * Quản lý xác nhận hợp đồng (DRAFT -> CONFIRMED)
    */
   public static async confirmContract(contractId: number, organizationId: number): Promise<void> {

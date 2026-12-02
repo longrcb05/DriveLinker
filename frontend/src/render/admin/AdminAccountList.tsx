@@ -11,6 +11,7 @@ import { ArrowLeft, Search, ShieldCheck, Users, Globe } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useLanguage } from '../../context/LanguageContext';
 import coreAdminService from '../../api/coreAdminService';
+import { hasRealCoreToken } from '../../api/axiosClient';
 
 type ExtendedAdminAccount = AdminAccount & {
   phone?: string;
@@ -180,24 +181,23 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
       lastLogin: 'Chưa đăng nhập'
     };
 
-    try {
-      const createdRes = await coreAdminService.createAccount({
-        username,
-        password: form.password,
-        fullName: form.fullName.trim(),
-        email: form.email.trim(),
-        role: form.role
-      });
-      const createdData = createdRes?.data || createdRes;
-      if (createdData?.id) {
-        account.id = String(createdData.id);
-      }
-    } catch (apiErr: any) {
-      if (apiErr?.response) {
-        setError(apiErr.response.data?.message || 'Không thể tạo tài khoản trên hệ thống.');
+    if (hasRealCoreToken()) {
+      try {
+        const createdRes = await coreAdminService.createAccount({
+          username,
+          password: form.password,
+          fullName: form.fullName.trim(),
+          email: form.email.trim(),
+          role: form.role
+        });
+        const createdData = createdRes?.data || createdRes;
+        if (createdData?.id) {
+          account.id = String(createdData.id);
+        }
+      } catch (apiErr: any) {
+        setError(apiErr?.response?.data?.message || apiErr?.message || 'Không thể tạo tài khoản trên hệ thống.');
         return;
       }
-      // fallback khi mất mạng
     }
 
     if (commit([...accounts, account], 'Đã thêm tài khoản ' + username + '.')) {
@@ -226,13 +226,11 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
     const nextLocked = !currentlyLocked;
     if (!window.confirm(`${nextLocked ? 'Khóa' : 'Mở khóa'} tài khoản ${account.username}?`)) return;
 
-    try {
-      if (/^\d+$/.test(String(account.id))) {
+    if (hasRealCoreToken() && /^\d+$/.test(String(account.id))) {
+      try {
         await coreAdminService.toggleAccountLock(account.id, nextLocked ? 'LOCKED' : 'ACTIVE');
-      }
-    } catch (apiErr: any) {
-      if (apiErr?.response) {
-        setError(apiErr.response.data?.message || 'Không thể cập nhật trạng thái tài khoản trên hệ thống.');
+      } catch (apiErr: any) {
+        setError(apiErr?.response?.data?.message || apiErr?.message || 'Không thể cập nhật trạng thái tài khoản trên hệ thống.');
         return;
       }
     }
@@ -248,24 +246,12 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
       emitPlatformSync();
     }
   };
-// Kiểm tra mật khẩu hiện tại trước khi lưu mật khẩu mới.
-  const changePassword = (event: FormEvent<HTMLFormElement>) => {
+// Kiểm tra mật khẩu hiện tại trước khi lưu mật khẩu mới (đồng bộ Backend khi dùng JWT thật).
+  const changePassword = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const signedInUsername = sessionStorage.getItem('sys_core_username');
     if (!signedInUsername || passwordTarget !== signedInUsername) {
       setError('Bạn chỉ có thể đổi mật khẩu của chính mình.');
-      return;
-    }
-    let latestAccounts: ExtendedAdminAccount[];
-    try {
-      latestAccounts = getAdminAccounts();
-    } catch {
-      setError('Không thể đọc dữ liệu tài khoản trên trình duyệt.');
-      return;
-    }
-    const account = latestAccounts.find(item => item.username === signedInUsername);
-    if (!account || account.password !== currentPassword) {
-      setError('Mật khẩu hiện tại không chính xác.');
       return;
     }
     if (newPassword.length < 6) {
@@ -274,6 +260,47 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
     }
     if (newPassword !== confirmPassword) {
       setError('Mật khẩu xác nhận không khớp.');
+      return;
+    }
+
+    let latestAccounts: ExtendedAdminAccount[];
+    try {
+      latestAccounts = getAdminAccounts() as ExtendedAdminAccount[];
+    } catch {
+      latestAccounts = accounts;
+    }
+    const account =
+      accounts.find((item) => item.username === signedInUsername) ||
+      latestAccounts.find((item) => item.username === signedInUsername);
+
+    if (hasRealCoreToken()) {
+      const targetId = account?.id && /^\d+$/.test(String(account.id)) ? String(account.id) : '';
+      if (!targetId) {
+        setError('Không tìm thấy ID tài khoản quản trị trên máy chủ. Vui lòng tải lại trang.');
+        return;
+      }
+      try {
+        await coreAdminService.updateAccount(targetId, {
+          currentPassword,
+          newPassword,
+        });
+      } catch (apiErr: any) {
+        setError(apiErr?.response?.data?.message || apiErr?.message || 'Không thể đổi mật khẩu trên máy chủ.');
+        return;
+      }
+      recordAdminAction('ĐỔI MẬT KHẨU', `Đổi mật khẩu tài khoản ${signedInUsername}`);
+      emitPlatformSync();
+      setError('');
+      setNotice(`Đã đổi mật khẩu cho ${passwordTarget} trên hệ thống.`);
+      setPasswordTarget(null);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      return;
+    }
+
+    if (!account || account.password !== currentPassword) {
+      setError('Mật khẩu hiện tại không chính xác.');
       return;
     }
     if (commit(latestAccounts.map((item) => item.username === passwordTarget ? { ...item, password: newPassword } : item), `Đã đổi mật khẩu cho ${passwordTarget}.`)) {

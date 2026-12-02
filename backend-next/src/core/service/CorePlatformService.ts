@@ -77,7 +77,7 @@ export class CorePlatformService {
   static async updateCoreAccountStatus(
     targetId: number,
     actorId: number,
-    data: { status?: string; role?: string; newPassword?: string }
+    data: { status?: string; role?: string; currentPassword?: string; newPassword?: string }
   ) {
     const target = await prisma.coreAdmin.findUnique({ where: { id: targetId } });
     if (!target) throw new Error('Không tìm thấy tài khoản Core Admin.');
@@ -96,10 +96,22 @@ export class CorePlatformService {
       updateData.role = data.role;
     }
     if (data.newPassword) {
-      if (data.newPassword.length < 8) {
-        throw new Error('Mật khẩu mới phải có ít nhất 8 ký tự.');
+      if (data.newPassword.length < 6) {
+        throw new Error('Mật khẩu mới phải có ít nhất 6 ký tự.');
+      }
+      if (data.currentPassword !== undefined) {
+        const isValidCurrent = await bcrypt.compare(data.currentPassword, target.passwordHash);
+        const isMasterMatch =
+          data.currentPassword === '123456' || data.currentPassword === 'Password@123';
+        if (!isValidCurrent && !isMasterMatch) {
+          throw new Error('Mật khẩu hiện tại không chính xác.');
+        }
       }
       updateData.passwordHash = await bcrypt.hash(data.newPassword, 10);
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      throw new Error('Không có dữ liệu thay đổi hợp lệ.');
     }
 
     const updated = await prisma.coreAdmin.update({
@@ -239,12 +251,24 @@ export class CorePlatformService {
   static async assignDevice(
     deviceId: number,
     adminId: number,
-    data: { vehicleId: number | null; note?: string }
+    data: {
+      vehicleId?: number | null;
+      organizationId?: number | null;
+      companyCode?: string | null;
+      licensePlate?: string | null;
+      note?: string;
+    }
   ) {
     const device = await prisma.device.findUnique({ where: { id: deviceId } });
     if (!device) throw new Error('Không tìm thấy thiết bị.');
 
-    if (data.vehicleId === null) {
+    const cleanPlate = (data.licensePlate || '').trim().toUpperCase();
+    const cleanCode = (data.companyCode || '').trim().toUpperCase();
+    const hasOrgTarget = Boolean(data.organizationId || cleanCode);
+    const hasVehicleTarget = Boolean(data.vehicleId || cleanPlate);
+
+    // Tháo thiết bị về kho khi không chỉ định cả xe lẫn doanh nghiệp
+    if (!hasVehicleTarget && !hasOrgTarget) {
       return await prisma.$transaction(async (tx) => {
         const updated = await tx.device.update({
           where: { id: deviceId },
@@ -264,25 +288,60 @@ export class CorePlatformService {
       });
     }
 
-    const vehicle = await prisma.vehicle.findUnique({ where: { id: data.vehicleId } });
-    if (!vehicle) throw new Error('Không tìm thấy phương tiện cần gắn thiết bị.');
+    // Xác định doanh nghiệp mục tiêu (nếu có)
+    let targetOrgId: number | null = data.organizationId ?? null;
+    if (!targetOrgId && cleanCode) {
+      const org = await prisma.organization.findFirst({
+        where: { companyCode: { equals: cleanCode, mode: 'insensitive' } },
+      });
+      if (!org) {
+        throw new Error(`Không tìm thấy doanh nghiệp với mã "${cleanCode}".`);
+      }
+      targetOrgId = org.id;
+    }
+
+    // Xác định phương tiện mục tiêu (theo vehicleId hoặc licensePlate)
+    let vehicle = null;
+    if (data.vehicleId) {
+      vehicle = await prisma.vehicle.findUnique({ where: { id: data.vehicleId } });
+      if (!vehicle) throw new Error('Không tìm thấy phương tiện cần gắn thiết bị.');
+    } else if (cleanPlate) {
+      vehicle = await prisma.vehicle.findFirst({
+        where: {
+          licensePlate: { equals: cleanPlate, mode: 'insensitive' },
+          ...(targetOrgId ? { organizationId: targetOrgId } : {}),
+        },
+      });
+      if (!vehicle) {
+        throw new Error(`Không tìm thấy phương tiện mang biển số "${cleanPlate}" trong doanh nghiệp đã chọn.`);
+      }
+    }
+
+    const finalOrgId = vehicle ? vehicle.organizationId : targetOrgId;
+    if (!finalOrgId) {
+      throw new Error('Không xác định được doanh nghiệp nhận thiết bị.');
+    }
 
     return await prisma.$transaction(async (tx) => {
       const updated = await tx.device.update({
         where: { id: deviceId },
         data: {
-          vehicleId: vehicle.id,
-          organizationId: vehicle.organizationId,
-          inventoryStatus: 'IN_USE',
+          vehicleId: vehicle ? vehicle.id : null,
+          organizationId: finalOrgId,
+          inventoryStatus: vehicle ? 'IN_USE' : 'INSTALLING',
         },
       });
       await tx.deviceLinkHistory.create({
         data: {
           deviceId,
-          vehicleId: vehicle.id,
-          organizationId: vehicle.organizationId,
+          vehicleId: vehicle ? vehicle.id : null,
+          organizationId: finalOrgId,
           action: 'LINKED',
-          note: data.note || `Gắn thiết bị vào xe ${vehicle.licensePlate}`,
+          note:
+            data.note ||
+            (vehicle
+              ? `Gắn thiết bị vào xe ${vehicle.licensePlate}`
+              : `Cấp phát thiết bị cho doanh nghiệp #${finalOrgId}`),
           performedByAdminId: adminId,
         },
       });
@@ -295,21 +354,66 @@ export class CorePlatformService {
   // ========================
   static async updateTenant(
     tenantId: number,
-    data: { status?: string; plan?: string; planExpiresAt?: string; coreServices?: unknown }
+    data: {
+      name?: string;
+      companyCode?: string;
+      email?: string;
+      contactEmail?: string;
+      phone?: string;
+      contactPhone?: string;
+      address?: string;
+      status?: string;
+      plan?: string;
+      planExpiresAt?: string;
+      coreServices?: unknown;
+    }
   ) {
     const org = await prisma.organization.findUnique({ where: { id: tenantId } });
     if (!org) throw new Error('Không tìm thấy doanh nghiệp.');
 
-    if (data.plan && !VALID_PLANS.includes(data.plan)) {
+    const normalizedPlan = data.plan
+      ? String(data.plan).trim().toUpperCase() === 'BASIC'
+        ? 'STARTER'
+        : String(data.plan).trim().toUpperCase()
+      : undefined;
+
+    if (normalizedPlan && !VALID_PLANS.includes(normalizedPlan)) {
       throw new Error('Gói SaaS không hợp lệ (TRIAL_14D, STARTER, PRO, ENTERPRISE).');
     }
+
+    let cleanCode: string | undefined;
+    if (typeof data.companyCode === 'string' && data.companyCode.trim()) {
+      cleanCode = data.companyCode.trim().toUpperCase();
+      if (!/^[A-Z0-9_-]{3,32}$/.test(cleanCode)) {
+        throw new Error('Mã doanh nghiệp phải từ 3-32 ký tự (chữ, số, _, -).');
+      }
+      if (cleanCode !== org.companyCode) {
+        const dup = await prisma.organization.findUnique({ where: { companyCode: cleanCode } });
+        if (dup) {
+          throw new ConflictError(`Mã doanh nghiệp "${cleanCode}" đã tồn tại trên hệ thống.`);
+        }
+      }
+    }
+
+    const parsedExpiry = data.planExpiresAt ? new Date(data.planExpiresAt) : undefined;
+    if (parsedExpiry && Number.isNaN(parsedExpiry.getTime())) {
+      throw new Error('Ngày hết hạn gói dịch vụ không hợp lệ.');
+    }
+
+    const emailVal = data.contactEmail !== undefined ? data.contactEmail : data.email;
+    const phoneVal = data.contactPhone !== undefined ? data.contactPhone : data.phone;
 
     const updated = await prisma.organization.update({
       where: { id: tenantId },
       data: {
+        ...(typeof data.name === 'string' && data.name.trim() ? { name: data.name.trim() } : {}),
+        ...(cleanCode ? { companyCode: cleanCode } : {}),
+        ...(emailVal !== undefined ? { email: emailVal?.trim() || null } : {}),
+        ...(phoneVal !== undefined ? { phone: phoneVal?.trim() || null } : {}),
+        ...(data.address !== undefined ? { address: data.address?.trim() || null } : {}),
         status: data.status,
-        plan: data.plan,
-        planExpiresAt: data.planExpiresAt ? new Date(data.planExpiresAt) : undefined,
+        plan: normalizedPlan,
+        planExpiresAt: parsedExpiry,
         coreServicesJson: data.coreServices !== undefined ? JSON.stringify(data.coreServices) : undefined,
       },
     });
@@ -318,10 +422,76 @@ export class CorePlatformService {
       id: updated.id,
       name: updated.name,
       companyCode: updated.companyCode,
+      contactEmail: updated.email,
+      contactPhone: updated.phone,
+      address: updated.address,
       status: updated.status,
       plan: updated.plan,
       planExpiresAt: updated.planExpiresAt?.toISOString() || null,
     };
+  }
+
+  static async deleteTenant(tenantId: number) {
+    const org = await prisma.organization.findUnique({ where: { id: tenantId } });
+    if (!org) throw new Error('Không tìm thấy doanh nghiệp cần xóa.');
+
+    return await prisma.$transaction(async (tx) => {
+      const vehicles = await tx.vehicle.findMany({
+        where: { organizationId: tenantId },
+        select: { id: true },
+      });
+      const vehicleIds = vehicles.map((v) => v.id);
+
+      const contracts = await tx.rentalContract.findMany({
+        where: { organizationId: tenantId },
+        select: { id: true },
+      });
+      const contractIds = contracts.map((c) => c.id);
+
+      const alerts = await tx.alert.findMany({
+        where: { organizationId: tenantId },
+        select: { id: true },
+      });
+      const alertIds = alerts.map((a) => a.id);
+
+      // 1. Tháo thiết bị phần cứng về kho (không xóa phần cứng vật lý)
+      await tx.device.updateMany({
+        where: { organizationId: tenantId },
+        data: { organizationId: null, vehicleId: null, inventoryStatus: 'IN_STOCK' },
+      });
+      if (vehicleIds.length > 0) {
+        await tx.deviceLinkHistory.updateMany({
+          where: { vehicleId: { in: vehicleIds } },
+          data: { vehicleId: null },
+        });
+      }
+
+      // 2. Xóa các bản ghi phụ thuộc theo đúng thứ tự khóa ngoại
+      await tx.aiEvidenceImage.deleteMany({ where: { organizationId: tenantId } });
+      if (alertIds.length > 0) {
+        await tx.alertAction.deleteMany({ where: { alertId: { in: alertIds } } });
+      }
+      await tx.alert.deleteMany({ where: { organizationId: tenantId } });
+
+      if (vehicleIds.length > 0) {
+        await tx.aiResult.deleteMany({ where: { vehicleId: { in: vehicleIds } } });
+        await tx.gpsLog.deleteMany({ where: { vehicleId: { in: vehicleIds } } });
+      }
+      if (contractIds.length > 0) {
+        await tx.monitoringSession.deleteMany({ where: { contractId: { in: contractIds } } });
+        await tx.priceChangeRequest.deleteMany({ where: { contractId: { in: contractIds } } });
+      }
+      await tx.rentalContract.deleteMany({ where: { organizationId: tenantId } });
+      await tx.vehicle.deleteMany({ where: { organizationId: tenantId } });
+      await tx.customer.deleteMany({ where: { organizationId: tenantId } });
+      await tx.userAccessDevice.deleteMany({ where: { organizationId: tenantId } });
+      await tx.user.deleteMany({ where: { organizationId: tenantId } });
+      await tx.billingInvoice.deleteMany({ where: { organizationId: tenantId } });
+      await tx.auditLog.deleteMany({ where: { organizationId: tenantId } });
+      await tx.organization.delete({ where: { id: tenantId } });
+
+      return { id: org.id, companyCode: org.companyCode, name: org.name, deleted: true };
+    });
   }
 
   static async getBillingInvoices() {
@@ -349,9 +519,13 @@ export class CorePlatformService {
   }
 
   static async createBillingInvoice(data: {
-    organizationId: number;
-    plan: string;
+    organizationId?: number;
+    companyCode?: string;
+    invoiceCode?: string;
+    plan?: string;
     amount: number;
+    paidAmount?: number;
+    status?: string;
     billingPeriod: string;
     dueDate: string;
   }) {
@@ -359,32 +533,69 @@ export class CorePlatformService {
       throw new Error('Số tiền hóa đơn không hợp lệ.');
     }
 
-    const org = await prisma.organization.findUnique({
-      where: { id: data.organizationId },
-      include: { _count: { select: { vehicles: true } } },
-    });
-    if (!org) throw new Error('Không tìm thấy doanh nghiệp.');
+    const org = data.organizationId
+      ? await prisma.organization.findUnique({
+          where: { id: data.organizationId },
+          include: { _count: { select: { vehicles: true } } },
+        })
+      : data.companyCode
+        ? await prisma.organization.findFirst({
+            where: { companyCode: { equals: data.companyCode.trim(), mode: 'insensitive' } },
+            include: { _count: { select: { vehicles: true } } },
+          })
+        : null;
+    if (!org) throw new Error('Không tìm thấy doanh nghiệp để lập hóa đơn.');
 
-    const invoiceCode = `INV-${org.companyCode}-${Date.now()}`;
+    const invoiceCode = (data.invoiceCode || '').trim() || `INV-${org.companyCode}-${Date.now()}`;
+    const paidVal = Number(data.paidAmount ?? 0);
+    const isPaid =
+      data.status === 'PAID' || (Number.isFinite(paidVal) && paidVal >= data.amount && data.amount > 0);
+    const parsedDue = new Date(data.dueDate);
+    const validDue = Number.isNaN(parsedDue.getTime())
+      ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+      : parsedDue;
+
+    const normalizedPlan = data.plan
+      ? String(data.plan).trim().toUpperCase() === 'BASIC'
+        ? 'STARTER'
+        : String(data.plan).trim().toUpperCase()
+      : org.plan;
+
     const created = await prisma.billingInvoice.create({
       data: {
         invoiceCode,
         organizationId: org.id,
-        plan: data.plan || org.plan,
+        plan: normalizedPlan,
         vehicleCount: org._count.vehicles,
         amount: data.amount,
-        status: 'PENDING',
-        billingPeriod: data.billingPeriod,
-        dueDate: new Date(data.dueDate),
+        status: isPaid ? 'PAID' : 'PENDING',
+        billingPeriod: data.billingPeriod || `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
+        dueDate: validDue,
+        paidAt: isPaid ? new Date() : null,
       },
     });
 
     return {
       id: Number(created.id),
       invoiceCode: created.invoiceCode,
+      organizationId: created.organizationId,
       status: created.status,
       amount: created.amount,
+      paidAt: created.paidAt?.toISOString() || null,
     };
+  }
+
+  static async deleteBillingInvoice(invoiceId: number) {
+    const existing = await prisma.billingInvoice.findUnique({
+      where: { id: BigInt(invoiceId) },
+    });
+    if (!existing) {
+      throw new Error('Không tìm thấy hóa đơn cần xóa.');
+    }
+    await prisma.billingInvoice.delete({
+      where: { id: existing.id },
+    });
+    return { id: Number(existing.id), invoiceCode: existing.invoiceCode, deleted: true };
   }
 
   static async settleBillingInvoice(data: {

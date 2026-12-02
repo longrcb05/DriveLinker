@@ -21,6 +21,11 @@ export const coreAdminService = {
     return res.data;
   },
 
+  deleteTenant: async (tenantId: number | string) => {
+    const res = await axiosClient.delete(`/core/tenants/${tenantId}`);
+    return res.data;
+  },
+
   impersonate: async (tenantId: number) => {
     const res = await axiosClient.post(`/core/tenants/${tenantId}/impersonate`, {});
     return res.data;
@@ -49,6 +54,14 @@ export const coreAdminService = {
 
   toggleAccountLock: async (id: number | string, status?: 'ACTIVE' | 'LOCKED') => {
     const res = await axiosClient.put(`/core/accounts/${id}/lock`, status ? { status } : {});
+    return res.data;
+  },
+
+  updateAccount: async (
+    id: number | string,
+    data: { status?: 'ACTIVE' | 'LOCKED'; role?: string; currentPassword?: string; newPassword?: string }
+  ) => {
+    const res = await axiosClient.patch(`/core/accounts/${id}/status`, data);
     return res.data;
   },
 
@@ -86,7 +99,16 @@ export const coreAdminService = {
     return res.data;
   },
 
-  assignDevice: async (id: number | string, data: { vehicleId: number | null; note?: string }) => {
+  assignDevice: async (
+    id: number | string,
+    data: {
+      vehicleId?: number | null;
+      organizationId?: number | null;
+      companyCode?: string | null;
+      licensePlate?: string | null;
+      note?: string;
+    }
+  ) => {
     const res = await axiosClient.post(`/core/devices/${id}/assign`, data);
     return res.data;
   },
@@ -94,6 +116,26 @@ export const coreAdminService = {
   // ===== BILLING & INVOICES API =====
   getBillingInvoices: async () => {
     const res = await axiosClient.get('/core/billing/invoices');
+    return res.data;
+  },
+
+  createBillingInvoice: async (data: {
+    organizationId?: number;
+    companyCode?: string;
+    invoiceCode?: string;
+    plan?: string;
+    amount: number;
+    paidAmount?: number;
+    status?: string;
+    billingPeriod: string;
+    dueDate: string;
+  }) => {
+    const res = await axiosClient.post('/core/billing/invoices', data);
+    return res.data;
+  },
+
+  deleteBillingInvoice: async (invoiceId: number | string) => {
+    const res = await axiosClient.delete(`/core/billing/invoices/${invoiceId}`);
     return res.data;
   },
 

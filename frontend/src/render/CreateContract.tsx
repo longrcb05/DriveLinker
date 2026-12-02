@@ -11,7 +11,7 @@ import { useLanguage } from '../context/LanguageContext';
 import contractService from '../api/contractService';
 import customerService from '../api/customerService';
 import priceService from '../api/priceService';
-import axiosClient from '../api/axiosClient';
+import axiosClient, { hasRealTenantToken } from '../api/axiosClient';
 import { vehicleService } from '../services/vehicleService';
 import { printContractElement } from '../utils/contractPrint';
 import { isManagerRole } from '../utils/roleUtils';
@@ -252,6 +252,16 @@ const sanitizeDigits = (value: string, maxLen: number): string =>
 
 const sanitizePersonName = (value: string): string =>
     value.replace(/[0-9!@#$%^&*()_+=[\]{};:"\\|<>/?~`]/g, '');
+
+const parseLocalDateTimeInput = (raw?: string, endOfDayFallback = false): Date | null => {
+    if (!raw || !String(raw).trim()) return null;
+    const trimmed = String(raw).trim();
+    const candidate = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+        ? `${trimmed}T${endOfDayFallback ? '23:59:59' : '00:00:00'}`
+        : trimmed;
+    const parsed = new Date(candidate);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+};
 
 const toDateTimeLocalInput = (raw?: string): string => {
     if (!raw) return '';
@@ -1192,6 +1202,70 @@ export default function CreateContract() {
 
                 const prevMeta = editingContractMetaRef.current || {};
                 const oldPlate = originalEditPlateRef.current;
+
+                // Nếu đang có phiên JWT thật -> đồng bộ chỉnh sửa hợp đồng lên Backend PUT /api/contracts/[id] trước
+                if (hasRealTenantToken()) {
+                    const numericBackendId =
+                        prevMeta.backendId ||
+                        (/^HD-(\d+)$/.test(String(editContractId))
+                            ? Number(String(editContractId).replace(/^HD-/, ''))
+                            : /^\d+$/.test(String(editContractId))
+                              ? Number(editContractId)
+                              : null);
+
+                    if (numericBackendId) {
+                        try {
+                            const startDt = parseLocalDateTimeInput(formData.rentStartDate, false);
+                            const endDt = parseLocalDateTimeInput(formData.rentEndDate, true);
+                            if (formData.rentStartDate && !startDt) {
+                                throw new Error('Thời gian nhận xe không hợp lệ.');
+                            }
+                            if (formData.rentEndDate && !endDt) {
+                                throw new Error('Thời gian trả xe không hợp lệ.');
+                            }
+                            if (startDt && endDt && endDt <= startDt) {
+                                throw new Error('Thời gian trả xe phải sau thời gian nhận xe.');
+                            }
+
+                            let resolvedVehicleId: number | undefined;
+                            if (oldPlate && cleanPlate && oldPlate !== cleanPlate) {
+                                const vListRes = await axiosClient.get('/vehicles');
+                                const vList = vListRes?.data?.data || vListRes?.data || [];
+                                const normalizedTargetPlate = cleanPlate.replace(/\./g, '').toUpperCase();
+                                const matchedV = Array.isArray(vList)
+                                    ? vList.find(
+                                          (v: any) =>
+                                              (v.licensePlate || v.plate || '').replace(/\./g, '').toUpperCase() ===
+                                              normalizedTargetPlate
+                                      )
+                                    : null;
+                                if (!matchedV) {
+                                    throw new Error(`Không tìm thấy phương tiện ${cleanPlate} trên hệ thống Backend.`);
+                                }
+                                resolvedVehicleId = Number(matchedV.id);
+                            }
+
+                            await contractService.update(numericBackendId, {
+                                ...(resolvedVehicleId ? { vehicleId: resolvedVehicleId } : {}),
+                                ...(startDt ? { startTime: startDt.toISOString() } : {}),
+                                ...(endDt ? { endTime: endDt.toISOString() } : {}),
+                                price: enteredPrice,
+                                depositAmount: Number(formData.depositAmount) || 0,
+                                notes: `Cập nhật hợp đồng thuê xe ${cleanPlate || 'tự lái'} - Khách: ${formData.renterName}`,
+                            });
+                        } catch (editErr: any) {
+                            setIsSaving(false);
+                            return failValidation(
+                                editErr?.response?.data?.message ||
+                                    editErr?.message ||
+                                    (language === 'vi'
+                                        ? 'Không thể cập nhật hợp đồng lên máy chủ. Vui lòng thử lại.'
+                                        : 'Failed to update contract on Backend server.')
+                            );
+                        }
+                    }
+                }
+
                 const updatedContract = {
                     ...prevMeta,
                     id: String(editContractId),
@@ -1262,67 +1336,65 @@ export default function CreateContract() {
                 return;
             }
 
-            const token = localStorage.getItem('token');
+            const isRealSession = hasRealTenantToken();
             let backendContractId: number | null = null;
             const basePriceForContract = hasCustomPriceDiff ? standardVehiclePrice : enteredPrice;
 
-            if (token) {
+            const startDt = parseLocalDateTimeInput(formData.rentStartDate, false) || new Date();
+            let endDt =
+                parseLocalDateTimeInput(formData.rentEndDate, true) ||
+                new Date(startDt.getTime() + 86400000 * 3);
+            if (formData.rentStartDate && !parseLocalDateTimeInput(formData.rentStartDate, false)) {
+                setIsSaving(false);
+                return failValidation('Định dạng ngày giờ nhận xe không hợp lệ.');
+            }
+            if (formData.rentEndDate && !parseLocalDateTimeInput(formData.rentEndDate, true)) {
+                setIsSaving(false);
+                return failValidation('Định dạng ngày giờ trả xe không hợp lệ.');
+            }
+            if (endDt <= startDt) {
+                endDt = new Date(startDt.getTime() + 86400000);
+            }
+
+            if (isRealSession) {
                 try {
                     // 1. Phân giải hoặc tự động tạo thông tin khách hàng trên Backend
                     let resolvedCustomerId: number | null = null;
                     const cleanPhone = formData.renterPhone.trim();
                     const cleanCccd = formData.cccdNumber.trim();
-                    try {
-                        const custRes = await customerService.getAll();
-                        const custList = custRes?.data || custRes || [];
-                        const foundCust = Array.isArray(custList)
-                            ? custList.find((c: any) => c.phone === cleanPhone || (cleanCccd && c.idCardNumber === cleanCccd))
-                            : null;
-                        if (foundCust) {
-                            resolvedCustomerId = foundCust.id;
-                        } else if (formData.renterName.trim()) {
-                            const newCust = await customerService.create({
-                                fullName: formData.renterName.trim(),
-                                phone: cleanPhone,
-                                idCardNumber: cleanCccd,
-                                drivingLicense: formData.licenseNumber?.trim() || undefined,
-                                address: formData.renterAddress?.trim() || undefined,
-                            });
-                            resolvedCustomerId = newCust?.data?.id || newCust?.id || null;
-                        }
-                    } catch (custErr) {
-                        console.warn('Lỗi tra cứu khách hàng backend:', custErr);
+                    const custRes = await customerService.getAll();
+                    const custList = custRes?.data || custRes || [];
+                    const foundCust = Array.isArray(custList)
+                        ? custList.find((c: any) => c.phone === cleanPhone || (cleanCccd && c.idCardNumber === cleanCccd))
+                        : null;
+                    if (foundCust) {
+                        resolvedCustomerId = foundCust.id;
+                    } else if (formData.renterName.trim()) {
+                        const newCust = await customerService.create({
+                            fullName: formData.renterName.trim(),
+                            phone: cleanPhone,
+                            idCardNumber: cleanCccd,
+                            drivingLicense: formData.licenseNumber?.trim() || undefined,
+                            address: formData.renterAddress?.trim() || undefined,
+                        });
+                        resolvedCustomerId = newCust?.data?.id || newCust?.id || null;
                     }
 
                     // 2. Phân giải ID phương tiện trên Backend theo biển số (bỏ qua dấu chấm khác biệt FE/BE)
                     let resolvedVehicleId: number | null = null;
                     const normalizedTargetPlate = cleanPlate.replace(/\./g, '').toUpperCase();
-                    try {
-                        const vListRes = await axiosClient.get('/vehicles');
-                        const vList = vListRes?.data?.data || vListRes?.data || [];
-                        const matchedV = Array.isArray(vList)
-                            ? vList.find((v: any) => (v.licensePlate || v.plate || '').replace(/\./g, '').toUpperCase() === normalizedTargetPlate)
-                            : null;
-                        if (matchedV) {
-                            resolvedVehicleId = matchedV.id;
-                        }
-                    } catch (vErr) {
-                        console.warn('Lỗi tra cứu phương tiện backend:', vErr);
+                    const vListRes = await axiosClient.get('/vehicles');
+                    const vList = vListRes?.data?.data || vListRes?.data || [];
+                    const matchedV = Array.isArray(vList)
+                        ? vList.find((v: any) => (v.licensePlate || v.plate || '').replace(/\./g, '').toUpperCase() === normalizedTargetPlate)
+                        : null;
+                    if (matchedV) {
+                        resolvedVehicleId = matchedV.id;
                     }
 
-                    // 3. Tạo hợp đồng trên Backend (chỉ gọi khi có đủ customerId & vehicleId hợp lệ)
+                    // 3. Tạo hợp đồng trên Backend (bắt buộc thành công, KHÔNG nuốt lỗi 400/403/409 để tạo hợp đồng ACTIVE giả)
                     if (!resolvedCustomerId || !resolvedVehicleId) {
-                        throw new Error('Không phân giải được ID khách hàng hoặc phương tiện trên Backend.');
-                    }
-
-                    const startDt = formData.rentStartDate
-                        ? new Date(`${formData.rentStartDate}T00:00:00`)
-                        : new Date();
-                    let endDt = formData.rentEndDate
-                        ? new Date(`${formData.rentEndDate}T23:59:59`)
-                        : new Date(startDt.getTime() + 86400000 * 3);
-                    if (endDt <= startDt) {
-                        endDt = new Date(startDt.getTime() + 86400000);
+                        throw new Error('Không phân giải được ID khách hàng hoặc phương tiện trên hệ thống Backend.');
                     }
 
                     const beContract = await contractService.create({
@@ -1335,22 +1407,30 @@ export default function CreateContract() {
                         notes: `Hợp đồng thuê xe ${cleanPlate || 'tự lái'} - Khách: ${formData.renterName}`
                     });
                     backendContractId = beContract?.data?.id || beContract?.id || null;
+                    if (!backendContractId) {
+                        throw new Error('Backend không trả về mã hợp đồng sau khi tạo.');
+                    }
 
                     // Kích hoạt hợp đồng sang ACTIVE trên DB (DRAFT -> CONFIRMED -> ACTIVE) & tạo MonitoringSession
-                    if (backendContractId) {
-                        try {
-                            await contractService.confirm(backendContractId);
-                            await contractService.handover(backendContractId);
-                        } catch (activateErr) {
-                            console.warn('Cảnh báo kích hoạt hợp đồng sang ACTIVE trên Backend:', activateErr);
-                        }
+                    try {
+                        await contractService.confirm(backendContractId);
+                        await contractService.handover(backendContractId);
+                    } catch (activateErr) {
+                        console.warn('Hợp đồng đã tạo (DRAFT) trên Backend, chờ kích hoạt/bàn giao:', activateErr);
                     }
-                } catch (beErr) {
-                    console.warn('Lỗi ghi nhận hợp đồng Backend:', beErr);
+                } catch (beErr: any) {
+                    setIsSaving(false);
+                    return failValidation(
+                        beErr?.response?.data?.message ||
+                            beErr?.message ||
+                            (language === 'vi'
+                                ? 'Không thể tạo hợp đồng trên Backend. Vui lòng kiểm tra dữ liệu và thử lại.'
+                                : 'Failed to create contract on Backend server.')
+                    );
                 }
             }
 
-            const contractId = `HD-${Date.now().toString().slice(-6)}`;
+            const contractId = backendContractId ? `HD-${backendContractId}` : `HD-${Date.now().toString().slice(-6)}`;
 
             const newContract = {
                 id: contractId,
@@ -1392,31 +1472,52 @@ export default function CreateContract() {
                     localStorage.getItem('userName') ||
                     localStorage.getItem('username') ||
                     'Nhân viên kinh doanh';
+                const reasonText =
+                    priceChangeReason.trim() ||
+                    `Đề xuất điều chỉnh đơn giá xe ${cleanPlate} cho khách ${formData.renterName}`;
 
-                if (backendContractId) {
+                if (isRealSession && backendContractId) {
                     try {
-                        await priceService.createRequest(backendContractId, {
+                        const prRes = await priceService.createRequest(backendContractId, {
                             proposedPrice: enteredPrice,
-                            reason: priceChangeReason.trim() || `Đề xuất điều chỉnh đơn giá xe ${cleanPlate} cho khách ${formData.renterName}`
+                            reason: reasonText
                         });
-                    } catch (prErr) {
-                        console.warn('Gửi duyệt giá lên backend fallback:', prErr);
+                        const prData = prRes?.data || prRes;
+                        const realPrId = prData?.id ? `REQ-${prData.id}` : `PR-${Date.now().toString().slice(-6)}`;
+                        existingPriceReqs.unshift({
+                            id: realPrId,
+                            tenantId,
+                            contractId,
+                            staff: staffName,
+                            reason: reasonText,
+                            suggestedPrice: enteredPrice,
+                            status: 'PENDING',
+                            createdAt: prData?.createdAt || new Date().toISOString()
+                        });
+                        localStorage.setItem('sys_price_requests', JSON.stringify(existingPriceReqs));
+                    } catch (prErr: any) {
+                        const prMsg = prErr?.response?.data?.message || prErr?.message || 'Không thể gửi yêu cầu duyệt giá lên máy chủ.';
+                        console.error('Lỗi gửi duyệt giá lên backend:', prErr);
+                        newContract.hasPendingRequest = false;
+                        existingContracts[0] = newContract;
+                        localStorage.setItem('sys_e_contracts', JSON.stringify(existingContracts));
+                        setError(
+                            `Hợp đồng đã lưu nhưng gửi duyệt giá thất bại: ${prMsg}. Bạn có thể gửi lại từ danh sách hợp đồng.`
+                        );
                     }
+                } else {
+                    existingPriceReqs.unshift({
+                        id: `PR-${Date.now().toString().slice(-6)}`,
+                        tenantId,
+                        contractId,
+                        staff: staffName,
+                        reason: reasonText,
+                        suggestedPrice: enteredPrice,
+                        status: 'PENDING',
+                        createdAt: new Date().toISOString()
+                    });
+                    localStorage.setItem('sys_price_requests', JSON.stringify(existingPriceReqs));
                 }
-
-                existingPriceReqs.unshift({
-                    id: `PR-${Date.now().toString().slice(-6)}`,
-                    tenantId,
-                    contractId,
-                    staff: staffName,
-                    reason:
-                        priceChangeReason.trim() ||
-                        `Đề xuất điều chỉnh đơn giá xe ${cleanPlate} cho khách ${formData.renterName}`,
-                    suggestedPrice: enteredPrice,
-                    status: 'PENDING',
-                    createdAt: new Date().toISOString()
-                });
-                localStorage.setItem('sys_price_requests', JSON.stringify(existingPriceReqs));
             }
 
             // Khóa dữ liệu formData trước khi cập nhật trạng thái xe & bắn sự kiện storage

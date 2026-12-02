@@ -5,12 +5,13 @@ import { Link } from 'react-router-dom';
 import { recordAdminAction } from './adminAudit';
 import { useLanguage } from '../../context/LanguageContext';
 import coreAdminService from '../../api/coreAdminService';
+import { hasRealCoreToken } from '../../api/axiosClient';
 
 type DeviceType = 'Camera' | 'DL GPS';
 type Status = 'Tồn kho' | 'Đang lắp đặt' | 'Đang sử dụng' | 'Lỗi' | 'Bảo hành' | 'Lỗi/Bảo hành';
 type Entry = { time: string; detail: string };
 type Device = { id: string; imei: string; serial: string; type: DeviceType; received: string; status: Status; tenantId: string; vehicle: string; history: Entry[] };
-type Tenant = { id: string; name: string };
+type Tenant = { id: string; name: string; code?: string };
 const key = 'sys_admin_inventory_demo_v1';
 const PLATFORM_SYNC_EVENT_NAME = 'sys_platform_sync_v1';
 const statuses: Status[] = ['Tồn kho', 'Đang lắp đặt', 'Đang sử dụng', 'Lỗi', 'Bảo hành'];
@@ -129,7 +130,11 @@ function readDevices(): Device[] {
 function readTenants(): Tenant[] {
     try {
         const data: unknown = JSON.parse(localStorage.getItem('sys_tenants') || '[]');
-        return Array.isArray(data) ? data.filter(t => typeof t.id === 'string' && typeof t.name === 'string') : [];
+        return Array.isArray(data)
+            ? data
+                  .filter((t) => typeof t.id === 'string' && typeof t.name === 'string')
+                  .map((t) => ({ id: t.id, name: t.name, code: typeof t.code === 'string' ? t.code : undefined }))
+            : [];
     } catch {
         return [];
     }
@@ -168,16 +173,17 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
         };
 
         const loadRemoteDevices = async () => {
+            if (!hasRealCoreToken()) return;
             try {
                 const res = await coreAdminService.getDevices();
                 const fetched = res?.data || res;
-                if (Array.isArray(fetched) && fetched.length > 0) {
+                if (Array.isArray(fetched)) {
                     const normalized = fetched.map(normalizeDeviceRecord);
                     setDevices(normalized);
                     localStorage.setItem(key, JSON.stringify(normalized));
                 }
-            } catch {
-                // fallback to local storage
+            } catch (err: any) {
+                setError(err?.response?.data?.message || 'Không thể tải danh sách thiết bị từ máy chủ.');
             }
         };
 
@@ -241,24 +247,23 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
         }
         const entry: Device = { ...form, imei, serial, id: `device-${Date.now()}-${Math.random().toString(36).slice(2)}`, history: [{ time: new Date().toISOString(), detail: `Nhập thiết bị · trạng thái ${form.status}` }] };
         
-        try {
-            const createdRes = await coreAdminService.createDevice({
-                deviceCode: serial,
-                imei,
-                serialNumber: serial,
-                deviceType: form.type === 'DL GPS' ? 'GPS' : 'CAMERA',
-                inventoryStatus: LOCAL_TO_API_STATUS[form.status] || 'IN_STOCK',
-            });
-            const createdData = createdRes?.data || createdRes;
-            if (createdData?.id) {
-                entry.id = String(createdData.id);
-            }
-        } catch (apiErr: any) {
-            if (apiErr?.response) {
-                setError(apiErr.response.data?.message || 'Không thể lưu thiết bị lên hệ thống.');
+        if (hasRealCoreToken()) {
+            try {
+                const createdRes = await coreAdminService.createDevice({
+                    deviceCode: serial,
+                    imei,
+                    serialNumber: serial,
+                    deviceType: form.type === 'DL GPS' ? 'GPS' : 'CAMERA',
+                    inventoryStatus: LOCAL_TO_API_STATUS[form.status] || 'IN_STOCK',
+                });
+                const createdData = createdRes?.data || createdRes;
+                if (createdData?.id) {
+                    entry.id = String(createdData.id);
+                }
+            } catch (apiErr: any) {
+                setError(apiErr?.response?.data?.message || apiErr?.message || 'Không thể lưu thiết bị lên hệ thống.');
                 return;
             }
-            // fallback local storage khi mất mạng
         }
 
         if (save([entry, ...devices], 'Đã thêm thiết bị.', `Thêm thiết bị ${serial}`)) {
@@ -270,15 +275,13 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
     const changeStatus = async (device: Device, next: Status) => {
         if (next === device.status) return;
         const detail = `Chuyển trạng thái: ${device.status} → ${next}`;
-        try {
-            if (/^\d+$/.test(String(device.id))) {
+        if (hasRealCoreToken() && /^\d+$/.test(String(device.id))) {
+            try {
                 await coreAdminService.updateDevice(device.id, {
                     inventoryStatus: LOCAL_TO_API_STATUS[next] || 'IN_STOCK',
                 });
-            }
-        } catch (apiErr: any) {
-            if (apiErr?.response) {
-                setError(apiErr.response.data?.message || 'Không thể cập nhật trạng thái thiết bị trên hệ thống.');
+            } catch (apiErr: any) {
+                setError(apiErr?.response?.data?.message || apiErr?.message || 'Không thể cập nhật trạng thái thiết bị trên hệ thống.');
                 return;
             }
         }
@@ -291,18 +294,38 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
         if (!device) return;
         const vehicle = linkVehicle.trim().toUpperCase();
         if (vehicle && !linkTenant) { setError('Vui lòng chọn doanh nghiệp trước khi nhập phương tiện.'); return; }
-        if (linkTenant && !tenants.some(t => t.id === linkTenant)) { setError('Doanh nghiệp không còn tồn tại.'); return; }
+        const matchedTenant = tenants.find(t => t.id === linkTenant);
+        if (linkTenant && !matchedTenant) { setError('Doanh nghiệp không còn tồn tại.'); return; }
         const detail = linkTenant ? `Liên kết với ${tenantName(linkTenant)}${vehicle ? ` · xe ${vehicle}` : ''}` : 'Đã tháo liên kết doanh nghiệp và phương tiện';
-        
-        try {
-            if (/^\d+$/.test(String(device.id)) && !linkTenant) {
-                await coreAdminService.assignDevice(device.id, { vehicleId: null, note: detail });
+        let nextStatus: Status = device.status;
+
+        if (hasRealCoreToken() && /^\d+$/.test(String(device.id))) {
+            try {
+                const orgIdMatch = /^ORG_(\d+)$/.exec(linkTenant);
+                const resolvedCode =
+                    matchedTenant?.code ||
+                    (linkTenant === 'COMPANY_A'
+                        ? 'CTA2026'
+                        : linkTenant === 'COMPANY_B'
+                          ? 'CTB2026'
+                          : linkTenant === 'COMPANY_C'
+                            ? 'CTC2026'
+                            : undefined);
+                await coreAdminService.assignDevice(device.id, {
+                    vehicleId: !linkTenant ? null : undefined,
+                    organizationId: orgIdMatch ? Number(orgIdMatch[1]) : undefined,
+                    companyCode: linkTenant ? resolvedCode : null,
+                    licensePlate: linkTenant && vehicle ? vehicle : null,
+                    note: detail,
+                });
+                nextStatus = !linkTenant ? 'Tồn kho' : vehicle ? 'Đang sử dụng' : 'Đang lắp đặt';
+            } catch (apiErr: any) {
+                setError(apiErr?.response?.data?.message || apiErr?.message || 'Không thể đồng bộ liên kết thiết bị lên máy chủ.');
+                return;
             }
-        } catch {
-            // fallback
         }
 
-        if (save(devices.map(d => d.id === device.id ? { ...d, tenantId: linkTenant, vehicle, history: [{ time: new Date().toISOString(), detail }, ...(d.history || [])] } : d), 'Đã cập nhật liên kết.', `${device.serial}: ${detail}`)) {
+        if (save(devices.map(d => d.id === device.id ? { ...d, status: nextStatus, tenantId: linkTenant, vehicle, history: [{ time: new Date().toISOString(), detail }, ...(d.history || [])] } : d), 'Đã cập nhật liên kết.', `${device.serial}: ${detail}`)) {
             setLinkTarget(null);
         }
     };

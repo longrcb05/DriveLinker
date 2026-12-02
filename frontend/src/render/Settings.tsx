@@ -365,8 +365,7 @@ export default function Settings() {
       safeParse<CoreServicesConfig>(`sys_core_services_${tenantId}`, DEFAULT_CORE_SERVICES)
     );
 
-    const token = localStorage.getItem('token');
-    if (token) {
+    if (hasRealTenantToken()) {
       try {
         const [usersRes, devicesRes, logsRes] = await Promise.all([
           axiosClient.get('/tenant/users'),
@@ -395,20 +394,23 @@ export default function Settings() {
 
         const rawDevices = Array.isArray(devicesRes?.data) ? devicesRes.data : [];
         setDeviceList(
-          rawDevices.map((d: any) => ({
-            id: String(d.id),
-            tenantId,
-            deviceName: d.deviceName || 'Web Browser',
-            deviceType: d.deviceType || 'DESKTOP',
-            os: d.os || 'Windows',
-            browser: d.browser || 'Chrome',
-            ip: d.ipAddress || '',
-            location: d.ipAddress || 'Việt Nam',
-            lastAccess: d.lastLoginAt ? new Date(d.lastLoginAt).toLocaleString('vi-VN') : '',
-            userName: d.userName || 'Nhân viên',
-            userRole: d.userRole || 'STAFF',
-            status: d.status || 'PENDING',
-          }))
+          rawDevices.map((d: any) => {
+            const rawType = String(d.deviceType || '').toUpperCase();
+            const mappedType: 'Mobile' | 'Laptop' | 'Desktop' =
+              rawType === 'MOBILE' ? 'Mobile' : rawType === 'LAPTOP' ? 'Laptop' : 'Desktop';
+            return {
+              id: String(d.id),
+              tenantId,
+              name: d.deviceName || 'Web Browser',
+              type: mappedType,
+              os: d.os || 'Windows',
+              browser: d.browser || 'Chrome',
+              ip: d.ipAddress || '',
+              account: d.userName || 'Nhân viên',
+              lastLogin: d.lastLoginAt ? new Date(d.lastLoginAt).toLocaleString('vi-VN') : '',
+              status: (d.status as AccessDevice['status']) || 'PENDING',
+            };
+          })
         );
 
         const rawLogs = Array.isArray(logsRes?.data) ? logsRes.data : [];
@@ -579,9 +581,8 @@ export default function Settings() {
 
     const normalizedCode = newCode.toUpperCase();
 
-    // Đồng bộ mã bảo mật lên backend nếu có token (bắt buộc thành công trên BE trước khi cập nhật UI)
-    const token = localStorage.getItem('token');
-    if (token) {
+    // Đồng bộ mã bảo mật lên backend nếu có JWT thật (bắt buộc thành công trên BE trước khi cập nhật UI)
+    if (hasRealTenantToken()) {
       try {
         await tenantService.updateCompanyCode(normalizedCode);
       } catch (err: any) {
@@ -630,8 +631,7 @@ export default function Settings() {
     action: 'APPROVED' | 'REJECTED' | 'LOCKED',
     customNote?: string
   ) => {
-    const token = localStorage.getItem('token');
-    if (token && /^\d+$/.test(id)) {
+    if (hasRealTenantToken() && /^\d+$/.test(id)) {
       try {
         const beStatus: 'APPROVED' | 'LOCKED' | 'PENDING' = action === 'REJECTED' ? 'LOCKED' : action;
         await tenantService.updateDeviceStatus(Number(id), beStatus);
@@ -724,8 +724,7 @@ export default function Settings() {
         ? 'MANAGER'
         : 'STAFF';
 
-    const token = localStorage.getItem('token');
-    if (token && !token.startsWith('dl_token_') && !token.startsWith('dl_impersonate_')) {
+    if (hasRealTenantToken()) {
       try {
         await axiosClient.post('/tenant/users', {
           username: cleanUsername,
@@ -846,8 +845,7 @@ export default function Settings() {
       return;
     }
 
-    const token = localStorage.getItem('token');
-    if (token && !token.startsWith('dl_token_') && !token.startsWith('dl_impersonate_') && /^\d+$/.test(String(account.id))) {
+    if (hasRealTenantToken() && /^\d+$/.test(String(account.id))) {
       try {
         await axiosClient.patch(`/tenant/users/${account.id}/status`, { status: nextStatus });
         setConfirmAccountId(null);
@@ -861,15 +859,9 @@ export default function Settings() {
         return;
       } catch (err: any) {
         const msg = err?.response?.data?.message || err?.message || '';
-        const isDbOffline =
-          !err?.response ||
-          msg.includes("Can't reach database server") ||
-          msg.includes('P1001') ||
-          msg.includes('Prisma');
-        if (!isDbOffline) {
-          showToast('error', msg || 'Lỗi cập nhật trạng thái tài khoản.');
-          return;
-        }
+        setConfirmAccountId(null);
+        showToast('error', msg || 'Lỗi cập nhật trạng thái tài khoản trên máy chủ.');
+        return;
       }
     }
 
@@ -1103,7 +1095,7 @@ export default function Settings() {
                         </label>
                         <input
                           type="text"
-                          maxLength={6}
+                          maxLength={20}
                           value={newCode}
                           onChange={(e) => setNewCode(e.target.value.toUpperCase())}
                           className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-sky-500 outline-none font-mono uppercase"
@@ -1116,7 +1108,7 @@ export default function Settings() {
                         </label>
                         <input
                           type="text"
-                          maxLength={6}
+                          maxLength={20}
                           value={confirmCode}
                           onChange={(e) => setConfirmCode(e.target.value.toUpperCase())}
                           className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-sky-500 outline-none font-mono uppercase"

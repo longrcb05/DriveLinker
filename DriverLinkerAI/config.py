@@ -4,8 +4,23 @@
 #      hệ thống (như ngáp to/nhỏ, nhắm mắt bao lâu, góc gục đầu), lập trình viên chỉ 
 #      cần sửa tại đây mà không cần can thiệp vào logic code cốt lõi.
 
+import os
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def resolve_ai_path(*parts: str) -> str:
+    """Neo mọi đường dẫn tài nguyên AI theo thư mục chứa DriverLinkerAI, không phụ thuộc CWD."""
+    return os.path.join(BASE_DIR, *parts)
+
+
 # 1. cấu hình 
 class Config:
+    BASE_DIR = BASE_DIR
+    YOLO_MODEL_PATH = resolve_ai_path("runs", "detect", "train", "weights", "best.pt")
+    FACE_LANDMARKER_PATH = resolve_ai_path("face_landmarker.task")
+    ALERT_SOUND_FILE = resolve_ai_path("am_thanh_canh_bao.wav")
+    FACE_MISSING_SOUND_FILE = resolve_ai_path("canh_bao_mat_mat.mp3")
 
     # ==========================================================
     # 1. CAMERA & SYSTEM - CẤU HÌNH CAMERA VÀ HỆ THỐNG
@@ -131,10 +146,10 @@ class Config:
     YELLOW_WARNING_WINDOW = 600.0    # Cửa sổ theo dõi cảnh báo vàng: 10 phút (600 giây)
     YELLOW_TO_ORANGE_COUNT = 5       # 5 cảnh báo vàng trong 10 phút sẽ tương đương Cảnh Báo Cam (80/100đ)
     YELLOW_TO_RED_COUNT = 5          # Alias giữ tương thích ngược
-    WARNING_LOG_FILE = "canh_bao_log.json" # File lưu dữ liệu cảnh báo (JSON)
-    WARNING_TEXT_LOG_FILE = "canh_bao_log.txt" # File text nhật ký cảnh báo trực quan
-    ORANGE_VOICE_FILE = "nhac_nho_tap_trung.mp3" # File âm thanh giọng nói nhắc nhở nhẹ nhàng khi Cảnh báo Cam
-    DROWSY_VOICE_FILE = "nhac_nho_tap_trung.mp3" # Alias tương thích ngược
+    WARNING_LOG_FILE = resolve_ai_path("canh_bao_log.json") # File lưu dữ liệu cảnh báo (JSON)
+    WARNING_TEXT_LOG_FILE = resolve_ai_path("canh_bao_log.txt") # File text nhật ký cảnh báo trực quan
+    ORANGE_VOICE_FILE = resolve_ai_path("nhac_nho_tap_trung.mp3") # File âm thanh giọng nói nhắc nhở nhẹ nhàng khi Cảnh báo Cam
+    DROWSY_VOICE_FILE = resolve_ai_path("nhac_nho_tap_trung.mp3") # Alias tương thích ngược
     ORANGE_VOICE_DURATION = 4.5      # Thời lượng phát giọng nói nhắc nhở (sau khi kết thúc sẽ reset điểm về 0)
     DROWSY_VOICE_DURATION = 4.5      # Alias tương thích ngược
 
@@ -180,15 +195,16 @@ class Config:
 
 
     # ==========================================================
-    # 10. VEHICLE INFO - THÔNG TIN XE & LÁI XE (Hiển thị trên ảnh bằng chứng)
+    # 10. VEHICLE INFO - THÔNG TIN XE & LÁI XE (Đồng bộ động từ Backend / .env)
     # ==========================================================
 
-    BIEN_SO_XE    = "51F-123.45"     # Biển số xe (chỉnh theo xe thực tế)
+    BIEN_SO_XE    = os.getenv("VEHICLE_PLATE", "").strip() or "CHUA_GAN_XE"  # Đồng bộ từ /api/iot/device-info hoặc biến môi trường VEHICLE_PLATE
     DINH_VI       = "Dang lay GPS..."  # Sẽ được gps_locator.py tự động cập nhật khi khởi chạy
     TOC_DO        = "0 km/h"         # Tốc độ hiện tại (cập nhật từ OBD hoặc GPS nếu có)
 
-    # Thư mục con lưu ảnh phân loại theo mức cảnh báo
-    EVIDENCE_DIR_VANG    = "bang_chung/CanhBaoVang"
-    EVIDENCE_DIR_CAM     = "bang_chung/CanhBaoCam"
-    EVIDENCE_DIR_DO      = "bang_chung/CanhBaoDo"
-    EVIDENCE_DIR_UNKNOWN = "bang_chung/Unknown"
+    # Thư mục con lưu ảnh phân loại theo mức cảnh báo (neo tuyệt đối theo BASE_DIR)
+    EVIDENCE_ROOT        = resolve_ai_path("bang_chung")
+    EVIDENCE_DIR_VANG    = resolve_ai_path("bang_chung", "CanhBaoVang")
+    EVIDENCE_DIR_CAM     = resolve_ai_path("bang_chung", "CanhBaoCam")
+    EVIDENCE_DIR_DO      = resolve_ai_path("bang_chung", "CanhBaoDo")
+    EVIDENCE_DIR_UNKNOWN = resolve_ai_path("bang_chung", "Unknown")
