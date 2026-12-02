@@ -55,19 +55,24 @@ export default function ContractManagement() {
           const syncedForTenant = beList.map((bc: any) => {
             const cId = `HD-${bc.id}`;
             const cur = prevById.get(String(bc.id)) || prevById.get(cId) || {};
+            const normalizedRecall = bc.recallStatus || 'NONE';
             return {
               ...cur,
               id: cId,
+              contractCode: cId,
               backendId: bc.id,
               tenantId,
               partnerName: bc.customerName || bc.customer?.fullName || cur.partnerName || 'Khách hàng',
               partnerPhone: bc.customerPhone || bc.customer?.phone || cur.partnerPhone || '',
-              carPlate: bc.licensePlate || bc.vehicle?.licensePlate || cur.carPlate || 'Xe hệ thống',
+              carPlate: bc.licensePlate || bc.vehicle?.licensePlate || cur.carPlate || '---',
               type: 'E_CONTRACT',
               status: bc.status || 'DRAFT',
-              recallStatus: bc.recallStatus,
+              recallStatus: normalizedRecall,
+              hasPendingRequest: Boolean(bc.hasPendingPriceRequest),
               totalRentalAmount: bc.price || 0,
               price: bc.price || 0,
+              depositAmount: bc.depositAmount ?? cur.depositAmount ?? 0,
+              notes: bc.notes ?? cur.notes ?? '',
               value: `${Number(bc.price || 0).toLocaleString('vi-VN')} VNĐ`,
               rentStartDate: bc.startTime ? bc.startTime.split('T')[0] : '',
               rentEndDate: bc.endTime ? bc.endTime.split('T')[0] : '',
@@ -109,9 +114,13 @@ export default function ContractManagement() {
   }, [loadData]);
 
   const calculateContractExpiry = useCallback((contract: any) => {
-    if (contract.status === 'COMPLETED' || contract.recallStatus === 'RECALLED') {
+    if (
+      contract.status === 'COMPLETED' ||
+      contract.recallStatus === 'COMPLETED' ||
+      contract.recallStatus === 'RECALLED'
+    ) {
       return {
-        status: 'RECALLED',
+        status: 'COMPLETED',
         badge: t('contracts.statusRecalled'),
         badgeClass: 'bg-slate-100 text-slate-700 border-slate-300',
         remainingText: t('contracts.contractEnded'),
@@ -745,7 +754,8 @@ export default function ContractManagement() {
 
                           <td className="p-4">
                             {activeTab === 'OFFICIAL' ? (
-                              item.recallStatus === 'RECALLED' ||
+                              item.recallStatus === 'COMPLETED' ||
+                                item.recallStatus === 'RECALLED' ||
                                 item.status === 'COMPLETED' ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-300">
                                   <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Đã hoàn

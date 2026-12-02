@@ -11,7 +11,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { matchesPlate } from '../services/vehicleService';
 import { analyticsService } from '../api/analyticsService';
 import { alertService } from '../api/dashboardService';
-import axiosClient from '../api/axiosClient';
+import axiosClient, { hasRealTenantToken, isKnownDemoTenant } from '../api/axiosClient';
 import {
   Download, ChevronRight, AlertTriangle, ShieldCheck,
   Activity, BarChart3, PieChart, FileText, Loader2,
@@ -158,12 +158,31 @@ export default function Analytics() {
 
   const [backendEvents, setBackendEvents] = useState<RawEventItem[] | null>(null);
 
+  const normalizeAlertType = (rawType?: string): string => {
+    const upper = String(rawType || '').trim().toUpperCase();
+    if (upper === 'DROWSINESS' || upper === 'MICROSLEEP' || upper === 'SLEEP' || upper === 'NGU_GAT') {
+      return 'Nhắm mắt kéo dài';
+    }
+    if (upper === 'YAWN' || upper === 'DEEP_YAWN' || upper === 'NGAP') {
+      return 'Ngáp liên tục';
+    }
+    if (upper === 'HEAD_DROP' || upper === 'DISTRACTION' || upper === 'GUC_DAU') {
+      return 'Mất tập trung';
+    }
+    if (upper === 'SPEEDING' || upper === 'OVERSPEED') {
+      return 'Vượt tốc độ';
+    }
+    if (upper === 'SLOW_BLINK' || upper === 'CHOP_MAT_CHAM') {
+      return 'Chớp mắt chậm';
+    }
+    return rawType || 'Cảnh báo an toàn';
+  };
+
   // Đồng bộ sự kiện vi phạm và KPI từ Backend API
   useEffect(() => {
     const fetchAnalytics = async () => {
       try {
-        const token = localStorage.getItem('token');
-        if (token) {
+        if (hasRealTenantToken()) {
           const res = await analyticsService.getEvents({ date: selectedDate });
           const list = res?.data || res;
           if (Array.isArray(list)) {
@@ -171,18 +190,25 @@ export default function Analytics() {
               id: item.id ? String(item.id) : (item.eventId || ''),
               tenantId,
               date: item.timestamp ? item.timestamp.split('T')[0] : selectedDate,
-              time: item.timestamp ? new Date(item.timestamp).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '12:00:00',
+              time: item.timestamp ? new Date(item.timestamp).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '00:00:00',
               vehicle: item.plateNumber || (item.vehicle ? item.vehicle.licensePlate : 'Xe hệ thống'),
               driver: item.driver || 'Tài xế vận hành',
-              type: item.alertType === 'DROWSINESS' ? 'Ngủ gật / Nhắm mắt' : item.alertType === 'YAWN' ? 'Ngáp liên tục' : (item.alertType || 'Cảnh báo an toàn'),
+              type: normalizeAlertType(item.alertType),
               severity: (item.severity === 'CRITICAL' || item.severity === 'DANGER' || item.severity === 'HIGH' ? 'HIGH' : item.severity === 'WARNING' || item.severity === 'MEDIUM' ? 'MEDIUM' : 'LOW') as 'HIGH' | 'MEDIUM' | 'LOW',
               status: item.status === 'RESOLVED' ? 'RESOLVED' : 'UNRESOLVED'
             }));
             setBackendEvents(mapped);
+          } else {
+            setBackendEvents([]);
           }
+        } else {
+          setBackendEvents(null);
         }
       } catch (err) {
         console.warn('Backend analytics sync fallback:', err);
+        if (hasRealTenantToken()) {
+          setBackendEvents([]);
+        }
       }
     };
 
@@ -454,10 +480,11 @@ export default function Analytics() {
   const [statusFilter, setStatusFilter] = useState('ALL');
 
   const getEventTypeName = (type: string) => {
-    if (type === 'Nhắm mắt kéo dài' || type === 'Ngủ gật / Nhắm mắt') return t('analytics.typeDrowsy');
-    if (type === 'Ngáp liên tục') return t('analytics.typeYawn');
-    if (type === 'Mất tập trung') return t('analytics.typeDistracted');
-    if (type === 'Vượt tốc độ') return t('analytics.typeSpeeding');
+    if (type === 'Nhắm mắt kéo dài' || type === 'Ngủ gật / Nhắm mắt' || type === 'DROWSINESS') return t('analytics.typeDrowsy');
+    if (type === 'Ngáp liên tục' || type === 'YAWN') return t('analytics.typeYawn');
+    if (type === 'Mất tập trung' || type === 'HEAD_DROP' || type === 'DISTRACTION') return t('analytics.typeDistracted');
+    if (type === 'Vượt tốc độ' || type === 'SPEEDING') return t('analytics.typeSpeeding');
+    if (type === 'Chớp mắt chậm' || type === 'SLOW_BLINK') return language === 'vi' ? 'Chớp mắt chậm' : 'Slow Blink';
     return type;
   };
 
@@ -466,9 +493,7 @@ export default function Analytics() {
   const [hoveredSlot, setHoveredSlot] = useState<number | null>(null);
 
   // Áp dụng cùng bộ lọc cho bảng, thống kê, biểu đồ và CSV (Lọc sự kiện theo ngày, biển số, loại cảnh báo và trạng thái xử lý)
-  const isStrictLiveOrCustomTenant =
-    Boolean(localStorage.getItem('token') && !localStorage.getItem('token')?.startsWith('dl_')) ||
-    !['COMPANY_A', 'COMPANY_B', 'COMPANY_C'].includes(tenantId);
+  const isStrictLiveOrCustomTenant = hasRealTenantToken() || !isKnownDemoTenant(tenantId);
 
   const filteredEvents = useMemo(() => {
     const sourceEvents = backendEvents !== null
@@ -543,14 +568,8 @@ export default function Analytics() {
     };
 
     try {
-      localStorage.setItem(resolutionKey, JSON.stringify(nextResolved));
-      localStorage.setItem(resolutionNotesKey, JSON.stringify(nextNotes));
-      setResolvedEvents(nextResolved);
-      setResolutionNotes(nextNotes);
-
-      // Đồng bộ giải quyết sự cố lên Backend API nếu có token và ID cảnh báo dạng số
-      const token = localStorage.getItem('token');
-      if (token && /^\d+$/.test(String(pendingEvent.id))) {
+      // Đồng bộ giải quyết sự cố lên Backend API TRƯỚC khi cập nhật local state nếu có JWT thật
+      if (hasRealTenantToken() && /^\d+$/.test(String(pendingEvent.id))) {
         await alertService.resolveAlert(
           pendingEvent.id,
           selectedActionId,
@@ -558,10 +577,27 @@ export default function Analytics() {
         );
       }
 
+      localStorage.setItem(resolutionKey, JSON.stringify(nextResolved));
+      localStorage.setItem(resolutionNotesKey, JSON.stringify(nextNotes));
+      setResolvedEvents(nextResolved);
+      setResolutionNotes(nextNotes);
+      if (backendEvents !== null) {
+        setBackendEvents((prev) =>
+          prev
+            ? prev.map((ev) =>
+                ev.id === pendingEvent.id ? { ...ev, status: 'RESOLVED' as const } : ev
+              )
+            : prev
+        );
+      }
+
       setResolutionError('');
       setPendingEvent(null);
-    } catch {
-      setResolutionError(language === 'vi' ? 'Không thể lưu trạng thái. Vui lòng thử lại.' : 'Could not save the status. Please try again.');
+    } catch (err: any) {
+      setResolutionError(
+        err?.response?.data?.message ||
+          (language === 'vi' ? 'Không thể lưu trạng thái lên máy chủ. Vui lòng thử lại.' : 'Could not save status on server. Please try again.')
+      );
     }
   };
 
@@ -581,61 +617,65 @@ export default function Analytics() {
   }, [filteredEvents]);
 
   /**
-   * 8 Khung giờ chuẩn hóa trong ngày phục vụ tính toán Sơ đồ Burndown & Bar Chart
+   * 8 Khung giờ chuẩn hóa 3 tiếng/khung (00:00 -> 24:00) tính trực tiếp từ filteredEvents cho cả Burndown & Bar Chart.
    */
-  const burnSlotsConfig = [
-    { label: '06:00', start: 6, end: 8, ideal: 12, actual: 12, defaultCount: 2, defaultHigh: 0, defaultMed: 1, defaultLow: 1 },
-    { label: '08:00', start: 8, end: 10, ideal: 10.3, actual: 11, defaultCount: 3, defaultHigh: 1, defaultMed: 2, defaultLow: 0 },
-    { label: '10:00', start: 10, end: 12, ideal: 8.6, actual: 8, defaultCount: 2, defaultHigh: 0, defaultMed: 1, defaultLow: 1 },
-    { label: '12:00', start: 12, end: 14, ideal: 6.9, actual: 6, defaultCount: 1, defaultHigh: 0, defaultMed: 0, defaultLow: 1 },
-    { label: '14:00', start: 14, end: 16, ideal: 5.1, actual: 7, defaultCount: 4, defaultHigh: 2, defaultMed: 1, defaultLow: 1 }, // Đỉnh điểm buồn ngủ ca chiều
-    { label: '16:00', start: 16, end: 18, ideal: 3.4, actual: 4, defaultCount: 2, defaultHigh: 0, defaultMed: 2, defaultLow: 0 },
-    { label: '18:00', start: 18, end: 20, ideal: 1.7, actual: 2, defaultCount: 1, defaultHigh: 0, defaultMed: 1, defaultLow: 0 },
-    { label: '20:00', start: 20, end: 22, ideal: 0, actual: 1, defaultCount: 1, defaultHigh: 0, defaultMed: 0, defaultLow: 1 },
-  ];
-  // Biểu đồ cột chia cả ngày thành các khoảng 3 giờ; burndown giữ cấu hình mẫu.
-  const timeSlotsConfig = chartMode === 'burn' ? burnSlotsConfig : Array.from({ length: 8 }, (_, i) => ({
-    label: `${String(i * 3).padStart(2, '0')}:00`, start: i * 3, end: (i + 1) * 3,
-    ideal: 0, actual: 0, defaultCount: 0, defaultHigh: 0, defaultMed: 0, defaultLow: 0,
-  }));
+  const timeSlotsConfig = useMemo(
+    () =>
+      Array.from({ length: 8 }, (_, i) => ({
+        label: `${String(i * 3).padStart(2, '0')}:00`,
+        start: i * 3,
+        end: (i + 1) * 3,
+      })),
+    []
+  );
 
-  // Tọa độ hình học và dữ liệu phân bổ trên SVG
-  const chartPoints = useMemo(() => {
-    return timeSlotsConfig.map((slot, i) => {
-      const x = 55 + (i / 7) * 545; // Trục X từ 55px đến 600px
+  // Tọa độ hình học và dữ liệu phân bổ trên SVG (100% từ filteredEvents, không dùng số liệu mẫu cố định)
+  const { chartPoints, chartMax } = useMemo(() => {
+    const totalEvents = filteredEvents.length;
+    let cumulativeResolved = 0;
 
-      // Lọc các sự kiện phát sinh trong khung giờ này
-      const slotEvents = filteredEvents.filter(e => {
-        const hour = parseInt(e.time.split(':')[0], 10);
-        return hour >= slot.start && hour < slot.end;
+    const rawPoints = timeSlotsConfig.map((slot, i) => {
+      const slotEvents = filteredEvents.filter((e) => {
+        const hour = parseInt(String(e.time || '0').split(':')[0], 10);
+        return !Number.isNaN(hour) && hour >= slot.start && hour < slot.end;
       });
+      const count = slotEvents.length;
+      const high = slotEvents.filter((e) => e.severity === 'HIGH').length;
+      const med = slotEvents.filter((e) => e.severity === 'MEDIUM').length;
+      const low = slotEvents.filter((e) => e.severity === 'LOW').length;
+      const resolvedInSlot = slotEvents.filter((e) => e.status === 'RESOLVED').length;
 
-      // Chỉ burndown dùng số liệu mặc định khi đang ở chế độ demo offline và có sự kiện nền.
-      const useDemoSlotDefaults = chartMode === 'burn' && slotEvents.length === 0 && !isStrictLiveOrCustomTenant;
-      const count = useDemoSlotDefaults ? slot.defaultCount : slotEvents.length;
-      const high = useDemoSlotDefaults ? slot.defaultHigh : slotEvents.filter(e => e.severity === 'HIGH').length;
-      const med = useDemoSlotDefaults ? slot.defaultMed : slotEvents.filter(e => e.severity === 'MEDIUM').length;
-      const low = useDemoSlotDefaults ? slot.defaultLow : slotEvents.filter(e => e.severity === 'LOW').length;
-
-      // Tính tọa độ Y: thang giá trị từ 0 đến 12 (155px chiều cao biểu đồ)
-      const yActual = 20 + ((12 - slot.actual) / 12) * 155;
-      const yIdeal = 20 + ((12 - slot.ideal) / 12) * 155;
+      cumulativeResolved += resolvedInSlot;
+      const actualRemaining = Math.max(0, totalEvents - cumulativeResolved);
+      const idealRemaining = totalEvents > 0 ? Number((totalEvents * (1 - i / 7)).toFixed(1)) : 0;
 
       return {
         ...slot,
-        x,
-        yActual,
-        yIdeal,
+        x: 55 + (i / 7) * 545,
         count,
         high,
         med,
         low,
+        resolvedInSlot,
+        actual: actualRemaining,
+        ideal: idealRemaining,
       };
     });
-  }, [filteredEvents, chartMode]);
 
-  // Giữ mẫu số tối thiểu là 1 khi không có sự kiện và tìm khoảng có nhiều sự kiện nhất.
-  const chartMax = Math.max(1, ...chartPoints.map(point => point.count));
+    const maxScale =
+      chartMode === 'burn'
+        ? Math.max(1, totalEvents, ...rawPoints.map((p) => p.actual))
+        : Math.max(1, ...rawPoints.map((p) => p.count));
+
+    const positioned = rawPoints.map((pt) => ({
+      ...pt,
+      yActual: 20 + ((maxScale - pt.actual) / maxScale) * 155,
+      yIdeal: 20 + ((maxScale - pt.ideal) / maxScale) * 155,
+    }));
+
+    return { chartPoints: positioned, chartMax: maxScale };
+  }, [filteredEvents, chartMode, timeSlotsConfig]);
+
   const peakSlot = chartPoints.reduce((best, point) => point.count > best.count ? point : best, chartPoints[0]);
 
   // Đường vẽ SVG Burndown Line & Area
@@ -658,8 +698,7 @@ export default function Analytics() {
     setIsExporting(true);
 
     try {
-      const token = localStorage.getItem('token');
-      if (token) {
+      if (hasRealTenantToken()) {
         const downloadUrl = analyticsService.getExportCsvUrl(selectedDate);
         const res = await axiosClient.get(downloadUrl, { responseType: 'blob' });
         const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' });
@@ -906,9 +945,9 @@ export default function Analytics() {
                 </linearGradient>
               </defs>
 
-              {/* Burndown dùng thang cố định; biểu đồ cột dùng giá trị lớn nhất hiện có. */}
+              {/* Cả Burndown và Bar Chart đều chia thang Y động theo dữ liệu thực tế filteredEvents */}
               {[1, 0.75, 0.5, 0.25, 0].map((fraction, idx) => {
-                const val = Number((fraction * (chartMode === 'burn' ? 12 : chartMax)).toFixed(2));
+                const val = Number((fraction * chartMax).toFixed(1));
                 const y = 20 + (1 - fraction) * 155;
                 return (
                   <g key={idx}>
@@ -1105,7 +1144,8 @@ export default function Analytics() {
               { label: t('analytics.typeDrowsy'), type: 'Nhắm mắt kéo dài', color: 'bg-rose-500' },
               { label: t('analytics.typeYawn'), type: 'Ngáp liên tục', color: 'bg-amber-500' },
               { label: t('analytics.typeDistracted'), type: 'Mất tập trung', color: 'bg-sky-500' },
-              { label: t('analytics.typeSpeeding'), type: 'Vượt tốc độ', color: 'bg-indigo-500' }
+              { label: t('analytics.typeSpeeding'), type: 'Vượt tốc độ', color: 'bg-indigo-500' },
+              { label: language === 'vi' ? 'Chớp mắt chậm' : 'Slow Blink', type: 'Chớp mắt chậm', color: 'bg-amber-400' }
             ].map((item, i) => {
               const count = filteredEvents.filter(e => e.type === item.type).length;
               const percentage = stats.total > 0 ? Math.round((count / stats.total) * 100) : 0;
@@ -1139,7 +1179,7 @@ export default function Analytics() {
               <input aria-label={language === 'vi' ? 'Tìm biển số' : 'Search plate'} value={plateSearch} onChange={e => setPlateSearch(e.target.value)} placeholder={language === 'vi' ? 'Tìm biển số' : 'Search plate'} className="rounded-lg border border-slate-200 px-3 py-2 text-xs" />
               <select aria-label={language === 'vi' ? 'Loại cảnh báo' : 'Alert type'} value={typeFilter} onChange={e => setTypeFilter(e.target.value)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs">
                 <option value="ALL">{language === 'vi' ? 'Tất cả cảnh báo' : 'All alerts'}</option>
-                {['Nhắm mắt kéo dài', 'Ngáp liên tục', 'Mất tập trung', 'Vượt tốc độ'].map(type => <option key={type} value={type}>{getEventTypeName(type)}</option>)}
+                {['Nhắm mắt kéo dài', 'Ngáp liên tục', 'Mất tập trung', 'Vượt tốc độ', 'Chớp mắt chậm'].map(type => <option key={type} value={type}>{getEventTypeName(type)}</option>)}
               </select>
               <select aria-label={language === 'vi' ? 'Trạng thái xử lý' : 'Resolution status'} value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs">
                 <option value="ALL">{language === 'vi' ? 'Tất cả trạng thái' : 'All statuses'}</option>

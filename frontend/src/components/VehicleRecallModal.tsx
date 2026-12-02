@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { vehicleService } from '../services/vehicleService';
 import { useLanguage } from '../context/LanguageContext';
-import axiosClient from '../api/axiosClient';
+import axiosClient, { hasRealTenantToken } from '../api/axiosClient';
 
 export interface VehicleRecallRecord {
   id: string;
@@ -75,10 +75,17 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
   const [inspectionResult, setInspectionResult] = useState<'PASS' | 'FAIL'>('PASS');
   const [errorMsg, setErrorMsg] = useState<string>('');
 
-  const carPlate = contract.carPlate || contract.vehicle?.plate || contract.contractData?.carPlate || '43A-112.22';
+  const carPlate = contract.carPlate || contract.vehicle?.licensePlate || contract.vehicle?.plate || contract.contractData?.carPlate || '';
   const partnerName = contract.partnerName || contract.partyB?.name || contract.contractData?.renterName || 'Khách hàng';
+  const backendContractId =
+    contract.backendId ||
+    (/^HD-(\d+)$/.test(String(contract.id || ''))
+      ? Number(String(contract.id).replace(/^HD-/, ''))
+      : /^\d+$/.test(String(contract.id || ''))
+        ? Number(contract.id)
+        : 0);
 
-  // Tải hồ sơ thu hồi hiện tại nếu đã có
+  // Tải hồ sơ thu hồi hiện tại đồng bộ từ cả Backend recallStatus và LocalStorage
   useEffect(() => {
     const allRecalls: VehicleRecallRecord[] = JSON.parse(localStorage.getItem(RECALL_STORAGE_KEY) || '[]');
     const current = allRecalls.find(r => r.contractId === contract.id && r.tenantId === tenantId);
@@ -98,11 +105,13 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
       if (current.outstandingDebt !== undefined) setOutstandingDebt(current.outstandingDebt);
       setIsSettled(!!current.isSettled);
       if (current.inspectionResult) setInspectionResult(current.inspectionResult);
-
-      if (current.status === 'PENDING_RECALL') setActiveStage(2);
-      else if (current.status === 'RECEIVED') setActiveStage(3);
     }
-  }, [contract.id, tenantId]);
+
+    const effectiveRecall = String(contract.recallStatus || current?.status || 'NONE').toUpperCase();
+    if (effectiveRecall === 'PENDING_RECALL') setActiveStage(2);
+    else if (effectiveRecall === 'RECEIVED' || effectiveRecall === 'COMPLETED' || effectiveRecall === 'RECALLED') setActiveStage(3);
+    else setActiveStage(1);
+  }, [contract.id, contract.recallStatus, tenantId]);
 
   // Lưu record vào LocalStorage
   const saveRecallRecord = (record: VehicleRecallRecord) => {
@@ -142,16 +151,16 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
     }
     setErrorMsg('');
 
-    const token = localStorage.getItem('token');
-    if (token && contract.backendId) {
+    if (hasRealTenantToken() && backendContractId) {
       try {
-        await axiosClient.post(`/contracts/${contract.backendId}/recall`, { note: reason.trim() });
+        await axiosClient.post(`/contracts/${backendContractId}/recall`, { note: reason.trim() });
       } catch (beErr: any) {
-        if (beErr?.response) {
-          setErrorMsg(beErr.response.data?.message || 'Không thể yêu cầu thu hồi hợp đồng trên hệ thống.');
-          return;
-        }
-        console.warn('Đồng bộ Stage 1 thu hồi lên Backend:', beErr);
+        setErrorMsg(
+          beErr?.response?.data?.message ||
+            beErr?.message ||
+            'Không thể yêu cầu thu hồi hợp đồng trên hệ thống.'
+        );
+        return;
       }
     }
 
@@ -170,7 +179,7 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
 
     saveRecallRecord(newRecord);
     setExistingRecord(newRecord);
-    updateContractStatus('PENDING_RECALL', 'PENDING_RECALL');
+    updateContractStatus(contract.status || 'ACTIVE', 'PENDING_RECALL');
     setActiveStage(2);
   };
 
@@ -181,6 +190,20 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
       return;
     }
     setErrorMsg('');
+
+    // Đồng bộ Backend TRƯỚC khi ghi local (không nuốt lỗi khi dùng JWT thật)
+    if (hasRealTenantToken() && backendContractId) {
+      try {
+        await axiosClient.post(`/contracts/${backendContractId}/recall-receive`);
+      } catch (beErr: any) {
+        setErrorMsg(
+          beErr?.response?.data?.message ||
+            beErr?.message ||
+            'Không thể xác nhận tiếp nhận xe thu hồi trên hệ thống.'
+        );
+        return;
+      }
+    }
 
     const baseRecord: VehicleRecallRecord = existingRecord || {
       id: `REC-${Date.now().toString().slice(-6)}`,
@@ -211,26 +234,18 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
 
     saveRecallRecord(updatedRecord);
     setExistingRecord(updatedRecord);
-
-    // Cập nhật hợp đồng sang RECEIVED, và cập nhật xe sang PENDING_INSPECTION (Chờ kiểm tra)
-    const token = localStorage.getItem('token');
-    if (token && contract.backendId) {
+    updateContractStatus(contract.status || 'ACTIVE', 'RECEIVED');
+    if (carPlate && !hasRealTenantToken()) {
       try {
-        await axiosClient.post(`/contracts/${contract.backendId}/recall-receive`);
-      } catch (beErr: any) {
-        console.warn('Đồng bộ Stage 2 nhận xe thu hồi lên Backend:', beErr?.response?.data?.message || beErr);
+        await vehicleService.updateVehicleStatus(
+          tenantId,
+          carPlate,
+          'PENDING_INSPECTION',
+          `Đã tiếp nhận xe thu hồi từ HĐ ${contract.id}. Chờ kiểm định kỹ thuật.`
+        );
+      } catch (err) {
+        console.warn('Lỗi cập nhật trạng thái xe cục bộ:', err);
       }
-    }
-    updateContractStatus('RECEIVED', 'RECEIVED');
-    try {
-      await vehicleService.updateVehicleStatus(
-        tenantId,
-        carPlate,
-        'PENDING_INSPECTION',
-        `Đã tiếp nhận xe thu hồi từ HĐ ${contract.id}. Chờ kiểm định kỹ thuật.`
-      );
-    } catch (err) {
-      console.warn('Lỗi cập nhật trạng thái xe:', err);
     }
 
     setActiveStage(3);
@@ -246,6 +261,20 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
       return;
     }
     setErrorMsg('');
+
+    // Đồng bộ hoàn tất hợp đồng lên Backend TRƯỚC khi ghi local (không nuốt lỗi khi dùng JWT thật)
+    if (hasRealTenantToken() && backendContractId) {
+      try {
+        await axiosClient.post(`/contracts/${backendContractId}/recall-complete`);
+      } catch (beErr: any) {
+        setErrorMsg(
+          beErr?.response?.data?.message ||
+            beErr?.message ||
+            'Không thể hoàn tất quy trình thu hồi trên hệ thống.'
+        );
+        return;
+      }
+    }
 
     const baseRecord: VehicleRecallRecord = existingRecord || {
       id: `REC-${Date.now().toString().slice(-6)}`,
@@ -270,30 +299,22 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
 
     saveRecallRecord(completedRecord);
 
-    // Đóng hợp đồng thành COMPLETED (hoặc RECALLED)
-    updateContractStatus('COMPLETED', 'RECALLED');
-
-    // Đồng bộ hoàn tất hợp đồng lên Backend nếu có backendId
-    try {
-      const token = localStorage.getItem('token');
-      if (token && contract.backendId) {
-        await axiosClient.post(`/contracts/${contract.backendId}/recall-complete`);
-      }
-    } catch (beErr: any) {
-      console.warn('Đồng bộ hoàn tất thu hồi lên Backend fallback:', beErr?.response?.data?.message || beErr);
-    }
+    // Đóng hợp đồng thành COMPLETED và đồng bộ recallStatus = COMPLETED đúng chuẩn Backend
+    updateContractStatus('COMPLETED', 'COMPLETED');
 
     // Chuyển trạng thái xe: nếu ĐẠT -> AVAILABLE, nếu HỎNG -> MAINTENANCE
     const targetVehicleStatus = inspectionResult === 'PASS' ? 'AVAILABLE' : 'MAINTENANCE';
-    try {
-      await vehicleService.updateVehicleStatus(
-        tenantId,
-        carPlate,
-        targetVehicleStatus,
-        `Hoàn tất thu hồi HĐ ${contract.id}. Kết quả kiểm tra: ${inspectionResult === 'PASS' ? 'ĐẠT - Sẵn sàng cho thuê' : 'HỎNG - Chuyển bảo dưỡng'}`
-      );
-    } catch (err: any) {
-      console.warn(err);
+    if (carPlate) {
+      try {
+        await vehicleService.updateVehicleStatus(
+          tenantId,
+          carPlate,
+          targetVehicleStatus,
+          `Hoàn tất thu hồi HĐ ${contract.id}. Kết quả kiểm tra: ${inspectionResult === 'PASS' ? 'ĐẠT - Sẵn sàng cho thuê' : 'HỎNG - Chuyển bảo dưỡng'}`
+        );
+      } catch (err: any) {
+        console.warn('Lỗi cập nhật trạng thái nghiệm thu xe:', err);
+      }
     }
 
     alert(language === 'vi' ? 'Đã hoàn tất quy trình thu hồi phương tiện và quyết toán hợp đồng thành công!' : 'Vehicle recall and contract settlement completed successfully!');
