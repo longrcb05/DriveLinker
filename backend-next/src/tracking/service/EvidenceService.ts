@@ -688,21 +688,10 @@ export class EvidenceService {
     licensePlate?: string;
     folderFilter?: 'YELLOW' | 'ORANGE' | 'RED' | 'UNKNOWN' | 'ALL';
   }) {
-    const normalizedTargetPlate = (options?.licensePlate || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const isMonitoredVehicle =
-      !normalizedTargetPlate ||
-      ['43A11222', '51F12345', '43C67890', 'V01'].some(
-        (p) => normalizedTargetPlate.includes(p) || p.includes(normalizedTargetPlate)
-      );
-
-    if (!isMonitoredVehicle) {
-      return {
-        recent: null,
-        items: [],
-        counts: { total: 0, yellow: 0, orange: 0, red: 0, unknown: 0 },
-        aiOnline: AiLiveStateManager.isTelemetryFresh(),
-      };
-    }
+    const normalizePlate = (p?: string | null) =>
+      String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const normalizedTargetPlate = normalizePlate(options?.licensePlate);
+    const activeMonitoredPlate = normalizePlate(AiLiveStateManager.getVehiclePlate());
 
     try {
       const rows = await prisma.aiEvidenceImage.findMany({
@@ -721,15 +710,24 @@ export class EvidenceService {
           capturedAt: true,
         },
         orderBy: { capturedAt: 'desc' },
-        take: 60,
+        take: 100,
       });
+
+      // Lọc ảnh theo đúng biển số xe đang xem (hỗ trợ cả biển số động truyền từ /camera?plate=... lẫn xe gắn thiết bị PI-001)
+      const matchedRows = !normalizedTargetPlate
+        ? rows
+        : rows.filter((row) => {
+            const rowPlate = normalizePlate(row.vehiclePlate);
+            if (!rowPlate) return activeMonitoredPlate === normalizedTargetPlate;
+            return rowPlate === normalizedTargetPlate || rowPlate.includes(normalizedTargetPlate) || normalizedTargetPlate.includes(rowPlate);
+          });
 
       let yellowCount = 0;
       let orangeCount = 0;
       let redCount = 0;
       let unknownCount = 0;
 
-      const mapRow = (row: (typeof rows)[number]) => {
+      const mapRow = (row: (typeof matchedRows)[number]) => {
         const levelUpper = (row.alertLevel || 'YELLOW').toUpperCase();
         const isUnknown =
           levelUpper === 'UNKNOWN' ||
@@ -802,7 +800,7 @@ export class EvidenceService {
         };
       };
 
-      const mapped = rows.map(mapRow);
+      const mapped = matchedRows.map(mapRow);
       for (const item of mapped) {
         if (item.alertLevel === 'RED') redCount++;
         else if (item.alertLevel === 'ORANGE') orangeCount++;

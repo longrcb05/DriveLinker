@@ -1523,11 +1523,31 @@ export default function LiveTracking() {
     }, 4500);
   };
 
-  // Bật / tắt nhanh Camera (DriverLinkerAI local hoặc mở tab /camera trên Cloud) để tiện demo
+  // Bật / tắt nhanh Camera (local gọi /api/ai/control; Cloud mở thẳng /camera đồng bộ để tránh Chrome chặn popup)
   const handleToggleCamera = async () => {
     if (isTogglingCamera) return;
     const isCurrentlyOnline = Boolean(aiServiceStatus?.online);
     const nextAction: 'start' | 'stop' = isCurrentlyOnline ? 'stop' : 'start';
+    const isCloudBrowser =
+      typeof window !== 'undefined' &&
+      !['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+    if (isCloudBrowser) {
+      if (nextAction === 'start') {
+        const targetPlate = activeVehicle?.plate || '51A-112.34';
+        const cameraUrl = `/camera?plate=${encodeURIComponent(targetPlate)}&deviceCode=PI-001`;
+        const popup = window.open(cameraUrl, '_blank', 'noopener,noreferrer');
+        if (!popup) {
+          // Fallback nếu trình duyệt chặn tab mới: điều hướng trực tiếp
+          window.location.href = cameraUrl;
+        }
+      } else {
+        setCabinAlarmAlert('Camera đang chạy ở tab/thiết bị riêng (/camera). Hãy bấm "Tắt Camera" trên tab Camera đó.');
+        setTimeout(() => setCabinAlarmAlert(null), 4500);
+      }
+      return;
+    }
+
     setIsTogglingCamera(true);
     try {
       const res = await trackingService.controlAiCamera(nextAction);
@@ -1535,7 +1555,7 @@ export default function LiveTracking() {
       if (data?.mode === 'cloud') {
         if (nextAction === 'start') {
           window.open(
-            `/camera?plate=${encodeURIComponent(activeVehicle?.plate || '43A-112.22')}`,
+            `/camera?plate=${encodeURIComponent(activeVehicle?.plate || '51A-112.34')}&deviceCode=PI-001`,
             '_blank',
             'noopener,noreferrer'
           );
