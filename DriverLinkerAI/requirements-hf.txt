@@ -1,0 +1,11 @@
+ultralytics
+mediapipe
+opencv-python-headless
+pillow
+numpy
+requests
+python-dotenv
+fastapi
+uvicorn[standard]
+websockets
+python-multipart
