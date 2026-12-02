@@ -14,7 +14,19 @@ import {
   Car,
   Cpu,
 } from 'lucide-react';
-import type { CloudAiFrameResult } from '../components/AiWebcamMonitor';
+export interface CloudAiFrameResult {
+  status: string;
+  alertLevel: 'NORMAL' | 'YELLOW' | 'ORANGE' | 'RED' | 'UNKNOWN';
+  score: number;
+  ear: number;
+  mar: number;
+  pitch?: number;
+  faceDetected?: boolean;
+  faceBox: [number, number, number, number] | null;
+  reason: string;
+  playSound: boolean;
+  timestamp: number;
+}
 
 const FRAME_WIDTH = 480;
 const FRAME_HEIGHT = 360;
