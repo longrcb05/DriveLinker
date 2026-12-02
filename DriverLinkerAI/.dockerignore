@@ -1,0 +1,19 @@
+# Không đưa biến môi trường cục bộ, log, dataset huấn luyện hay bằng chứng local lên Hugging Face Space
+.env
+.env.*
+__pycache__/
+*.py[cod]
+*.log
+*.jsonl
+*.csv
+bang_chung/
+Drowsiness Detectin Using Yolov8.v1i.yolov8/
+docx/
+tests/
+canh_bao_log.*
+canh_bao_buon_ngu.mp3
+dl_cloud_sessions/
+.git/
+.gitignore
+.venv/
+venv/
