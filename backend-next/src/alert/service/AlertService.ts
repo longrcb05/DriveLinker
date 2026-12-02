@@ -4,7 +4,9 @@ import { RealtimeAlertEvent } from '@/alert/dto/RealtimeAlertEvent';
 import { AlertDetailResponse } from '@/alert/dto/AlertDetailResponse';
 import { resolveOrCreateMonitoringSession } from '@/monitoring/service/MonitoringSessionHelper';
 import { ResolutionStatus } from '@/alert/enums/ResolutionStatus';
-import { ConflictError } from '@/common/errors/ApiErrorHandler';
+import { AppError, ConflictError } from '@/common/errors/ApiErrorHandler';
+import { alertPayloadSchema } from '@/common/validation/ZodSchemas';
+import { AuthenticatedDeviceContext } from '@/common/security/DeviceAuthenticationFilter';
 import AiLiveStateManager from '@/ai/service/AiLiveStateManager';
 
 /**
@@ -15,87 +17,99 @@ export class AlertService {
   /**
    * Lưu Cảnh báo từ Thiết bị IoT gửi lên
    */
-  public static async saveAlert(request: AlertRequest, deviceId: number): Promise<void> {
-    // Luôn cập nhật bộ nhớ đệm trạng thái thời gian thực tức thì cho LiveTracking
-    AiLiveStateManager.updateAlert({
-      eventId: request.eventId,
-      alertType: request.alertType,
-      severityLevel: request.severityLevel,
-      drowsinessScore: request.drowsinessScore,
-      reason: request.reason,
-      folder: request.folder,
-      ear: (request as any).ear,
-      mar: (request as any).mar,
-      occurredAt: request.occurredAt ? new Date(request.occurredAt).toISOString() : undefined,
+  public static async saveAlert(
+    request: AlertRequest,
+    deviceOrId: number | AuthenticatedDeviceContext
+  ): Promise<void> {
+    const parsed = alertPayloadSchema.parse(request);
+    const occurredAtDate = new Date(parsed.occurredAt);
+    if (Number.isNaN(occurredAtDate.getTime())) {
+      throw new AppError('Thời gian occurredAt không hợp lệ.', 400);
+    }
+
+    const deviceId = typeof deviceOrId === 'number' ? deviceOrId : deviceOrId.deviceId;
+    const device = await prisma.device.findUnique({
+      where: { id: deviceId },
+      include: {
+        vehicle: true,
+        organization: true,
+      },
     });
-    if (process.env.VERCEL || process.env.RENDER) {
-      await AiLiveStateManager.persistToDb();
+
+    if (!device || !device.vehicle || !device.organizationId) {
+      throw new AppError(`Thiết bị ${deviceId} chưa được gán xe hoặc doanh nghiệp.`, 400);
     }
-    try {
-      // Idempotency check: Tránh trùng lặp sự kiện
-      const existingAlert = await prisma.alert.findUnique({
-        where: { eventId: request.eventId },
-      });
-      if (existingAlert) {
-        return;
+
+    const vehicle = device.vehicle;
+    const isCloudEnv = Boolean(process.env.VERCEL || process.env.RENDER);
+
+    // Cập nhật bộ nhớ đệm trạng thái thời gian thực theo đúng thiết bị & doanh nghiệp
+    AiLiveStateManager.updateAlert(
+      {
+        eventId: parsed.eventId,
+        alertType: parsed.alertType,
+        severityLevel: parsed.severityLevel,
+        drowsinessScore: parsed.drowsinessScore ?? undefined,
+        reason: parsed.reason ?? undefined,
+        folder: parsed.folder ?? undefined,
+        ear: parsed.ear ?? undefined,
+        mar: parsed.mar ?? undefined,
+        occurredAt: occurredAtDate.toISOString(),
+      },
+      {
+        organizationId: device.organizationId,
+        deviceCode: device.deviceCode,
+        vehiclePlate: vehicle.licensePlate,
+        skipAutoPersist: isCloudEnv,
       }
-
-      const device = await prisma.device.findUnique({
-        where: { id: deviceId },
-        include: {
-          vehicle: true,
-          organization: true,
-        },
-      });
-
-      if (!device || !device.vehicle || !device.organizationId) {
-        console.warn(`[Alert] Thiết bị ${deviceId} chưa gắn xe, bỏ qua ghi DB`);
-        return;
-      }
-
-      const vehicle = device.vehicle;
-
-      const activeSession = await resolveOrCreateMonitoringSession(
-        vehicle.id,
-        device.organizationId,
-        'Cảnh báo'
-      );
-
-      const occurredAtDate = new Date(request.occurredAt);
-
-      const savedAlert = await prisma.alert.create({
-        data: {
-          eventId: request.eventId,
-          organizationId: device.organizationId,
-          vehicleId: vehicle.id,
-          monitoringSessionId: activeSession.id,
-          alertType: request.alertType,
-          severityLevel: request.severityLevel,
-          drowsinessScore: request.drowsinessScore ?? null,
-          latitude: request.latitude ?? vehicle.lastLatitude ?? null,
-          longitude: request.longitude ?? vehicle.lastLongitude ?? null,
-          resolutionStatus: 'NEW',
-          occurredAt: occurredAtDate,
-        },
-      });
-
-      // Realtime Alert Event
-      const realtimeEvent = new RealtimeAlertEvent(
-        savedAlert.id.toString(),
-        savedAlert.alertType,
-        savedAlert.severityLevel,
-        vehicle.id,
-        savedAlert.latitude,
-        savedAlert.longitude,
-        occurredAtDate
-      );
-
-      console.log(
-        `[Alert] Triggered ${savedAlert.severityLevel} Alert: ${savedAlert.alertType} for vehicle ${vehicle.licensePlate} (${vehicle.id})`
-      );
-    } catch (dbErr: any) {
-      console.warn(`[Alert] Ghi nhận cảnh báo (bộ nhớ tạm / DB offline): [${request.severityLevel}] ${request.alertType}`);
+    );
+    if (isCloudEnv) {
+      await AiLiveStateManager.persistToDb(device.deviceCode);
     }
+
+    // Idempotency check: Tránh trùng lặp sự kiện
+    const existingAlert = await prisma.alert.findUnique({
+      where: { eventId: parsed.eventId },
+    });
+    if (existingAlert) {
+      return;
+    }
+
+    const activeSession = await resolveOrCreateMonitoringSession(
+      vehicle.id,
+      device.organizationId,
+      'Cảnh báo'
+    );
+
+    const savedAlert = await prisma.alert.create({
+      data: {
+        eventId: parsed.eventId,
+        organizationId: device.organizationId,
+        vehicleId: vehicle.id,
+        monitoringSessionId: activeSession.id,
+        alertType: parsed.alertType,
+        severityLevel: parsed.severityLevel,
+        drowsinessScore: parsed.drowsinessScore ?? null,
+        latitude: parsed.latitude ?? vehicle.lastLatitude ?? null,
+        longitude: parsed.longitude ?? vehicle.lastLongitude ?? null,
+        resolutionStatus: 'NEW',
+        occurredAt: occurredAtDate,
+      },
+    });
+
+    const realtimeEvent = new RealtimeAlertEvent(
+      savedAlert.id.toString(),
+      savedAlert.alertType,
+      savedAlert.severityLevel,
+      vehicle.id,
+      savedAlert.latitude,
+      savedAlert.longitude,
+      occurredAtDate
+    );
+
+    console.log(
+      `[Alert] Triggered ${savedAlert.severityLevel} Alert: ${savedAlert.alertType} for vehicle ${vehicle.licensePlate} (${vehicle.id}) [${realtimeEvent.occurredAt.toISOString()}]`
+    );
   }
 
   /**

@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import ApiResponse from '@/common/response/ApiResponse';
 import RoleGuard from '@/common/security/RoleGuard';
+import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import AiLiveStateManager from '@/ai/service/AiLiveStateManager';
 
 const globalForAiControl = globalThis as unknown as {
@@ -133,17 +134,6 @@ function isPidAlive(pid: number | null): boolean {
   }
 }
 
-function safeMarkOffline(): void {
-  const mgr = AiLiveStateManager as any;
-  if (typeof mgr?.markOffline === 'function') {
-    mgr.markOffline();
-  } else if (mgr) {
-    mgr.latestTelemetry = null;
-    mgr.lastUpdateTime = 0;
-    mgr.lastDbHydrateTime = Date.now();
-  }
-}
-
 /**
  * POST /api/ai/control
  * Body: { action: 'start' | 'stop' }
@@ -153,10 +143,15 @@ function safeMarkOffline(): void {
  */
 export async function POST(request: NextRequest) {
   try {
-    await RoleGuard.requireAuth(request);
+    const user = await RoleGuard.requireAuth(request);
+    RoleGuard.requireWriteAccess(user);
 
     const body = await request.json().catch(() => ({}));
     const action = String(body?.action || '').toLowerCase();
+    const deviceCode =
+      typeof body?.deviceCode === 'string' && body.deviceCode.trim()
+        ? body.deviceCode.trim()
+        : (process.env.LOCAL_AI_DEVICE_CODE || process.env.DEFAULT_DEVICE_CODE || 'PI-001');
 
     if (action !== 'start' && action !== 'stop') {
       return ApiResponse.error('Tham số action không hợp lệ (chỉ nhận "start" hoặc "stop").', 400);
@@ -195,7 +190,7 @@ export async function POST(request: NextRequest) {
       }
 
       // Reset mốc offline trước khi bật mới để nhận diện đúng thời điểm Camera gửi khung hình đầu tiên
-      safeMarkOffline();
+      AiLiveStateManager.markOffline(deviceCode);
 
       const pythonBin = resolvePythonExecutable(aiDir);
       let logFd: number | null = null;
@@ -233,7 +228,7 @@ export async function POST(request: NextRequest) {
       const waitDeadline = Date.now() + 18_000;
       let ready = false;
       while (Date.now() < waitDeadline) {
-        if (AiLiveStateManager.isTelemetryFresh()) {
+        if (AiLiveStateManager.isTelemetryFresh(deviceCode)) {
           ready = true;
           break;
         }
@@ -288,7 +283,7 @@ export async function POST(request: NextRequest) {
 
     globalForAiControl.__driverLinkerAiPid = null;
     globalForAiControl.__aiOsProcessCache = { isRunning: false, pid: null, checkedAt: Date.now() };
-    safeMarkOffline();
+    AiLiveStateManager.markOffline(deviceCode);
 
     return ApiResponse.success({
       online: false,
@@ -296,10 +291,7 @@ export async function POST(request: NextRequest) {
       stoppedCount,
       message: 'Đã tắt Camera thành công.',
     });
-  } catch (error: any) {
-    return (
-      RoleGuard.toErrorResponse(error) ||
-      ApiResponse.error(error?.message || 'Không thể điều khiển tiến trình Camera.', 500)
-    );
+  } catch (error: unknown) {
+    return handleApiError(error, 'Không thể điều khiển tiến trình Camera.');
   }
 }

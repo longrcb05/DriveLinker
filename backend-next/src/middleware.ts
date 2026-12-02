@@ -15,12 +15,6 @@ function isAllowedOrigin(origin: string | null): boolean {
   if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
     return true;
   }
-  if (/^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)) {
-    return true;
-  }
-  if (/^https:\/\/[a-z0-9-]+\.hf\.space$/i.test(origin)) {
-    return true;
-  }
   return getAllowedOrigins().includes(origin);
 }
 
@@ -33,19 +27,20 @@ function getAllowedOrigins(): string[] {
 }
 
 function buildCorsHeaders(origin: string | null): Record<string, string> {
-  const allowOrigin = isAllowedOrigin(origin)
-    ? origin!
-    : 'https://drive-linker-update.vercel.app';
-
-  return {
-    'Access-Control-Allow-Origin': allowOrigin,
-    'Vary': 'Origin',
-    'Access-Control-Allow-Credentials': 'true',
+  const headers: Record<string, string> = {
+    Vary: 'Origin',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, PATCH, OPTIONS',
     'Access-Control-Allow-Headers':
       'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization, X-Tenant-ID, X-Device-Code, X-Device-Token, x-api-key',
     'Access-Control-Max-Age': '86400',
   };
+
+  if (origin && isAllowedOrigin(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin;
+    headers['Access-Control-Allow-Credentials'] = 'true';
+  }
+
+  return headers;
 }
 
 export function middleware(request: NextRequest) {

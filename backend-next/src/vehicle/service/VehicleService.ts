@@ -202,6 +202,13 @@ export class VehicleService {
 
     this.validateOptionalSpecs(data);
 
+    const normalizedType = data.vehicleType
+      ? data.vehicleType.trim().toUpperCase()
+      : undefined;
+    if (normalizedType && !['CAR', 'TRUCK', 'MOTORCYCLE'].includes(normalizedType)) {
+      throw new Error('Loại xe (vehicleType) phải là CAR, TRUCK hoặc MOTORCYCLE');
+    }
+
     if (data.status && !this.VALID_STATUSES.includes(data.status)) {
       throw new Error('Trạng thái phương tiện không hợp lệ.');
     }
@@ -210,8 +217,14 @@ export class VehicleService {
       ? data.licensePlate.trim().toUpperCase().replace(/\./g, '')
       : undefined;
 
+    if (normalizedUpdatePlate || (normalizedType && normalizedType !== existing.vehicleType)) {
+      this.validateLicensePlate(
+        normalizedUpdatePlate || existing.licensePlate,
+        normalizedType || existing.vehicleType || 'CAR'
+      );
+    }
+
     if (normalizedUpdatePlate && normalizedUpdatePlate !== existing.licensePlate) {
-      this.validateLicensePlate(normalizedUpdatePlate, data.vehicleType || existing.vehicleType || 'CAR');
       const dup = await prisma.vehicle.findUnique({ where: { licensePlate: normalizedUpdatePlate } });
       if (dup && dup.id !== vehicleId) {
         throw new Error('Biển số xe này đã tồn tại trong hệ thống!');
@@ -219,12 +232,23 @@ export class VehicleService {
     }
 
     if (data.status && data.status !== existing.status) {
+      const activeContract = await prisma.rentalContract.findFirst({
+        where: { vehicleId, status: 'ACTIVE' },
+      });
+      if (activeContract) {
+        throw new Error('Không thể thay đổi trạng thái khi xe đang có hợp đồng ACTIVE.');
+      }
+
+      if (data.status === 'RENTED') {
+        throw new Error('Trạng thái RENTED chỉ được thiết lập thông qua bàn giao hợp đồng.');
+      }
+
       if (data.status === 'INACTIVE' || data.status === 'MAINTENANCE') {
-        const activeContract = await prisma.rentalContract.findFirst({
-          where: { vehicleId, status: { in: ['ACTIVE', 'CONFIRMED'] } },
+        const confirmedContract = await prisma.rentalContract.findFirst({
+          where: { vehicleId, status: 'CONFIRMED' },
         });
-        if (activeContract) {
-          throw new Error('Không thể chuyển trạng thái khi xe đang có hợp đồng ACTIVE hoặc CONFIRMED.');
+        if (confirmedContract) {
+          throw new Error('Không thể chuyển trạng thái khi xe đang có hợp đồng CONFIRMED.');
         }
       }
     }
@@ -233,7 +257,7 @@ export class VehicleService {
       where: { id: vehicleId },
       data: {
         licensePlate: normalizedUpdatePlate,
-        vehicleType: data.vehicleType,
+        vehicleType: normalizedType,
         brand: data.brand?.trim(),
         model: data.model?.trim(),
         year: data.year,

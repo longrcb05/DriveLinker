@@ -52,11 +52,14 @@ export class JwtService {
   }
 
   /**
-   * Trích xuất thông tin người dùng từ Token
+   * Trích xuất thông tin người dùng từ Token (chặn token scoped chỉ dành cho ảnh bằng chứng)
    */
   static async extractUser(token: string): Promise<JwtUserPayload | null> {
     try {
       const { payload } = await jwtVerify(token, getEncodedSecret());
+      if (payload.purpose === 'EVIDENCE_FILE') {
+        return null;
+      }
       return {
         userId: Number(payload.userId),
         username: String(payload.username),
@@ -67,6 +70,36 @@ export class JwtService {
         coreAdminId: payload.coreAdminId ? Number(payload.coreAdminId) : undefined,
       };
     } catch (error) {
+      return null;
+    }
+  }
+
+  /**
+   * Tạo token ngắn hạn chỉ dùng để tải ảnh bằng chứng (không dùng thay thế JWT đăng nhập).
+   */
+  static async signEvidenceToken(organizationId: number): Promise<string> {
+    return new SignJWT({
+      purpose: 'EVIDENCE_FILE',
+      organizationId,
+    })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setIssuedAt()
+      .setExpirationTime('1h')
+      .sign(getEncodedSecret());
+  }
+
+  /**
+   * Xác thực token tải ảnh bằng chứng (chấp nhận cả evidence token ngắn hạn hoặc user JWT).
+   */
+  static async verifyEvidenceToken(token: string): Promise<{ organizationId: number } | null> {
+    try {
+      const { payload } = await jwtVerify(token, getEncodedSecret());
+      const organizationId = Number(payload.organizationId);
+      if (Number.isNaN(organizationId) || organizationId < 0) {
+        return null;
+      }
+      return { organizationId };
+    } catch {
       return null;
     }
   }

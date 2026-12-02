@@ -22,6 +22,10 @@ export class RentalContractResponse {
   price: number;
   depositAmount: number;
   hasPendingPriceRequest: boolean;
+  recallStatus: string;
+  recallNote: string | null;
+  recalledAt: Date | null;
+  receivedAt: Date | null;
   notes: string | null;
   createdAt: Date;
 
@@ -44,6 +48,10 @@ export class RentalContractResponse {
     this.price = contract.price ?? 0;
     this.depositAmount = contract.depositAmount ?? 0;
     this.hasPendingPriceRequest = contract.hasPendingPriceRequest ?? false;
+    this.recallStatus = contract.recallStatus ?? 'NONE';
+    this.recallNote = contract.recallNote ?? null;
+    this.recalledAt = contract.recalledAt ?? null;
+    this.receivedAt = contract.receivedAt ?? null;
     this.notes = contract.notes;
     this.createdAt = contract.createdAt;
 

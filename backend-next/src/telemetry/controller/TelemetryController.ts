@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
 import DeviceAuthenticationFilter from '@/common/security/DeviceAuthenticationFilter';
+import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import TelemetryService from '@/telemetry/service/TelemetryService';
 
 /**
@@ -19,9 +20,8 @@ export class TelemetryController {
       await TelemetryService.saveGpsLog(body, deviceContext.deviceId);
 
       return ApiResponse.success('Đã ghi nhận GPS thành công');
-    } catch (error: any) {
-      const statusCode = error.message.includes('Header') || error.message.includes('Token') ? 401 : 400;
-      return ApiResponse.error(error.message || 'Lỗi tiếp nhận dữ liệu GPS.', statusCode);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi tiếp nhận dữ liệu GPS.');
     }
   }
 }

@@ -2,8 +2,10 @@ import fs from 'fs/promises';
 import path from 'path';
 import prisma from '@/lib/prisma';
 import AiLiveStateManager from '@/ai/service/AiLiveStateManager';
+import { AppError } from '@/common/errors/ApiErrorHandler';
 
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024; // 3MB cap (Phase 8 anti-OOM)
+const MAX_LOCAL_FILE_META_CACHE = 500;
 const ALLOWED_MIMES: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/jpg': 'jpg',
@@ -55,8 +57,13 @@ export class EvidenceService {
       drowsinessScore?: number;
       vehiclePlate?: string;
       deviceCode?: string;
-    }
+    },
+    deviceContext?: { deviceCode?: string; licensePlate?: string }
   ) {
+    if (!organizationId || organizationId <= 0 || !vehicleId || vehicleId <= 0) {
+      throw new AppError('Thiết bị chưa được gán vào xe hoặc doanh nghiệp hợp lệ.', 400);
+    }
+
     if (!data?.imageBase64 || typeof data.imageBase64 !== 'string') {
       throw new Error('Thiếu dữ liệu ảnh imageBase64.');
     }
@@ -107,28 +114,38 @@ export class EvidenceService {
             ? 'UNKNOWN'
             : 'YELLOW';
 
+    let resolvedPlate = String(deviceContext?.licensePlate || data.vehiclePlate || '').trim();
+    let resolvedDeviceCode = String(deviceContext?.deviceCode || data.deviceCode || '').trim();
+
+    if (!resolvedPlate || !resolvedDeviceCode) {
+      const [vehicleRow, deviceRow] = await Promise.all([
+        !resolvedPlate
+          ? prisma.vehicle.findFirst({
+              where: { id: vehicleId, organizationId },
+              select: { licensePlate: true },
+            })
+          : Promise.resolve(null),
+        !resolvedDeviceCode
+          ? prisma.device.findFirst({
+              where: { vehicleId, organizationId },
+              select: { deviceCode: true },
+            })
+          : Promise.resolve(null),
+      ]);
+      if (vehicleRow?.licensePlate) resolvedPlate = vehicleRow.licensePlate;
+      if (deviceRow?.deviceCode) resolvedDeviceCode = deviceRow.deviceCode;
+    }
+
     let evidenceUrl = '';
 
     // 1. Lưu trực tiếp vào Cloud PostgreSQL (tương thích hoàn toàn với Vercel Serverless)
     try {
-      let resolvedPlate = String(data.vehiclePlate || '').trim();
-      if (!resolvedPlate && vehicleId) {
-        const vehicleRow = await prisma.vehicle.findUnique({
-          where: { id: vehicleId },
-          select: { licensePlate: true },
-        });
-        resolvedPlate = vehicleRow?.licensePlate || '';
-      }
-      if (!resolvedPlate) {
-        resolvedPlate = AiLiveStateManager.getVehiclePlate() || '';
-      }
-
       const savedRow = await prisma.aiEvidenceImage.create({
         data: {
-          organizationId: organizationId || 1,
-          vehicleId: vehicleId || 1,
-          vehiclePlate: resolvedPlate.slice(0, 30),
-          deviceCode: (data.deviceCode || '').slice(0, 50),
+          organizationId,
+          vehicleId,
+          vehiclePlate: (resolvedPlate || `VEH-${vehicleId}`).slice(0, 30),
+          deviceCode: (resolvedDeviceCode || `DEV-${vehicleId}`).slice(0, 50),
           alertEventId: data.alertEventId ? String(data.alertEventId).slice(0, 80) : null,
           folder,
           alertLevel,
@@ -173,9 +190,14 @@ export class EvidenceService {
     }
 
     // Cập nhật trạng thái ảnh bằng chứng mới nhất vào bộ nhớ đệm & DB Live Tracking
-    AiLiveStateManager.updateEvidence(evidenceUrl);
-    if (isCloudEnv) {
-      await AiLiveStateManager.persistToDb();
+    AiLiveStateManager.updateEvidence(evidenceUrl, {
+      organizationId,
+      deviceCode: resolvedDeviceCode || undefined,
+      vehiclePlate: resolvedPlate || undefined,
+      skipAutoPersist: isCloudEnv,
+    });
+    if (isCloudEnv && resolvedDeviceCode) {
+      await AiLiveStateManager.persistToDb(resolvedDeviceCode);
     }
 
     if (data.alertEventId) {
@@ -335,6 +357,20 @@ export class EvidenceService {
     licensePlate?: string;
     folderFilter?: 'YELLOW' | 'ORANGE' | 'RED' | 'UNKNOWN' | 'ALL';
   }) {
+    const localAiDeviceCode = (process.env.LOCAL_AI_DEVICE_CODE || process.env.DEFAULT_DEVICE_CODE || 'PI-001').trim();
+    const orgDevice = options?.organizationId
+      ? await prisma.device.findFirst({
+          where: {
+            organizationId: options.organizationId,
+            ...(options.vehicleId ? { vehicleId: options.vehicleId } : {}),
+          },
+          include: {
+            vehicle: { select: { id: true, licensePlate: true } },
+          },
+          orderBy: { id: 'asc' },
+        })
+      : null;
+
     // Danh sách đường dẫn khả dĩ đến thư mục bang_chung của DriverLinkerAI
     const candidatePaths = [
       process.env.AI_EVIDENCE_DIR ? path.resolve(process.env.AI_EVIDENCE_DIR) : '',
@@ -355,30 +391,17 @@ export class EvidenceService {
       }
     }
 
-    if (process.env.VERCEL || process.env.RENDER || !aiBasePath) {
-      return this.getCloudDbEvidence(options);
-    }
-
-    // Kiểm tra liên kết phương tiện theo biển số thực tế của camera AI đang kết nối (không hardcode biển số)
+    const ownsLocalDiskDevice = Boolean(orgDevice && orgDevice.deviceCode === localAiDeviceCode);
     const normalizePlate = (p?: string | null) =>
       String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const normalizedTargetPlate = normalizePlate(options?.licensePlate);
-    const activeMonitoredPlate = normalizePlate(AiLiveStateManager.getVehiclePlate());
-    const isMonitoredVehicle =
+    const normalizedDevicePlate = normalizePlate(orgDevice?.vehicle?.licensePlate);
+    const matchesRequestedPlate =
       !normalizedTargetPlate ||
-      !activeMonitoredPlate ||
-      normalizedTargetPlate === activeMonitoredPlate ||
-      normalizedTargetPlate.includes(activeMonitoredPlate) ||
-      activeMonitoredPlate.includes(normalizedTargetPlate);
+      (normalizedDevicePlate !== '' && normalizedDevicePlate === normalizedTargetPlate);
 
-    if (!isMonitoredVehicle) {
-      // Phương tiện khác chưa phát sinh cảnh báo hoặc chưa lắp Camera AI
-      return {
-        recent: null,
-        items: [],
-        counts: { total: 0, yellow: 0, orange: 0, red: 0, unknown: 0 },
-        aiOnline: true
-      };
+    if (process.env.VERCEL || process.env.RENDER || !aiBasePath || !ownsLocalDiskDevice || !matchesRequestedPlate) {
+      return this.getCloudDbEvidence(options, orgDevice?.deviceCode);
     }
 
     // Cấu hình metadata cho 4 thư mục cảnh báo gốc (Vàng, Cam, Đỏ, Unknown)
@@ -476,7 +499,7 @@ export class EvidenceService {
       }
 
       // Gán biển số xe động theo phương tiện yêu cầu hoặc xe đang gắn thiết bị AI
-      const licensePlate = options?.licensePlate || AiLiveStateManager.getVehiclePlate() || '';
+      const licensePlate = options?.licensePlate || orgDevice?.vehicle?.licensePlate || AiLiveStateManager.getVehiclePlate(orgDevice?.deviceCode) || '';
 
       // Tính toán chỉ số EAR, MAR và Điểm mệt mỏi đồng bộ chính xác với khoảnh khắc vi phạm trong ảnh
       let evEar = 0.31;
@@ -618,6 +641,12 @@ export class EvidenceService {
               mtimeMs: st.mtimeMs,
               sizeBytes: st.size,
             };
+            if (EvidenceService.localFileMetaCache.size >= MAX_LOCAL_FILE_META_CACHE) {
+              const oldestKey = EvidenceService.localFileMetaCache.keys().next().value;
+              if (oldestKey) {
+                EvidenceService.localFileMetaCache.delete(oldestKey);
+              }
+            }
             EvidenceService.localFileMetaCache.set(cacheKey, entry);
             return { fileName, ...entry };
           } catch {
@@ -702,16 +731,19 @@ export class EvidenceService {
   /**
    * Đọc danh sách bằng chứng AI từ Cloud PostgreSQL (dành cho Vercel / môi trường không có thư mục bang_chung cục bộ).
    */
-  static async getCloudDbEvidence(options?: {
-    organizationId?: number;
-    vehicleId?: number;
-    licensePlate?: string;
-    folderFilter?: 'YELLOW' | 'ORANGE' | 'RED' | 'UNKNOWN' | 'ALL';
-  }) {
+  static async getCloudDbEvidence(
+    options?: {
+      organizationId?: number;
+      vehicleId?: number;
+      licensePlate?: string;
+      folderFilter?: 'YELLOW' | 'ORANGE' | 'RED' | 'UNKNOWN' | 'ALL';
+    },
+    deviceCode?: string
+  ) {
     const normalizePlate = (p?: string | null) =>
       String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const normalizedTargetPlate = normalizePlate(options?.licensePlate);
-    const activeMonitoredPlate = normalizePlate(AiLiveStateManager.getVehiclePlate());
+    const activeMonitoredPlate = normalizePlate(AiLiveStateManager.getVehiclePlate(deviceCode));
 
     try {
       const rows = await prisma.aiEvidenceImage.findMany({
@@ -847,7 +879,7 @@ export class EvidenceService {
           red: redCount,
           unknown: unknownCount,
         },
-        aiOnline: AiLiveStateManager.isTelemetryFresh() || mapped.length > 0,
+        aiOnline: AiLiveStateManager.isTelemetryFresh(deviceCode) || mapped.length > 0,
       };
     } catch (err: any) {
       console.warn('[Evidence] Lỗi đọc bằng chứng từ Cloud DB:', err?.message);
@@ -861,18 +893,18 @@ export class EvidenceService {
   }
 
   /**
-   * Stream ảnh bằng chứng theo ID lưu trong Cloud PostgreSQL (dành cho Vercel).
+   * Stream ảnh bằng chứng theo ID lưu trong Cloud PostgreSQL (cô lập theo organizationId).
    */
-  static async streamEvidenceById(idStr: string) {
+  static async streamEvidenceById(idStr: string, organizationId: number) {
     if (!/^\d+$/.test(idStr)) {
-      throw new Error('ID ảnh bằng chứng không hợp lệ.');
+      throw new AppError('ID ảnh bằng chứng không hợp lệ.', 400);
     }
-    const row = await prisma.aiEvidenceImage.findUnique({
-      where: { id: BigInt(idStr) },
+    const row = await prisma.aiEvidenceImage.findFirst({
+      where: { id: BigInt(idStr), organizationId },
       select: { imageData: true, mimeType: true },
     });
     if (!row || !row.imageData) {
-      throw new Error('Không tìm thấy ảnh bằng chứng trên hệ thống.');
+      throw new AppError('Không tìm thấy ảnh bằng chứng thuộc doanh nghiệp của bạn.', 404);
     }
     return {
       buffer: Buffer.from(row.imageData),
@@ -882,21 +914,27 @@ export class EvidenceService {
 
   /**
    * Đọc và stream trực tiếp dữ liệu nhị phân của file ảnh bằng chứng từ thư mục gốc của AI.
-   * 
-   * @param folderName - Tên thư mục con ('CanhBaoVang' | 'CanhBaoCam' | 'CanhBaoDo')
-   * @param fileName - Tên file ảnh cần tải
    */
-  static async streamEvidenceFile(folderName: string, fileName: string) {
+  static async streamEvidenceFile(folderName: string, fileName: string, organizationId: number) {
+    const localAiDeviceCode = (process.env.LOCAL_AI_DEVICE_CODE || process.env.DEFAULT_DEVICE_CODE || 'PI-001').trim();
+    const ownsLocalDevice = await prisma.device.findFirst({
+      where: { organizationId, deviceCode: localAiDeviceCode },
+      select: { id: true },
+    });
+    if (!ownsLocalDevice) {
+      throw new AppError('Bạn không có quyền truy cập file bằng chứng cục bộ này.', 403);
+    }
+
     // 1. Kiểm tra an toàn: Chỉ cho phép truy cập đúng 4 thư mục bằng chứng gốc
     const allowedFolders = ['CanhBaoVang', 'CanhBaoCam', 'CanhBaoDo', 'Unknown'];
     if (!allowedFolders.includes(folderName)) {
-      throw new Error('Thư mục bằng chứng không hợp lệ.');
+      throw new AppError('Thư mục bằng chứng không hợp lệ.', 400);
     }
 
     // 2. Chống Path Traversal: Chỉ lấy tên file gốc
     const safeFile = path.basename(fileName);
     if (!/\.(jpg|jpeg|png)$/i.test(safeFile)) {
-      throw new Error('Chỉ chấp nhận file định dạng hình ảnh (.jpg, .jpeg, .png).');
+      throw new AppError('Chỉ chấp nhận file định dạng hình ảnh (.jpg, .jpeg, .png).', 400);
     }
 
     const candidatePaths = [

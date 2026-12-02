@@ -105,6 +105,7 @@ export class PriceChangeService {
         reviewedByManager: true,
       },
       orderBy: { createdAt: 'desc' },
+      take: 200,
     });
 
     return list.map((item: any) => new PriceChangeResponse(item));
@@ -138,9 +139,13 @@ export class PriceChangeService {
       throw new ConflictError('Yêu cầu này đã được xử lý trước đó.');
     }
 
+    if (existingReq.contract.status === 'COMPLETED' || existingReq.contract.status === 'CANCELLED') {
+      throw new ConflictError('Hợp đồng đã kết thúc hoặc bị hủy, không thể áp dụng yêu cầu đổi giá.');
+    }
+
     const now = new Date();
 
-    const updated = await prisma.$transaction(async (tx: { priceChangeRequest: { updateMany: (arg0: { where: { id: number; status: string; }; data: { status: string; reviewedByManagerId: number; reviewedAt: Date; managerNote: string | null; }; }) => any; findUniqueOrThrow: (arg0: { where: { id: number; }; include: { contract: boolean; requestedByStaff: boolean; reviewedByManager: boolean; }; }) => any; }; rentalContract: { update: (arg0: { where: { id: any; }; data: { price: any; hasPendingPriceRequest: boolean; }; }) => any; }; }) => {
+    const updated = await prisma.$transaction(async (tx: { priceChangeRequest: { updateMany: (arg0: { where: { id: number; status: string; }; data: { status: string; reviewedByManagerId: number; reviewedAt: Date; managerNote: string | null; }; }) => any; findUniqueOrThrow: (arg0: { where: { id: number; }; include: { contract: boolean; requestedByStaff: boolean; reviewedByManager: boolean; }; }) => any; }; rentalContract: { updateMany: (arg0: { where: { id: any; organizationId: number; status: { notIn: string[]; }; }; data: { price: any; hasPendingPriceRequest: boolean; }; }) => any; }; }) => {
       const claim = await tx.priceChangeRequest.updateMany({
         where: { id: requestId, status: 'PENDING' },
         data: {
@@ -154,13 +159,20 @@ export class PriceChangeService {
         throw new ConflictError('Yêu cầu này vừa được xử lý bởi một Quản lý khác.');
       }
 
-      await tx.rentalContract.update({
-        where: { id: existingReq.contractId },
+      const contractClaim = await tx.rentalContract.updateMany({
+        where: {
+          id: existingReq.contractId,
+          organizationId,
+          status: { notIn: ['COMPLETED', 'CANCELLED'] },
+        },
         data: {
           price: approvedPrice ?? existingReq.proposedPrice ?? existingReq.currentPrice,
           hasPendingPriceRequest: false,
         },
       });
+      if (contractClaim.count === 0) {
+        throw new ConflictError('Hợp đồng vừa kết thúc hoặc bị hủy, không thể cập nhật giá.');
+      }
 
       const req = await tx.priceChangeRequest.findUniqueOrThrow({
         where: { id: requestId },

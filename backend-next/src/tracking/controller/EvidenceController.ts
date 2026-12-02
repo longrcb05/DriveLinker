@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
 import DeviceAuthenticationFilter from '@/common/security/DeviceAuthenticationFilter';
-import RoleGuard from '@/common/security/RoleGuard';
+import RoleGuard, { AuthError } from '@/common/security/RoleGuard';
+import JwtService from '@/common/security/JwtService';
+import { handleApiError } from '@/common/errors/ApiErrorHandler';
+import { parsePositiveIntId } from '@/common/validation/InputValidator';
 import EvidenceService from '@/tracking/service/EvidenceService';
 
 export class EvidenceController {
@@ -15,13 +18,15 @@ export class EvidenceController {
       const result = await EvidenceService.saveEvidence(
         device.organizationId,
         device.vehicleId,
-        body
+        body,
+        {
+          deviceCode: device.deviceCode,
+          licensePlate: device.licensePlate,
+        }
       );
       return ApiResponse.success(result, 'Đã lưu ảnh bằng chứng thành công.');
-    } catch (error: any) {
-      const status =
-        error?.message?.includes('Header') || error?.message?.includes('Token') ? 401 : 400;
-      return ApiResponse.error(error.message || 'Lỗi lưu ảnh bằng chứng.', status);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi lưu ảnh bằng chứng.');
     }
   }
 
@@ -70,7 +75,8 @@ export class EvidenceController {
     try {
       const user = await RoleGuard.requireAuth(request);
       const { searchParams } = new URL(request.url);
-      const vehicleId = searchParams.get('vehicleId') ? Number(searchParams.get('vehicleId')) : undefined;
+      const vehicleIdParam = searchParams.get('vehicleId');
+      const vehicleId = vehicleIdParam ? parsePositiveIntId(vehicleIdParam) ?? undefined : undefined;
       const licensePlate = searchParams.get('plate') || undefined;
       const folderParam = (searchParams.get('folder') || 'ALL').toUpperCase();
 
@@ -81,15 +87,29 @@ export class EvidenceController {
         organizationId: user.organizationId,
         vehicleId,
         licensePlate,
-        folderFilter
+        folderFilter,
       });
 
+      const evidenceToken = await JwtService.signEvidenceToken(user.organizationId);
+      const attachToken = (url?: string | null) => {
+        if (!url || !url.startsWith('/api/tracking/ai-evidence/file')) return url;
+        const sep = url.includes('?') ? '&' : '?';
+        return `${url}${sep}token=${encodeURIComponent(evidenceToken)}`;
+      };
+
+      if (data?.recent?.image) {
+        data.recent.image = attachToken(data.recent.image) || data.recent.image;
+      }
+      if (Array.isArray(data?.items)) {
+        data.items = data.items.map((item: any) => ({
+          ...item,
+          image: attachToken(item?.image) || item?.image,
+        }));
+      }
+
       return ApiResponse.success(data);
-    } catch (error: any) {
-      return (
-        RoleGuard.toErrorResponse(error) ||
-        ApiResponse.error(error.message || 'Lỗi tải bằng chứng AI.', 400)
-      );
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi tải bằng chứng AI.');
     }
   }
 
@@ -100,14 +120,28 @@ export class EvidenceController {
   static async streamEvidenceFile(request: NextRequest) {
     try {
       const { searchParams } = new URL(request.url);
+      const token =
+        JwtService.getTokenFromHeader(request.headers.get('authorization')) ||
+        searchParams.get('token')?.trim() ||
+        null;
+
+      if (!token) {
+        throw new AuthError('Chưa xác thực để tải ảnh bằng chứng.', 401);
+      }
+
+      const authCtx = await JwtService.verifyEvidenceToken(token);
+      if (!authCtx) {
+        throw new AuthError('Token tải ảnh bằng chứng không hợp lệ hoặc đã hết hạn.', 401);
+      }
+
       const id = searchParams.get('id') || '';
       const folder = searchParams.get('folder') || '';
       const file = searchParams.get('file') || '';
 
       const { buffer, contentType } = id
-        ? await EvidenceService.streamEvidenceById(id)
+        ? await EvidenceService.streamEvidenceById(id, authCtx.organizationId)
         : folder && file
-          ? await EvidenceService.streamEvidenceFile(folder, file)
+          ? await EvidenceService.streamEvidenceFile(folder, file, authCtx.organizationId)
           : (() => {
               throw new Error('Thiếu tham số id hoặc folder/file');
             })();
@@ -116,11 +150,16 @@ export class EvidenceController {
         status: 200,
         headers: {
           'Content-Type': contentType,
-          'Cache-Control': 'public, max-age=86400, stale-while-revalidate=3600',
+          'Cache-Control': 'private, max-age=3600',
         },
       });
-    } catch (error: any) {
-      return new NextResponse(error.message || 'Không tìm thấy file ảnh', { status: 404 });
+    } catch (error: unknown) {
+      if (error instanceof AuthError) {
+        return new NextResponse(error.message, { status: error.status });
+      }
+      const status = typeof (error as any)?.status === 'number' ? (error as any).status : 404;
+      const message = error instanceof Error ? error.message : 'Không tìm thấy file ảnh';
+      return new NextResponse(message, { status });
     }
   }
 }

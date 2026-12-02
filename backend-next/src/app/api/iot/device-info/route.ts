@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
 import DeviceAuthenticationFilter from '@/common/security/DeviceAuthenticationFilter';
+import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import prisma from '@/lib/prisma';
 
 /**
@@ -51,11 +52,6 @@ export async function GET(request: NextRequest) {
       licensePlate,
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Lỗi xác thực thiết bị IoT.';
-    const statusCode =
-      message.includes('Header') || message.includes('Token') || message.includes('xác thực')
-        ? 401
-        : 400;
-    return ApiResponse.error(message, statusCode);
+    return handleApiError(error, 'Lỗi xác thực thiết bị IoT.');
   }
 }

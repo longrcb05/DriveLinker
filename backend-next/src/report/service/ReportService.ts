@@ -28,23 +28,26 @@ export class ReportService {
     response.onTimeTrips = Number(onTimeRows[0]?.count ?? 0);
     response.lateTrips = Number(lateRows[0]?.count ?? 0);
 
-    // 2. Cảnh báo (Alerts)
-    const [level1, level2, level3] = await Promise.all([
+    // 2. Cảnh báo (Alerts) - hỗ trợ cả schema cũ (WARNING/DANGER/CRITICAL) và mới (LOW/MEDIUM/HIGH)
+    const [level1, level2, level3, totalAlerts] = await Promise.all([
       prisma.alert.count({
-        where: { organizationId: orgId, severityLevel: 'WARNING' },
+        where: { organizationId: orgId, severityLevel: { in: ['WARNING', 'LOW'] } },
       }),
       prisma.alert.count({
-        where: { organizationId: orgId, severityLevel: 'DANGER' },
+        where: { organizationId: orgId, severityLevel: { in: ['DANGER', 'MEDIUM'] } },
       }),
       prisma.alert.count({
-        where: { organizationId: orgId, severityLevel: 'CRITICAL' },
+        where: { organizationId: orgId, severityLevel: { in: ['CRITICAL', 'HIGH'] } },
+      }),
+      prisma.alert.count({
+        where: { organizationId: orgId },
       }),
     ]);
 
     response.level1Alerts = level1;
     response.level2Alerts = level2;
     response.level3Alerts = level3;
-    response.totalAlerts = level1 + level2 + level3;
+    response.totalAlerts = totalAlerts;
 
     // 3. Hiệu suất xử lý (Resolution)
     const [resolvedAlerts, newAlerts, processingAlerts] = await Promise.all([

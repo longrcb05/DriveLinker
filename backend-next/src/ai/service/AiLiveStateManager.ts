@@ -59,45 +59,93 @@ export interface AiLiveFullState {
   lastSyncTime: string;
 }
 
-class AiLiveStateManagerClass {
-  private deviceCode: string = process.env.DEFAULT_DEVICE_CODE || 'PI-001';
-  private vehiclePlate: string = '';
-  private latestTelemetry: AiTelemetryState | null = null;
-  private latestAlert: AiAlertState | null = null;
-  private latestEvidenceUrl: string | null = null;
-  private lastUpdateTime: number = Date.now();
-  private isHydrated: boolean = false;
+export interface AiDeviceContextOptions {
+  deviceCode?: string;
+  vehiclePlate?: string;
+  organizationId?: number;
+  skipAutoPersist?: boolean;
+}
 
-  public setVehiclePlate(plate?: string | null): void {
+interface DeviceLiveState {
+  organizationId?: number;
+  deviceCode: string;
+  vehiclePlate: string;
+  latestTelemetry: AiTelemetryState | null;
+  latestAlert: AiAlertState | null;
+  latestEvidenceUrl: string | null;
+  lastUpdateTime: number;
+  lastDbHydrateTime: number;
+  isHydrated: boolean;
+}
+
+class AiLiveStateManagerClass {
+  private static readonly DEFAULT_DEVICE_CODE = process.env.DEFAULT_DEVICE_CODE || 'PI-001';
+  private static readonly MAX_TRACKED_DEVICES = 500;
+  private states = new Map<string, DeviceLiveState>();
+
+  private getOrCreateState(ctx?: AiDeviceContextOptions): DeviceLiveState {
+    const deviceCode = (ctx?.deviceCode || AiLiveStateManagerClass.DEFAULT_DEVICE_CODE).trim();
+    let state = this.states.get(deviceCode);
+    if (!state) {
+      if (this.states.size >= AiLiveStateManagerClass.MAX_TRACKED_DEVICES) {
+        const oldestKey = this.states.keys().next().value;
+        if (oldestKey) this.states.delete(oldestKey);
+      }
+      state = {
+        organizationId: ctx?.organizationId,
+        deviceCode,
+        vehiclePlate: ctx?.vehiclePlate || '',
+        latestTelemetry: null,
+        latestAlert: null,
+        latestEvidenceUrl: null,
+        lastUpdateTime: 0,
+        lastDbHydrateTime: 0,
+        isHydrated: false,
+      };
+      this.states.set(deviceCode, state);
+    } else {
+      if (ctx?.organizationId !== undefined) state.organizationId = ctx.organizationId;
+      if (ctx?.vehiclePlate) state.vehiclePlate = ctx.vehiclePlate.slice(0, 30);
+    }
+    return state;
+  }
+
+  public setVehiclePlate(plate?: string | null, deviceCode?: string): void {
     const cleaned = String(plate || '').trim();
     if (cleaned) {
-      this.vehiclePlate = cleaned.slice(0, 30);
+      const state = this.getOrCreateState({ deviceCode });
+      state.vehiclePlate = cleaned.slice(0, 30);
     }
   }
 
-  public getVehiclePlate(): string {
-    return this.vehiclePlate;
+  public getVehiclePlate(deviceCode?: string): string {
+    const code = (deviceCode || AiLiveStateManagerClass.DEFAULT_DEVICE_CODE).trim();
+    return this.states.get(code)?.vehiclePlate || '';
   }
 
   /**
    * Cập nhật thông số đo đạc thời gian thực (Telemetry) nhận từ DriverLinkerAI qua /api/iot/ai-results.
-   * 
+   *
    * @param payload - Dữ liệu đo đạc gồm điểm số buồn ngủ (0-100), trạng thái mắt, đầu, EAR, MAR
    */
-  public updateTelemetry(payload: {
-    drowsinessScore?: number;
-    eyeStatus?: string;
-    headPoseStatus?: string;
-    ear?: number;
-    mar?: number;
-    fps?: number;
-    alertLevel?: string;
-    vehiclePlate?: string;
-    occurredAt?: string;
-  }): void {
-    if (payload.vehiclePlate) {
-      this.setVehiclePlate(payload.vehiclePlate);
-    }
+  public updateTelemetry(
+    payload: {
+      drowsinessScore?: number;
+      eyeStatus?: string;
+      headPoseStatus?: string;
+      ear?: number;
+      mar?: number;
+      fps?: number;
+      alertLevel?: string;
+      vehiclePlate?: string;
+      occurredAt?: string;
+    },
+    ctx?: AiDeviceContextOptions
+  ): void {
+    const state = this.getOrCreateState({
+      ...ctx,
+      vehiclePlate: ctx?.vehiclePlate || payload.vehiclePlate,
+    });
     const score = Math.max(0, Math.min(100, Math.round(payload.drowsinessScore ?? 0)));
     const eye = (payload.eyeStatus || '').toUpperCase() === 'CLOSED' ? 'CLOSED' : 'OPEN';
     const head = (payload.headPoseStatus || '').toUpperCase() === 'DROPPED' ? 'DROPPED' : 'NORMAL';
@@ -120,7 +168,7 @@ class AiLiveStateManagerClass {
       else normalizedLevel = 'SAFE';
     }
 
-    this.latestTelemetry = {
+    state.latestTelemetry = {
       drowsinessScore: score,
       eyeStatus: eye,
       headPoseStatus: head,
@@ -131,8 +179,10 @@ class AiLiveStateManagerClass {
       occurredAt: payload.occurredAt || new Date().toISOString(),
       updatedAt: Date.now(),
     };
-    this.lastUpdateTime = Date.now();
-    void this.persistToDb();
+    state.lastUpdateTime = Date.now();
+    if (!ctx?.skipAutoPersist) {
+      void this.persistToDb(state.deviceCode);
+    }
   }
 
   /**
@@ -140,18 +190,22 @@ class AiLiveStateManagerClass {
    * 
    * @param payload - Dữ liệu cảnh báo gồm loại cảnh báo, mức độ nghiêm trọng, lý do và thư mục ảnh
    */
-  public updateAlert(payload: {
-    eventId: string;
-    alertType: string;
-    severityLevel: string;
-    drowsinessScore?: number;
-    reason?: string;
-    folder?: string;
-    ear?: number;
-    mar?: number;
-    duration?: string;
-    occurredAt?: string;
-  }): void {
+  public updateAlert(
+    payload: {
+      eventId: string;
+      alertType: string;
+      severityLevel: string;
+      drowsinessScore?: number;
+      reason?: string;
+      folder?: string;
+      ear?: number;
+      mar?: number;
+      duration?: string;
+      occurredAt?: string;
+    },
+    ctx?: AiDeviceContextOptions
+  ): void {
+    const state = this.getOrCreateState(ctx);
     const sevUpper = (payload.severityLevel || '').toUpperCase();
     let sev: 'WARNING' | 'DANGER' | 'CRITICAL' = 'WARNING';
     let level: 'YELLOW' | 'ORANGE' | 'RED' = 'YELLOW';
@@ -211,7 +265,7 @@ class AiLiveStateManagerClass {
       derivedScore = derivedScore ?? 80;
     }
 
-    this.latestAlert = {
+    state.latestAlert = {
       eventId: payload.eventId,
       alertType: payload.alertType,
       severityLevel: sev,
@@ -225,87 +279,95 @@ class AiLiveStateManagerClass {
       occurredAt: payload.occurredAt || new Date().toISOString(),
       updatedAt: Date.now(),
     };
-    this.lastUpdateTime = Date.now();
-    void this.persistToDb();
+    state.lastUpdateTime = Date.now();
+    if (!ctx?.skipAutoPersist) {
+      void this.persistToDb(state.deviceCode);
+    }
   }
 
   /**
    * Cập nhật URL ảnh bằng chứng mới nhất khi AI gửi ảnh lên qua /api/iot/evidence.
    */
-  public updateEvidence(url: string): void {
+  public updateEvidence(url: string, ctx?: AiDeviceContextOptions): void {
     if (url) {
-      this.latestEvidenceUrl = url;
-      this.lastUpdateTime = Date.now();
-      void this.persistToDb();
+      const state = this.getOrCreateState(ctx);
+      state.latestEvidenceUrl = url;
+      state.lastUpdateTime = Date.now();
+      if (!ctx?.skipAutoPersist) {
+        void this.persistToDb(state.deviceCode);
+      }
     }
   }
 
-  private computeCurrentLevel(): AiAlertLevel {
+  private computeCurrentLevel(state: DeviceLiveState): AiAlertLevel {
     const now = Date.now();
     const severityRank: Record<AiAlertLevel, number> = { SAFE: 0, YELLOW: 1, ORANGE: 2, RED: 3 };
-    const isRecentTelemetry = this.latestTelemetry !== null && (now - this.latestTelemetry.updatedAt) < 20000;
-    if (isRecentTelemetry && this.latestTelemetry) {
-      let level: AiAlertLevel = this.latestTelemetry.alertLevel;
+    const isRecentTelemetry = state.latestTelemetry !== null && (now - state.latestTelemetry.updatedAt) < 20000;
+    if (isRecentTelemetry && state.latestTelemetry) {
+      let level: AiAlertLevel = state.latestTelemetry.alertLevel;
       if (
-        this.latestAlert &&
-        (now - this.latestAlert.updatedAt) < 5000 &&
-        severityRank[this.latestAlert.alertLevel] > severityRank[level]
+        state.latestAlert &&
+        (now - state.latestAlert.updatedAt) < 5000 &&
+        severityRank[state.latestAlert.alertLevel] > severityRank[level]
       ) {
-        level = this.latestAlert.alertLevel;
+        level = state.latestAlert.alertLevel;
       }
       return level;
     }
-    return this.latestAlert ? this.latestAlert.alertLevel : 'SAFE';
+    return state.latestAlert ? state.latestAlert.alertLevel : 'SAFE';
   }
 
   /**
    * Lưu đồng bộ trạng thái live xuống Cloud PostgreSQL (bắt buộc cho Vercel Serverless nhiều instance).
-   * Tự động bỏ qua nhẹ nhàng nếu PostgreSQL offline khi chạy local dev.
    */
-  public async persistToDb(): Promise<void> {
+  public async persistToDb(deviceCode?: string): Promise<void> {
+    const code = (deviceCode || AiLiveStateManagerClass.DEFAULT_DEVICE_CODE).trim();
+    const state = this.states.get(code);
+    if (!state) return;
+
     try {
-      const liveLevel = this.computeCurrentLevel();
+      const liveLevel = this.computeCurrentLevel(state);
       await prisma.aiLiveState.upsert({
-        where: { deviceCode: this.deviceCode },
+        where: { deviceCode: state.deviceCode },
         create: {
-          deviceCode: this.deviceCode,
-          vehiclePlate: this.vehiclePlate,
+          deviceCode: state.deviceCode,
+          vehiclePlate: state.vehiclePlate,
           liveAlertLevel: liveLevel,
-          telemetryJson: this.latestTelemetry ? JSON.stringify(this.latestTelemetry) : null,
-          latestAlertJson: this.latestAlert ? JSON.stringify(this.latestAlert) : null,
-          latestEvidenceUrl: this.latestEvidenceUrl,
+          telemetryJson: state.latestTelemetry ? JSON.stringify(state.latestTelemetry) : null,
+          latestAlertJson: state.latestAlert ? JSON.stringify(state.latestAlert) : null,
+          latestEvidenceUrl: state.latestEvidenceUrl,
         },
         update: {
-          vehiclePlate: this.vehiclePlate,
+          vehiclePlate: state.vehiclePlate,
           liveAlertLevel: liveLevel,
-          ...(this.latestTelemetry ? { telemetryJson: JSON.stringify(this.latestTelemetry) } : {}),
-          ...(this.latestAlert ? { latestAlertJson: JSON.stringify(this.latestAlert) } : {}),
-          ...(this.latestEvidenceUrl ? { latestEvidenceUrl: this.latestEvidenceUrl } : {}),
+          ...(state.latestTelemetry ? { telemetryJson: JSON.stringify(state.latestTelemetry) } : {}),
+          ...(state.latestAlert ? { latestAlertJson: JSON.stringify(state.latestAlert) } : {}),
+          ...(state.latestEvidenceUrl ? { latestEvidenceUrl: state.latestEvidenceUrl } : {}),
         },
       });
-    } catch {
-      // Bỏ qua khi DB chưa chạy hoặc chưa push schema ở môi trường local
+    } catch (err: any) {
+      console.warn(`[AiLiveStateManager] Không thể persist AiLiveState cho ${code}:`, err?.message);
     }
   }
 
   /**
    * Đọc trạng thái mới nhất từ Cloud PostgreSQL nếu có (giúp đồng bộ liên tục trên Vercel Serverless).
    */
-  private async hydrateFromDbIfAvailable(): Promise<void> {
+  private async hydrateFromDbIfAvailable(state: DeviceLiveState): Promise<void> {
     try {
       const row = await prisma.aiLiveState.findUnique({
-        where: { deviceCode: this.deviceCode },
+        where: { deviceCode: state.deviceCode },
       });
       if (!row) return;
 
       const dbUpdatedMs = row.updatedAt.getTime();
-      if (row.vehiclePlate) this.vehiclePlate = row.vehiclePlate;
+      if (row.vehiclePlate) state.vehiclePlate = row.vehiclePlate;
 
       if (row.telemetryJson) {
         try {
           const parsed = JSON.parse(row.telemetryJson) as AiTelemetryState;
-          if (!this.latestTelemetry || (parsed.updatedAt || dbUpdatedMs) >= this.latestTelemetry.updatedAt) {
-            this.latestTelemetry = parsed;
+          if (!state.latestTelemetry || (parsed.updatedAt || dbUpdatedMs) >= state.latestTelemetry.updatedAt) {
+            state.latestTelemetry = parsed;
           }
         } catch {}
       }
@@ -313,30 +375,30 @@ class AiLiveStateManagerClass {
       if (row.latestAlertJson) {
         try {
           const parsed = JSON.parse(row.latestAlertJson) as AiAlertState;
-          if (!this.latestAlert || (parsed.updatedAt || dbUpdatedMs) >= this.latestAlert.updatedAt) {
-            this.latestAlert = parsed;
+          if (!state.latestAlert || (parsed.updatedAt || dbUpdatedMs) >= state.latestAlert.updatedAt) {
+            state.latestAlert = parsed;
           }
         } catch {}
       }
 
-      if (row.latestEvidenceUrl && (!this.latestEvidenceUrl || dbUpdatedMs >= this.lastUpdateTime)) {
-        this.latestEvidenceUrl = row.latestEvidenceUrl;
+      if (row.latestEvidenceUrl && (!state.latestEvidenceUrl || dbUpdatedMs >= state.lastUpdateTime)) {
+        state.latestEvidenceUrl = row.latestEvidenceUrl;
       }
 
-      if (dbUpdatedMs > this.lastUpdateTime) {
-        this.lastUpdateTime = dbUpdatedMs;
+      if (dbUpdatedMs > state.lastUpdateTime) {
+        state.lastUpdateTime = dbUpdatedMs;
       }
-    } catch {
-      // Bỏ qua khi DB offline
+    } catch (err: any) {
+      console.warn(`[AiLiveStateManager] Lỗi đọc AiLiveState từ DB cho ${state.deviceCode}:`, err?.message);
     }
   }
 
   /**
    * Khôi phục trạng thái vi phạm gần nhất từ đĩa cứng thư mục bang_chung nếu bộ nhớ đệm RAM đang rỗng.
-   * Đảm bảo sau khi restart Next.js server, hệ thống vẫn hiển thị đúng ảnh và trạng thái gần nhất.
    */
-  public async hydrateFromDiskIfNeeded(): Promise<void> {
-    if (this.isHydrated && this.latestAlert) return;
+  public async hydrateFromDiskIfNeeded(deviceCode?: string): Promise<void> {
+    const state = this.getOrCreateState({ deviceCode });
+    if (state.isHydrated && state.latestAlert) return;
 
     try {
       const candidatePaths = [
@@ -424,7 +486,7 @@ class AiLiveStateManagerClass {
           reasonStr = 'Tích lũy 5 lần cảnh báo vàng trong 10 phút';
         }
 
-        this.latestAlert = {
+        state.latestAlert = {
           eventId: `RESTORED-${baseName}`,
           alertType: latestFile.level === 'RED' ? 'DROWSINESS' : (latestFile.level === 'ORANGE' ? 'REPEATED_WARNING' : 'SLOW_BLINK'),
           severityLevel: latestFile.sev,
@@ -438,74 +500,93 @@ class AiLiveStateManagerClass {
           occurredAt: latestFile.mtime.toISOString(),
           updatedAt: latestFile.mtime.getTime(),
         };
-        this.latestEvidenceUrl = `/api/tracking/ai-evidence/file?folder=${latestFile.folder}&file=${encodeURIComponent(latestFile.fileName)}`;
+        state.latestEvidenceUrl = `/api/tracking/ai-evidence/file?folder=${latestFile.folder}&file=${encodeURIComponent(latestFile.fileName)}`;
       }
-      this.isHydrated = true;
+      state.isHydrated = true;
     } catch (err: any) {
       console.warn('[AiLiveStateManager] Lỗi khi nạp dữ liệu đĩa:', err.message);
     }
   }
 
-  public isTelemetryFresh(): boolean {
-    return this.latestTelemetry !== null && (Date.now() - this.lastUpdateTime) < 15000;
+  public isTelemetryFresh(deviceCode?: string): boolean {
+    const code = (deviceCode || AiLiveStateManagerClass.DEFAULT_DEVICE_CODE).trim();
+    const state = this.states.get(code);
+    if (!state) return false;
+    return state.latestTelemetry !== null && (Date.now() - state.lastUpdateTime) < 15000;
   }
 
   /**
    * Đánh dấu Camera vừa được tắt thủ công để trạng thái chuyển CAMERA OFFLINE ngay lập tức
    * (không phải chờ hết 15-20s timeout telemetry), vẫn giữ lại ảnh bằng chứng gần nhất.
    */
-  public markOffline(): void {
-    this.latestTelemetry = null;
-    this.lastUpdateTime = 0;
-    this.lastDbHydrateTime = Date.now();
+  public markOffline(deviceCode?: string): void {
+    const code = (deviceCode || AiLiveStateManagerClass.DEFAULT_DEVICE_CODE).trim();
+    const state = this.states.get(code);
+    if (!state) return;
+    state.latestTelemetry = null;
+    state.lastUpdateTime = 0;
+    state.lastDbHydrateTime = Date.now();
   }
 
   /**
-   * Truy xuất toàn bộ bức tranh trạng thái thời gian thực của AI.
-   * 
-   * @param osOnline - Trạng thái tiến trình python.exe có đang chạy trên máy hay không
-   * @param osPid - PID của tiến trình
+   * Truy xuất toàn bộ bức tranh trạng thái thời gian thực của AI (cô lập theo thiết bị / doanh nghiệp).
    */
-  private lastDbHydrateTime = 0;
+  public async getLiveState(
+    osOnline: boolean,
+    osPid: number | null,
+    options?: { deviceCode?: string; vehiclePlate?: string; organizationId?: number; allowDiskHydrate?: boolean }
+  ): Promise<AiLiveFullState> {
+    if (!options?.deviceCode) {
+      return {
+        online: false,
+        pid: null,
+        serviceName: 'DriverLinkerAI - Edge Vision DMS',
+        deviceCode: '',
+        vehiclePlate: options?.vehiclePlate || '',
+        liveAlertLevel: 'SAFE',
+        latestTelemetry: null,
+        latestAlert: null,
+        latestEvidenceUrl: null,
+        lastSyncTime: new Date(0).toISOString(),
+      };
+    }
 
-  public async getLiveState(osOnline: boolean, osPid: number | null): Promise<AiLiveFullState> {
+    const state = this.getOrCreateState({
+      deviceCode: options.deviceCode,
+      vehiclePlate: options.vehiclePlate,
+      organizationId: options.organizationId,
+    });
+
     const isCloudEnv = Boolean(process.env.VERCEL || process.env.RENDER);
     const nowBefore = Date.now();
-    // Local: khi RAM đang nhận dữ liệu trực tiếp từ AI thì trả về ngay lập tức (0ms), không chặn chờ Supabase DB.
-    // Cloud: chỉ đồng bộ DB tối đa mỗi 1000ms để vừa nhanh vừa tránh nghẽn kết nối.
     const shouldHydrateDb = isCloudEnv
-      ? (nowBefore - this.lastDbHydrateTime >= 1000)
-      : (!this.isTelemetryFresh() && nowBefore - this.lastDbHydrateTime >= 4000);
+      ? (nowBefore - state.lastDbHydrateTime >= 1000)
+      : (!this.isTelemetryFresh(state.deviceCode) && nowBefore - state.lastDbHydrateTime >= 4000);
 
     if (shouldHydrateDb) {
-      this.lastDbHydrateTime = nowBefore;
-      await this.hydrateFromDbIfAvailable();
+      state.lastDbHydrateTime = nowBefore;
+      await this.hydrateFromDbIfAvailable(state);
     }
-    if (!isCloudEnv) {
-      await this.hydrateFromDiskIfNeeded();
+    if (!isCloudEnv && options.allowDiskHydrate) {
+      await this.hydrateFromDiskIfNeeded(state.deviceCode);
     }
 
-    // AI được xác định là đang hoạt động (Online) nếu:
-    // 1. Hệ điều hành ghi nhận tiến trình python đang chạy (local), HOẶC
-    // 2. Hệ thống vừa nhận được dữ liệu Telemetry/Alert từ AI trong vòng 20 giây gần nhất (local & Vercel Cloud)
     const now = Date.now();
-    const isRecentTelemetry = this.latestTelemetry !== null && (now - this.latestTelemetry.updatedAt) < 20000;
+    const isRecentTelemetry = state.latestTelemetry !== null && (now - state.latestTelemetry.updatedAt) < 20000;
     const isActuallyOnline = Boolean(osOnline || isRecentTelemetry);
-
-    // Xác định trạng thái 4 mức thời gian thực (SAFE / YELLOW / ORANGE / RED)
-    const liveAlertLevel = this.computeCurrentLevel();
+    const liveAlertLevel = this.computeCurrentLevel(state);
 
     return {
       online: isActuallyOnline,
       pid: osPid,
       serviceName: 'DriverLinkerAI - Edge Vision DMS',
-      deviceCode: this.deviceCode,
-      vehiclePlate: this.vehiclePlate,
+      deviceCode: state.deviceCode,
+      vehiclePlate: state.vehiclePlate || options.vehiclePlate || '',
       liveAlertLevel,
-      latestTelemetry: this.latestTelemetry,
-      latestAlert: this.latestAlert,
-      latestEvidenceUrl: this.latestEvidenceUrl,
-      lastSyncTime: new Date(this.lastUpdateTime).toISOString(),
+      latestTelemetry: state.latestTelemetry,
+      latestAlert: state.latestAlert,
+      latestEvidenceUrl: state.latestEvidenceUrl,
+      lastSyncTime: state.lastUpdateTime > 0 ? new Date(state.lastUpdateTime).toISOString() : new Date().toISOString(),
     };
   }
 }

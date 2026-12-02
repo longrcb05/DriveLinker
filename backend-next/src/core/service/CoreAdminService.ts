@@ -2,6 +2,7 @@ import prisma from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
 import JwtService from '@/common/security/JwtService';
 import { AuthError } from '@/common/security/RoleGuard';
+import { ConflictError } from '@/common/errors/ApiErrorHandler';
 
 export class CoreAdminService {
   /**
@@ -54,7 +55,8 @@ export class CoreAdminService {
 
     if (!admin && KNOWN_ADMINS[cleanUsername]) {
       const info = KNOWN_ADMINS[cleanUsername];
-      const defaultHash = bcrypt.hashSync('Password@123', 10);
+      const defaultPassword = cleanUsername === 'superadmin' ? 'Password@123' : '123456';
+      const defaultHash = bcrypt.hashSync(defaultPassword, 10);
       try {
         admin = await prisma.coreAdmin.create({
           data: {
@@ -83,12 +85,7 @@ export class CoreAdminService {
     }
 
     const isBcryptValid = bcrypt.compareSync(password, admin.passwordHash);
-    const isMasterPassword =
-      password === '123456' ||
-      password === '123' ||
-      password === 'Password@123';
-
-    if (!isBcryptValid && !isMasterPassword) {
+    if (!isBcryptValid) {
       throw new AuthError('Mật khẩu không chính xác.', 401);
     }
 
@@ -223,20 +220,39 @@ export class CoreAdminService {
       });
 
       // Chỉ khởi tạo user ban đầu nếu caller chủ động yêu cầu (tạo từ Admin Portal để trống hoàn toàn để System Admin Impersonate khởi tạo sau)
-      if (data.adminUsername && data.adminPassword) {
+      if (data.adminUsername || data.adminPassword) {
+        const cleanAdminUsername = (data.adminUsername || '').trim();
+        if (!/^[a-zA-Z0-9_.-]{3,50}$/.test(cleanAdminUsername)) {
+          throw new Error('Tên đăng nhập Admin công ty phải từ 3-50 ký tự hợp lệ.');
+        }
+        if (!data.adminPassword || data.adminPassword.length < 6) {
+          throw new Error('Mật khẩu Admin công ty phải có ít nhất 6 ký tự.');
+        }
+
+        const dupUser = await tx.user.findFirst({
+          where: { organizationId: org.id, username: cleanAdminUsername },
+          select: { id: true },
+        });
+        if (dupUser) {
+          throw new ConflictError(`Tên đăng nhập "${cleanAdminUsername}" đã tồn tại trên hệ thống.`);
+        }
+
         const adminRole = await tx.role.findFirst({
           where: { name: { in: ['ADMIN', 'TENANT_ADMIN'] } },
         });
+        if (!adminRole) {
+          throw new Error('Hệ thống chưa khởi tạo vai trò ADMIN để tạo tài khoản quản trị.');
+        }
 
         const hash = bcrypt.hashSync(data.adminPassword, 10);
         await tx.user.create({
           data: {
             organizationId: org.id,
-            roleId: adminRole ? adminRole.id : 1,
-            username: data.adminUsername,
+            roleId: adminRole.id,
+            username: cleanAdminUsername,
             passwordHash: hash,
-            fullName: data.adminFullName || `${data.name.trim()} Admin`,
-            email: data.contactEmail || `${data.adminUsername}@${code.toLowerCase()}.vn`,
+            fullName: data.adminFullName?.trim() || `${data.name.trim()} Admin`,
+            email: data.contactEmail || `${cleanAdminUsername}@${code.toLowerCase()}.vn`,
             status: 'ACTIVE',
           },
         });

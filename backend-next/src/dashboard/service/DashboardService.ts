@@ -53,6 +53,10 @@ export class DashboardService {
     from: Date,
     to: Date
   ): Promise<JourneyPointDto[]> {
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) {
+      throw new Error('Khoảng thời gian truy vấn hành trình không hợp lệ.');
+    }
+
     const vehicle = await prisma.vehicle.findFirst({
       where: { id: vehicleId, organizationId },
     });
@@ -72,6 +76,7 @@ export class DashboardService {
       orderBy: {
         recordedAt: 'asc',
       },
+      take: 2000,
     });
 
     return logs.map((log) => {

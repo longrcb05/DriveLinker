@@ -26,8 +26,8 @@ export class AuthController {
         deviceFingerprint: body?.deviceFingerprint,
       });
       return ApiResponse.success(responseData);
-    } catch (error: any) {
-      return ApiResponse.error(error.message || 'Đăng nhập thất bại.', 400);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Đăng nhập thất bại.');
     }
   }
 

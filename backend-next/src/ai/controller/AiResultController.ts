@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
 import DeviceAuthenticationFilter from '@/common/security/DeviceAuthenticationFilter';
+import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import AiResultService from '@/ai/service/AiResultService';
 
 /**
@@ -16,12 +17,11 @@ export class AiResultController {
       const deviceContext = await DeviceAuthenticationFilter.authenticate(request);
       const body = await request.json();
 
-      await AiResultService.saveAiResult(body, deviceContext.deviceId);
+      await AiResultService.saveAiResult(body, deviceContext);
 
       return ApiResponse.success('Đã ghi nhận kết quả AI thành công');
-    } catch (error: any) {
-      const statusCode = error.message.includes('Header') || error.message.includes('Token') ? 401 : 400;
-      return ApiResponse.error(error.message || 'Lỗi tiếp nhận kết quả AI.', statusCode);
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi tiếp nhận kết quả AI.');
     }
   }
 }

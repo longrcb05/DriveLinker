@@ -53,3 +53,17 @@ export const priceRequestPayloadSchema = z.object({
     .max(500, 'Lý do đổi giá tối đa 500 ký tự'),
 });
 
+export const alertPayloadSchema = z.object({
+  eventId: z.string().trim().min(1, 'Thiếu eventId').max(80, 'eventId tối đa 80 ký tự'),
+  alertType: z.string().trim().min(1, 'Thiếu alertType').max(60, 'alertType tối đa 60 ký tự'),
+  severityLevel: z.string().trim().min(1, 'Thiếu severityLevel').max(30, 'severityLevel tối đa 30 ký tự'),
+  drowsinessScore: z.number().finite().min(0).max(100).optional().nullable(),
+  latitude: z.number().finite().min(-90).max(90).optional().nullable(),
+  longitude: z.number().finite().min(-180).max(180).optional().nullable(),
+  reason: z.string().trim().max(255).optional().nullable(),
+  folder: z.string().trim().max(60).optional().nullable(),
+  ear: z.number().finite().optional().nullable(),
+  mar: z.number().finite().optional().nullable(),
+  occurredAt: z.union([z.string().min(1, 'Thiếu thời gian occurredAt'), z.date()]),
+});
+

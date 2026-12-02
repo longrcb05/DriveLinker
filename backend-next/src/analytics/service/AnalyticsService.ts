@@ -2,15 +2,35 @@ import prisma from '@/lib/prisma';
 import { clampLimit, escapeCsvCell } from '@/common/validation/InputValidator';
 
 function buildDayRange(dateStr: string): { gte: Date; lte: Date } {
+  const match = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (match) {
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const gte = new Date(`${match[1]}-${match[2]}-${match[3]}T00:00:00.000+07:00`);
+    const lte = new Date(`${match[1]}-${match[2]}-${match[3]}T23:59:59.999+07:00`);
+    // Kiểm tra tràn ngày (VD: 2026-02-31) theo giờ Việt Nam
+    const verifyVn = new Date(gte.getTime() + 7 * 60 * 60 * 1000);
+    if (
+      Number.isNaN(gte.getTime()) ||
+      verifyVn.getUTCFullYear() !== year ||
+      verifyVn.getUTCMonth() + 1 !== month ||
+      verifyVn.getUTCDate() !== day
+    ) {
+      throw new Error('Ngày không hợp lệ (YYYY-MM-DD).');
+    }
+    return { gte, lte };
+  }
+
   const parsed = new Date(dateStr);
   if (isNaN(parsed.getTime())) {
     throw new Error('Định dạng ngày không hợp lệ (YYYY-MM-DD).');
   }
-  const gte = new Date(parsed);
-  gte.setHours(0, 0, 0, 0);
-  const lte = new Date(parsed);
-  lte.setHours(23, 59, 59, 999);
-  return { gte, lte };
+  const isoDate = new Date(parsed.getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return {
+    gte: new Date(`${isoDate}T00:00:00.000+07:00`),
+    lte: new Date(`${isoDate}T23:59:59.999+07:00`),
+  };
 }
 
 export class AnalyticsService {
@@ -108,26 +128,36 @@ export class AnalyticsService {
       whereClause.occurredAt = buildDayRange(date);
     }
 
-    const alerts = await prisma.alert.findMany({
-      where: whereClause,
-      select: {
-        id: true,
-        severityLevel: true,
-        resolutionStatus: true,
-        alertType: true,
-      },
-    });
+    const [totalViolations, resolvedCount, severityGroups, typeGroups] = await Promise.all([
+      prisma.alert.count({ where: whereClause }),
+      prisma.alert.count({ where: { ...whereClause, resolutionStatus: 'RESOLVED' } }),
+      prisma.alert.groupBy({
+        by: ['severityLevel'],
+        where: whereClause,
+        _count: { _all: true },
+      }),
+      prisma.alert.groupBy({
+        by: ['alertType'],
+        where: whereClause,
+        _count: { _all: true },
+      }),
+    ]);
 
-    const totalViolations = alerts.length;
-    const resolvedCount = alerts.filter((a: { resolutionStatus: string; }) => a.resolutionStatus === 'RESOLVED').length;
     const pendingCount = totalViolations - resolvedCount;
     const resolutionRate =
       totalViolations > 0 ? Math.round((resolvedCount / totalViolations) * 100) : 100;
 
-    const criticalCount = alerts.filter((a: { severityLevel: string; }) => a.severityLevel === 'CRITICAL').length;
-    const dangerCount = alerts.filter((a: { severityLevel: string; }) => a.severityLevel === 'DANGER' || a.severityLevel === 'HIGH').length;
-    const warningCount = alerts.filter((a: { severityLevel: string; }) => a.severityLevel === 'WARNING' || a.severityLevel === 'MEDIUM').length;
-    const lowCount = alerts.filter((a: { severityLevel: string; }) => a.severityLevel === 'LOW').length;
+    let criticalCount = 0;
+    let dangerCount = 0;
+    let warningCount = 0;
+    let lowCount = 0;
+    for (const g of severityGroups) {
+      const cnt = g._count._all;
+      if (g.severityLevel === 'CRITICAL') criticalCount += cnt;
+      else if (g.severityLevel === 'DANGER' || g.severityLevel === 'HIGH') dangerCount += cnt;
+      else if (g.severityLevel === 'WARNING' || g.severityLevel === 'MEDIUM') warningCount += cnt;
+      else if (g.severityLevel === 'LOW') lowCount += cnt;
+    }
 
     // Tính điểm số an toàn (Safety Score) trên thang 100
     const scoreDeduction =
@@ -136,8 +166,8 @@ export class AnalyticsService {
 
     // Phân bố loại vi phạm
     const typeCounts: Record<string, number> = {};
-    for (const a of alerts) {
-      typeCounts[a.alertType] = (typeCounts[a.alertType] || 0) + 1;
+    for (const g of typeGroups) {
+      typeCounts[g.alertType] = g._count._all;
     }
 
     return {

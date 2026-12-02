@@ -47,18 +47,18 @@ export class CustomerService {
     this.validatePhone(request.phone);
     this.validateIdCard(request.idCardNumber);
 
-    const existingPhone = await prisma.customer.findUnique({
-      where: { phone: request.phone },
+    const existingPhone = await prisma.customer.findFirst({
+      where: { organizationId, phone: request.phone.trim() },
     });
     if (existingPhone) {
-      throw new Error('Số điện thoại này đã được sử dụng!');
+      throw new Error('Số điện thoại này đã được sử dụng trong doanh nghiệp!');
     }
 
-    const existingIdCard = await prisma.customer.findUnique({
-      where: { idCardNumber: request.idCardNumber },
+    const existingIdCard = await prisma.customer.findFirst({
+      where: { organizationId, idCardNumber: request.idCardNumber.trim() },
     });
     if (existingIdCard) {
-      throw new Error('Số CMND/CCCD này đã được sử dụng!');
+      throw new Error('Số CMND/CCCD này đã được sử dụng trong doanh nghiệp!');
     }
 
     const newCustomer = await prisma.customer.create({
@@ -118,8 +118,45 @@ export class CustomerService {
       throw new Error('Không tìm thấy khách hàng hoặc không có quyền truy cập.');
     }
 
-    if (data.phone && !/^0\d{9}$/.test(data.phone.trim())) {
-      throw new Error('Số điện thoại phải gồm 10 chữ số và bắt đầu bằng số 0.');
+    if (data.fullName !== undefined) {
+      const cleanName = data.fullName.trim();
+      if (!cleanName || cleanName.length > 100) {
+        throw new Error('Tên khách hàng không được để trống và tối đa 100 ký tự.');
+      }
+    }
+
+    if (data.phone !== undefined) {
+      const cleanPhone = data.phone.trim();
+      this.validatePhone(cleanPhone);
+      if (cleanPhone !== existing.phone) {
+        const dupPhone = await prisma.customer.findFirst({
+          where: { organizationId: orgId, phone: cleanPhone, id: { not: customerId } },
+        });
+        if (dupPhone) {
+          throw new Error('Số điện thoại này đã được sử dụng trong doanh nghiệp!');
+        }
+      }
+    }
+
+    if (data.idCardNumber !== undefined) {
+      const cleanIdCard = data.idCardNumber.trim();
+      this.validateIdCard(cleanIdCard);
+      if (cleanIdCard !== existing.idCardNumber) {
+        const dupIdCard = await prisma.customer.findFirst({
+          where: { organizationId: orgId, idCardNumber: cleanIdCard, id: { not: customerId } },
+        });
+        if (dupIdCard) {
+          throw new Error('Số CMND/CCCD này đã được sử dụng trong doanh nghiệp!');
+        }
+      }
+    }
+
+    if (data.drivingLicense !== undefined && data.drivingLicense !== null && data.drivingLicense.trim().length > 50) {
+      throw new Error('Giấy phép lái xe tối đa 50 ký tự.');
+    }
+
+    if (data.address !== undefined && data.address !== null && data.address.trim().length > 255) {
+      throw new Error('Địa chỉ tối đa 255 ký tự.');
     }
 
     const updated = await prisma.customer.update({
