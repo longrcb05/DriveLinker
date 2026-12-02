@@ -956,9 +956,22 @@ export default function LiveTracking() {
                 location: p.latitude && p.longitude ? `${Number(p.latitude).toFixed(4)}, ${Number(p.longitude).toFixed(4)}` : 'Đang cập nhật GPS',
               };
 
+              const resolvedModel = [p.make, p.model].filter(Boolean).join(' ') || existing?.model || 'Xe giám sát AI';
+              const resolvedDriver =
+                (p.driverName && p.driverName.trim()) ||
+                p.currentContract?.customerName ||
+                (p.status === 'RENTED' ? 'Đang vận hành' : 'Chưa xếp tài');
+              const resolvedDriverPhone =
+                (p.driverPhone && p.driverPhone.trim()) ||
+                p.currentContract?.customerPhone ||
+                '---';
+
               if (existing) {
                 return {
                   ...existing,
+                  model: resolvedModel,
+                  driver: resolvedDriver,
+                  driverPhone: resolvedDriverPhone,
                   lat: typeof p?.latitude === 'number' ? p.latitude : existing.lat,
                   lng: typeof p?.longitude === 'number' ? p.longitude : existing.lng,
                   speed: typeof p?.speed === 'number' ? p.speed : existing.speed,
@@ -975,9 +988,9 @@ export default function LiveTracking() {
                 id: plate,
                 tenantId,
                 plate,
-                model: [p.make, p.model].filter(Boolean).join(' ') || 'Xe giám sát AI',
-                driver: p.currentContract?.customerName || (p.status === 'RENTED' ? 'Đang vận hành' : 'Chưa xếp tài'),
-                driverPhone: p.currentContract?.customerPhone || '---',
+                model: resolvedModel,
+                driver: resolvedDriver,
+                driverPhone: resolvedDriverPhone,
                 speed: Number(p.speed || 0),
                 status: nextStatus,
                 statusLabel,
@@ -1005,9 +1018,14 @@ export default function LiveTracking() {
 
     fetchLiveTelemetry();
     const interval = setInterval(fetchLiveTelemetry, 5000);
+    const handleVehicleSync = () => {
+      void fetchLiveTelemetry();
+    };
+    window.addEventListener('dl_vehicles_updated', handleVehicleSync);
     return () => {
       isMounted = false;
       clearInterval(interval);
+      window.removeEventListener('dl_vehicles_updated', handleVehicleSync);
     };
   }, [tenantId]);
 
