@@ -10,6 +10,15 @@ export interface CreateContractPayload {
   notes?: string;
 }
 
+export interface UpdateContractPayload {
+  vehicleId?: number;
+  startTime?: string;
+  endTime?: string;
+  price?: number;
+  depositAmount?: number;
+  notes?: string;
+}
+
 export const contractService = {
   getAll: async (status?: string) => {
     const url = status ? `/contracts?status=${status}` : '/contracts';
@@ -24,6 +33,11 @@ export const contractService = {
 
   create: async (payload: CreateContractPayload) => {
     const res = await axiosClient.post('/contracts', payload);
+    return res.data;
+  },
+
+  update: async (id: number | string, payload: UpdateContractPayload) => {
+    const res = await axiosClient.put(`/contracts/${id}`, payload);
     return res.data;
   },
 

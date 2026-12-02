@@ -472,7 +472,45 @@ export default function AdminTenantList() {
           const synced = syncUnifiedPlatformData();
           const currentTenants = [...synced.tenants];
           const seenCodes = new Set(currentTenants.map((t) => String(t.code || '').toUpperCase()));
-          let addedNew = false;
+          let changed = false;
+
+          // Đồng bộ ngược trạng thái/tên/mã/hạn gói từ Backend vào các bản ghi đã có
+          currentTenants.forEach((t, idx) => {
+            const cU = String(t.code || '').toUpperCase();
+            const canonicalCode = aliasMap[cU] || cU;
+            const matched = byCode.get(cU) || byCode.get(canonicalCode);
+            if (matched) {
+              const beTier: ServiceTier =
+                matched.plan === 'ENTERPRISE'
+                  ? 'ENTERPRISE'
+                  : matched.plan === 'PRO'
+                    ? 'PRO'
+                    : 'BASIC';
+              const beStatus: TenantStatus = matched.status === 'ACTIVE' ? 'ACTIVE' : 'SUSPENDED';
+              const beExpires = matched.planExpiresAt
+                ? String(matched.planExpiresAt).slice(0, 10)
+                : t.expiresAt;
+              if (
+                t.name !== matched.name ||
+                t.code !== String(matched.companyCode).toUpperCase() ||
+                t.status !== beStatus ||
+                (beExpires && t.expiresAt !== beExpires)
+              ) {
+                currentTenants[idx] = {
+                  ...t,
+                  name: matched.name,
+                  code: String(matched.companyCode).toUpperCase(),
+                  email: matched.contactEmail || t.email,
+                  phone: matched.contactPhone || t.phone,
+                  address: matched.address || t.address,
+                  status: beStatus,
+                  tier: beTier,
+                  expiresAt: beExpires || t.expiresAt,
+                };
+                changed = true;
+              }
+            }
+          });
 
           list.forEach((item: any) => {
             const codeU = String(item?.companyCode || '').toUpperCase();
@@ -518,11 +556,11 @@ export default function AdminTenantList() {
                 notes: 'Đồng bộ từ máy chủ Backend',
                 updatedAt: item.createdAt || new Date().toISOString(),
               });
-              addedNew = true;
+              changed = true;
             }
           });
 
-          if (addedNew) {
+          if (changed) {
             commitUnifiedPlatformData(currentTenants, synced.invoices);
             setTenants(currentTenants);
           }
@@ -955,6 +993,15 @@ export default function AdminTenantList() {
     if (formError) setFormError('');
   };
 
+  const resolveBackendTenantId = (tenant: TenantRecord): number => {
+    const codeU = (tenant.code || '').trim().toUpperCase();
+    if (codeU && backendTenantMap[codeU]?.id) return backendTenantMap[codeU].id;
+    const orgMatch = /^ORG_(\d+)$/.exec(tenant.id);
+    if (orgMatch) return Number(orgMatch[1]);
+    if (/^\d+$/.test(tenant.id)) return Number(tenant.id);
+    return 0;
+  };
+
   const handleSaveTenant = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = formValues.name.trim();
@@ -1070,6 +1117,47 @@ export default function AdminTenantList() {
     const resolvedRemainingDue = isPartial ? formValues.remainingDueDate : undefined;
 
     if (editingTenant) {
+      if (hasRealCoreToken()) {
+        const beId = resolveBackendTenantId(editingTenant);
+        if (beId) {
+          try {
+            const bePlan =
+              formValues.tier === 'ENTERPRISE'
+                ? 'ENTERPRISE'
+                : formValues.tier === 'BASIC'
+                  ? 'STARTER'
+                  : 'PRO';
+            await coreAdminService.updateTenant(beId, {
+              name: cleanName,
+              companyCode: cleanCode,
+              contactEmail: formValues.email.trim() || undefined,
+              contactPhone: cleanPhone || undefined,
+              address: cleanAddress || undefined,
+              plan: bePlan,
+              planExpiresAt: formValues.expiresAt || undefined,
+            });
+            if (cleanCode !== editingTenant.code.toUpperCase()) {
+              setBackendTenantMap((prev) => {
+                const next = { ...prev };
+                const prevEntry = next[editingTenant.code.toUpperCase()];
+                delete next[editingTenant.code.toUpperCase()];
+                next[cleanCode] = prevEntry || { id: beId, totalVehicles: 0 };
+                return next;
+              });
+            }
+          } catch (beErr: any) {
+            setFormError(
+              beErr?.response?.data?.message ||
+                beErr?.message ||
+                (adminLang === 'en'
+                  ? 'Failed to update enterprise on server.'
+                  : 'Không thể cập nhật thông tin doanh nghiệp trên máy chủ.')
+            );
+            return;
+          }
+        }
+      }
+
       const nextHistory: ContractEvidenceItem[] = [
         ...(editingTenant.evidenceHistory || [])
       ];
@@ -1330,10 +1418,26 @@ export default function AdminTenantList() {
     setIsFormModalOpen(false);
   };
 
-  const handleQuickStatusChange = (
+  const handleQuickStatusChange = async (
     tenant: TenantRecord,
     nextStatus: TenantStatus
   ) => {
+    if (hasRealCoreToken()) {
+      const beId = resolveBackendTenantId(tenant);
+      if (beId) {
+        try {
+          await coreAdminService.updateTenant(beId, { status: nextStatus });
+        } catch (beErr: any) {
+          alert(
+            beErr?.response?.data?.message ||
+              beErr?.message ||
+              'Không thể cập nhật trạng thái doanh nghiệp trên máy chủ.'
+          );
+          return;
+        }
+      }
+    }
+
     const nowIso = new Date().toISOString();
     const updatedTenants = tenants.map((t) =>
       t.id === tenant.id ? { ...t, status: nextStatus, updatedAt: nowIso } : t
@@ -1352,22 +1456,30 @@ export default function AdminTenantList() {
     );
   };
 
-  const handleSettleRemaining = (tenant: TenantRecord) => {
+  const handleSettleRemaining = async (tenant: TenantRecord) => {
     const remaining = Math.max(0, tenant.remainingAmount ?? 0);
     if (remaining <= 0) return;
 
-    const ok = settleTenantRemainingBalance(tenant.id);
-    if (ok) {
-      loadData();
-      broadcastPlatformSync();
-      logAction(
-        adminLang === 'en' ? 'PAYMENT' : 'THU TIỀN',
-        `Thu đủ phần còn lại ${remaining.toLocaleString('vi-VN')} ₫ cho ${tenant.name} • ${tenant.code}`
+    try {
+      const ok = await settleTenantRemainingBalance(tenant.id);
+      if (ok) {
+        loadData();
+        broadcastPlatformSync();
+        logAction(
+          adminLang === 'en' ? 'PAYMENT' : 'THU TIỀN',
+          `Thu đủ phần còn lại ${remaining.toLocaleString('vi-VN')} ₫ cho ${tenant.name} • ${tenant.code}`
+        );
+      }
+    } catch (beErr: any) {
+      alert(
+        beErr?.response?.data?.message ||
+          beErr?.message ||
+          'Không thể quyết toán công nợ trên máy chủ.'
       );
     }
   };
 
-  const handleDeleteTenant = (tenant: TenantRecord) => {
+  const handleDeleteTenant = async (tenant: TenantRecord) => {
     const linked = devicesByTenant[tenant.id] || [];
     const confirmMsg =
       adminLang === 'en'
@@ -1379,6 +1491,22 @@ export default function AdminTenantList() {
           : `Xác nhận xóa doanh nghiệp "${tenant.name}" • Mã ${tenant.code} và các phiếu gói thuê liên quan khỏi hệ thống?`;
 
     if (!window.confirm(confirmMsg)) return;
+
+    if (hasRealCoreToken()) {
+      const beId = resolveBackendTenantId(tenant);
+      if (beId) {
+        try {
+          await coreAdminService.deleteTenant(beId);
+        } catch (beErr: any) {
+          alert(
+            beErr?.response?.data?.message ||
+              beErr?.message ||
+              'Không thể xóa doanh nghiệp trên máy chủ.'
+          );
+          return;
+        }
+      }
+    }
 
     if (linked.length > 0) {
       const currentInventory = readInventoryDevices();

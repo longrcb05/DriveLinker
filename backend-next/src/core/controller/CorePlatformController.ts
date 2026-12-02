@@ -29,8 +29,22 @@ export class CorePlatformController {
 
   static async updateAccountStatus(request: NextRequest, targetId: number) {
     try {
-      const admin = await RoleGuard.requireCoreAdmin(request, [CORE_ADMIN_ROLES.SUPER_ADMIN]);
+      const admin = await RoleGuard.requireCoreAdmin(request, [
+        CORE_ADMIN_ROLES.SUPER_ADMIN,
+        CORE_ADMIN_ROLES.SUPPORT_ADMIN,
+        CORE_ADMIN_ROLES.BILLING_ADMIN,
+      ]);
       const body = await request.json();
+      const isSelfPasswordOnly =
+        admin.userId === targetId &&
+        Boolean(body?.newPassword) &&
+        body?.status === undefined &&
+        body?.role === undefined;
+
+      if (!isSelfPasswordOnly && admin.role !== CORE_ADMIN_ROLES.SUPER_ADMIN) {
+        return ApiResponse.error('Chỉ Super Admin mới có quyền cập nhật trạng thái hoặc vai trò tài khoản khác.', 403);
+      }
+
       const updated = await CorePlatformService.updateCoreAccountStatus(targetId, admin.userId, body);
       return ApiResponse.success(updated, 'Cập nhật tài khoản Core Admin thành công.');
     } catch (error: unknown) {
@@ -94,6 +108,16 @@ export class CorePlatformController {
     }
   }
 
+  static async deleteTenant(request: NextRequest, tenantId: number) {
+    try {
+      await RoleGuard.requireCoreAdmin(request, [CORE_ADMIN_ROLES.SUPER_ADMIN]);
+      const deleted = await CorePlatformService.deleteTenant(tenantId);
+      return ApiResponse.success(deleted, 'Đã xóa doanh nghiệp thành công.');
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi xóa doanh nghiệp.');
+    }
+  }
+
   static async getBillingInvoices(request: NextRequest) {
     try {
       await RoleGuard.requireCoreAdmin(request, [CORE_ADMIN_ROLES.SUPER_ADMIN, CORE_ADMIN_ROLES.BILLING_ADMIN]);
@@ -112,6 +136,16 @@ export class CorePlatformController {
       return ApiResponse.success(created, 'Tạo hóa đơn thành công.');
     } catch (error: unknown) {
       return handleApiError(error, 'Lỗi tạo hóa đơn.');
+    }
+  }
+
+  static async deleteBillingInvoice(request: NextRequest, invoiceId: number) {
+    try {
+      await RoleGuard.requireCoreAdmin(request, [CORE_ADMIN_ROLES.SUPER_ADMIN, CORE_ADMIN_ROLES.BILLING_ADMIN]);
+      const deleted = await CorePlatformService.deleteBillingInvoice(invoiceId);
+      return ApiResponse.success(deleted, 'Xóa hóa đơn thành công.');
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi xóa hóa đơn.');
     }
   }
 

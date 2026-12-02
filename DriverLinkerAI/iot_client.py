@@ -78,6 +78,7 @@ class IoTClient:
         self.backend_url = raw_backend.rstrip("/")
         self.device_code = raw_device_code
         self.device_token = raw_device_token
+        self.vehicle_plate = os.getenv("VEHICLE_PLATE", "").strip()
         self.maxsize = resolved_maxsize
 
         missing = [
@@ -157,6 +158,27 @@ class IoTClient:
             except queue.Empty:
                 return False
 
+    def fetch_device_info(self, timeout: float = 4.0) -> Optional[Dict[str, Any]]:
+        """Truy vấn GET /api/iot/device-info để đồng bộ biển số xe thực tế đang gắn với thiết bị."""
+        if not self.is_configured:
+            return None
+        try:
+            url = f"{self.backend_url}/api/iot/device-info"
+            resp = self._session.get(url, timeout=timeout)
+            if resp.status_code == 200:
+                body = resp.json()
+                info = body.get("data") if isinstance(body, dict) and isinstance(body.get("data"), dict) else body
+                if isinstance(info, dict):
+                    plate = str(info.get("licensePlate") or "").strip()
+                    if plate:
+                        self.vehicle_plate = plate
+                    return info
+            else:
+                logger.warning("IoT GET %s failed (%s): %s", url, resp.status_code, resp.text[:200])
+        except Exception as exc:
+            logger.warning("IoT GET device-info error: %s", exc)
+        return None
+
     def enqueue_ai_result(
         self,
         drowsiness_score: int,
@@ -167,6 +189,7 @@ class IoTClient:
         mar: Optional[float] = None,
         fps: Optional[float] = None,
         alert_level: Optional[str] = None,
+        vehicle_plate: Optional[str] = None,
     ) -> str:
         eid = event_id or f"AI-{uuid.uuid4().hex[:16]}"
         clamped_score = max(0, min(100, int(drowsiness_score)))
@@ -177,6 +200,9 @@ class IoTClient:
             "headPoseStatus": head_pose_status[:50],
             "occurredAt": datetime.now(timezone.utc).isoformat(),
         }
+        resolved_plate = (vehicle_plate or self.vehicle_plate or "").strip()
+        if resolved_plate and resolved_plate != "CHUA_GAN_XE":
+            payload["vehiclePlate"] = resolved_plate[:30]
         if alert_level:
             payload["alertLevel"] = str(alert_level).upper()[:20]
         if ear is not None:
@@ -244,9 +270,10 @@ class IoTClient:
         self._enqueue("/api/iot/alerts", payload, priority=True)
         return eid
 
-    def enqueue_evidence_file(
+    def enqueue_evidence_bytes(
         self,
-        image_path: str,
+        image_bytes: bytes,
+        file_name: str,
         alert_event_id: Optional[str] = None,
         folder: Optional[str] = None,
         reason: Optional[str] = None,
@@ -256,16 +283,12 @@ class IoTClient:
         duration: Optional[str] = None,
         vehicle_plate: Optional[str] = None,
     ) -> bool:
-        if not os.path.isfile(image_path):
+        if not image_bytes or len(image_bytes) > 3 * 1024 * 1024:
             return False
-        with open(image_path, "rb") as f:
-            raw = f.read()
-        if len(raw) == 0 or len(raw) > 3 * 1024 * 1024:
-            return False
-        encoded = base64.b64encode(raw).decode("ascii")
+        encoded = base64.b64encode(image_bytes).decode("ascii")
         payload: Dict[str, Any] = {
             "imageBase64": f"data:image/jpeg;base64,{encoded}",
-            "fileName": os.path.basename(image_path),
+            "fileName": os.path.basename(file_name),
             "deviceCode": self.device_code,
         }
         if alert_event_id:
@@ -288,9 +311,39 @@ class IoTClient:
                 pass
         if duration:
             payload["duration"] = str(duration)[:30]
-        if vehicle_plate:
-            payload["vehiclePlate"] = str(vehicle_plate)[:30]
+        resolved_plate = (vehicle_plate or self.vehicle_plate or "").strip()
+        if resolved_plate and resolved_plate != "CHUA_GAN_XE":
+            payload["vehiclePlate"] = resolved_plate[:30]
         return self._enqueue("/api/iot/evidence", payload, priority=True)
+
+    def enqueue_evidence_file(
+        self,
+        image_path: str,
+        alert_event_id: Optional[str] = None,
+        folder: Optional[str] = None,
+        reason: Optional[str] = None,
+        drowsiness_score: Optional[int] = None,
+        ear: Optional[float] = None,
+        mar: Optional[float] = None,
+        duration: Optional[str] = None,
+        vehicle_plate: Optional[str] = None,
+    ) -> bool:
+        if not os.path.isfile(image_path):
+            return False
+        with open(image_path, "rb") as f:
+            raw = f.read()
+        return self.enqueue_evidence_bytes(
+            raw,
+            file_name=os.path.basename(image_path),
+            alert_event_id=alert_event_id,
+            folder=folder,
+            reason=reason,
+            drowsiness_score=drowsiness_score,
+            ear=ear,
+            mar=mar,
+            duration=duration,
+            vehicle_plate=vehicle_plate,
+        )
 
     def _run_worker(self, target_q: "queue.Queue[Dict[str, Any]]", session: requests.Session) -> None:
         while not self._stop_event.is_set():

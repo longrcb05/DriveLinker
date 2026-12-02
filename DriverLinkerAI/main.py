@@ -6,6 +6,8 @@
 
 # pyrefly: ignore[missing-import]
 import cv2
+import queue
+import threading
 import time
 import os
 import sys
@@ -39,17 +41,30 @@ except Exception:
     VIETNAMESE_FONT = None
 
 # Import các thành phần từ các file đã chia nhỏ
-from config import Config
+from config import Config, BASE_DIR, resolve_ai_path
 from fatigue_manager import FatigueManager
 from utils import calculate_ear, calculate_mar, calculate_head_pitch
 
 try:
     from iot_client import IoTClient, load_ai_env
     load_ai_env()
+    # Cập nhật biến môi trường VEHICLE_PLATE sau khi nạp .env
+    _env_plate = os.getenv("VEHICLE_PLATE", "").strip()
+    if _env_plate:
+        Config.BIEN_SO_XE = _env_plate
+
     _iot_client = IoTClient()
     if _iot_client.is_configured:
         _iot_client.start()
         print(f"🔗 [IoTClient] Đã nạp cấu hình từ .env: device={_iot_client.device_code} -> {_iot_client.backend_url}")
+
+        def _sync_device_plate_bg():
+            info = _iot_client.fetch_device_info()
+            if info and info.get("licensePlate"):
+                Config.BIEN_SO_XE = str(info["licensePlate"]).strip()
+                print(f"🚗 [AI-H1] Đã đồng bộ biển số xe từ Backend: {Config.BIEN_SO_XE}")
+
+        threading.Thread(target=_sync_device_plate_bg, daemon=True, name="IoT-DeviceInfo").start()
     else:
         print("⚠️ [IoTClient] Chưa cấu hình đủ BACKEND_URL / DEVICE_CODE / DEVICE_TOKEN trong DriverLinkerAI/.env")
         _iot_client = None
@@ -59,18 +74,101 @@ except Exception as _iot_init_err:
 _last_iot_ai_sync = 0.0
 
 # ============================================================
-# Thiết lập 4 thư mục phân loại bằng chứng theo mức cảnh báo
+# Thiết lập 4 thư mục phân loại bằng chứng theo mức cảnh báo (đường dẫn tuyệt đối)
 # ============================================================
-EVIDENCE_DIR = "bang_chung"
-EVIDENCE_DIR_VANG    = getattr(Config, 'EVIDENCE_DIR_VANG',    "bang_chung/CanhBaoVang")
-EVIDENCE_DIR_CAM     = getattr(Config, 'EVIDENCE_DIR_CAM',     "bang_chung/CanhBaoCam")
-EVIDENCE_DIR_DO      = getattr(Config, 'EVIDENCE_DIR_DO',      "bang_chung/CanhBaoDo")
-EVIDENCE_DIR_UNKNOWN = getattr(Config, 'EVIDENCE_DIR_UNKNOWN', "bang_chung/Unknown")
+EVIDENCE_DIR         = getattr(Config, 'EVIDENCE_ROOT',        resolve_ai_path("bang_chung"))
+EVIDENCE_DIR_VANG    = getattr(Config, 'EVIDENCE_DIR_VANG',    resolve_ai_path("bang_chung", "CanhBaoVang"))
+EVIDENCE_DIR_CAM     = getattr(Config, 'EVIDENCE_DIR_CAM',     resolve_ai_path("bang_chung", "CanhBaoCam"))
+EVIDENCE_DIR_DO      = getattr(Config, 'EVIDENCE_DIR_DO',      resolve_ai_path("bang_chung", "CanhBaoDo"))
+EVIDENCE_DIR_UNKNOWN = getattr(Config, 'EVIDENCE_DIR_UNKNOWN', resolve_ai_path("bang_chung", "Unknown"))
 
 for _d in [EVIDENCE_DIR, EVIDENCE_DIR_VANG, EVIDENCE_DIR_CAM, EVIDENCE_DIR_DO, EVIDENCE_DIR_UNKNOWN]:
-    if not os.path.exists(_d):
-        os.makedirs(_d)
-        print(f"Đã tạo thư mục: {_d}")
+    os.makedirs(_d, exist_ok=True)
+
+
+class _AsyncEvidenceWriter:
+    """Ghi ảnh bằng chứng (imencode + write disk + đẩy IoTClient) trên luồng nền, không chặn vòng lặp camera."""
+
+    def __init__(self, maxsize: int = 32):
+        self._queue: "queue.Queue[tuple]" = queue.Queue(maxsize=maxsize)
+        self._stop_event = threading.Event()
+        self._thread = threading.Thread(target=self._worker, daemon=True, name="EvidenceWriter")
+        self._thread.start()
+
+    def submit(self, img_path: str, frame_bgr, iot_kwargs=None) -> bool:
+        item = (img_path, frame_bgr, iot_kwargs)
+        try:
+            self._queue.put_nowait(item)
+            return True
+        except queue.Full:
+            try:
+                self._queue.get_nowait()
+                self._queue.task_done()
+                self._queue.put_nowait(item)
+                return True
+            except queue.Empty:
+                return False
+
+    def _worker(self) -> None:
+        while not self._stop_event.is_set() or not self._queue.empty():
+            try:
+                img_path, frame_bgr, iot_kwargs = self._queue.get(timeout=0.3)
+            except queue.Empty:
+                continue
+            try:
+                os.makedirs(os.path.dirname(img_path) or EVIDENCE_DIR, exist_ok=True)
+                ok, buf = cv2.imencode(".jpg", frame_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
+                if ok:
+                    raw_bytes = buf.tobytes()
+                    with open(img_path, "wb") as f:
+                        f.write(raw_bytes)
+                    if _iot_client and isinstance(iot_kwargs, dict):
+                        _iot_client.enqueue_evidence_bytes(
+                            raw_bytes,
+                            file_name=os.path.basename(img_path),
+                            **iot_kwargs,
+                        )
+            except Exception as exc:
+                print(f"⚠️ [EvidenceWriter] Lỗi lưu/gửi ảnh bằng chứng {img_path}: {exc}")
+            finally:
+                self._queue.task_done()
+
+    def stop(self, timeout: float = 2.0) -> None:
+        self._stop_event.set()
+        if self._thread.is_alive():
+            self._thread.join(timeout=timeout)
+
+
+_evidence_writer = _AsyncEvidenceWriter()
+
+
+def _load_simulation_frames():
+    """Tải bộ khung hình dự phòng cho chế độ giả lập (đảm bảo luôn có ít nhất 1 frame hợp lệ)."""
+    frames = []
+    candidate_dirs = [
+        resolve_ai_path("Drowsiness Detectin Using Yolov8.v1i.yolov8", "valid", "images"),
+        EVIDENCE_DIR_DO,
+        EVIDENCE_DIR_CAM,
+        EVIDENCE_DIR_VANG,
+    ]
+    for s_dir in candidate_dirs:
+        if os.path.isdir(s_dir):
+            for f_name in sorted(os.listdir(s_dir)):
+                if f_name.lower().endswith(('.jpg', '.jpeg', '.png')):
+                    img_path = os.path.join(s_dir, f_name)
+                    img = cv2.imread(img_path)
+                    if img is not None:
+                        frames.append(cv2.resize(img, (Config.FRAME_WIDTH, Config.FRAME_HEIGHT)))
+                if len(frames) >= 90:
+                    break
+        if len(frames) >= 90:
+            break
+
+    if not frames:
+        blank_frame = np.zeros((Config.FRAME_HEIGHT, Config.FRAME_WIDTH, 3), dtype=np.uint8)
+        cv2.putText(blank_frame, "CAMERA SIMULATION FEED", (80, 240), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+        frames.append(blank_frame)
+    return frames
 
 
 class SmoothBox:
@@ -204,13 +302,12 @@ def draw_smart_face_box(img, box, label, color=(0, 255, 0), corner_len=18, thick
             cv2.putText(img, clean_label, (x1 + 6, badge_y2 - 5), font, font_scale, (255, 255, 255), 1, cv2.LINE_AA)
 
 
-def _chup_anh_bang_chung(frame, reason_text, warning_level, timestamp_str, display_time, face_box=None, box_label=None):
+def _chup_anh_bang_chung(frame, reason_text, warning_level, timestamp_str, display_time, face_box=None, box_label=None, iot_kwargs=None):
     """
-    Chụp và lưu ảnh bằng chứng vào đúng thư mục theo mức cảnh báo.
-    Các dòng thông tin hiển thị trên nền trong suốt hoàn toàn, chữ in trực tiếp sắc nét không bị đè viền đen.
-    Khi chụp, vẽ ô vuông đo khuôn mặt HUD ôm trọn khuôn mặt tài xế.
+    Chuẩn bị khung hình bằng chứng và đẩy thao tác mã hóa JPEG + ghi đĩa + gửi IoTClient
+    sang luồng nền (_evidence_writer) để không bao giờ làm khựng vòng lặp camera.
 
-    warning_level: 'Warning' | 'Orange' | 'Danger'
+    warning_level: 'Warning' | 'Orange' | 'Danger' | 'Unknown'
     """
     # 1. Chọn thư mục đích theo mức cảnh báo
     if warning_level == "Warning":
@@ -237,7 +334,7 @@ def _chup_anh_bang_chung(frame, reason_text, warning_level, timestamp_str, displ
         draw_smart_face_box(evidence_frame, face_box, label=box_label or format_vietnamese_label(reason_text, warning_level), color=lbl_color)
 
     # 3. Lấy thông tin xe từ Config
-    bien_so  = getattr(Config, 'BIEN_SO_XE', 'N/A')
+    bien_so  = getattr(Config, 'BIEN_SO_XE', 'CHUA_GAN_XE')
     dinh_vi  = getattr(Config, 'DINH_VI',    'N/A')
     toc_do   = getattr(Config, 'TOC_DO',     'N/A')
 
@@ -264,10 +361,10 @@ def _chup_anh_bang_chung(frame, reason_text, warning_level, timestamp_str, displ
         color = lbl_color if i == 0 else (255, 255, 255)
         cv2.putText(evidence_frame, line, (8, y), font, font_scale, color, thickness, cv2.LINE_AA)
 
-    # 6. Lưu file (chất lượng JPEG 82 giảm ~2.5x dung lượng để trả ảnh cực nhanh vẫn sắc nét)
+    # 6. Đẩy ghi file & upload IoT sang luồng nền (non-blocking)
     safe_name = reason_text.replace(" ", "_").replace("/", "_").replace("(", "").replace(")", "").replace("|", "_")
     img_path  = os.path.join(save_dir, f"{level_lbl}_{safe_name}_{timestamp_str}.jpg")
-    cv2.imwrite(img_path, evidence_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
+    _evidence_writer.submit(img_path, evidence_frame, iot_kwargs=iot_kwargs)
     return img_path
 
 
@@ -281,38 +378,44 @@ if __name__ == "__main__":
     except ImportError:
         print("⚠️ [GPS] Không tìm thấy gps_locator.py, bỏ qua định vị tự động.")
 
-    # khởi tạo âm thanh
+    # khởi tạo âm thanh (neo đường dẫn tuyệt đối theo BASE_DIR)
     try:
         # pyrefly: ignore[missing-import]
         import pygame
         pygame.mixer.init()
-        alert_sound = pygame.mixer.Sound('am_thanh_canh_bao.wav')
+        alert_sound_path = getattr(Config, 'ALERT_SOUND_FILE', resolve_ai_path('am_thanh_canh_bao.wav'))
+        alert_sound = pygame.mixer.Sound(alert_sound_path) if os.path.isfile(alert_sound_path) else None
         
         # Nạp âm thanh cảnh báo mất khuôn mặt (lời thoại tiếng Việt tốc độ 1.5x)
         try:
-            face_missing_sound = pygame.mixer.Sound('canh_bao_mat_mat.mp3')
+            face_missing_path = getattr(Config, 'FACE_MISSING_SOUND_FILE', resolve_ai_path('canh_bao_mat_mat.mp3'))
+            face_missing_sound = pygame.mixer.Sound(face_missing_path) if os.path.isfile(face_missing_path) else None
         except Exception:
             face_missing_sound = None
 
         # Nạp âm thanh giọng nói nhắc nhở nhẹ nhàng khi Cảnh Báo Cam (5 lần vàng)
         try:
-            orange_voice_file = getattr(Config, 'ORANGE_VOICE_FILE', getattr(Config, 'DROWSY_VOICE_FILE', 'nhac_nho_tap_trung.mp3'))
-            drowsy_voice_sound = pygame.mixer.Sound(orange_voice_file)
+            orange_voice_file = getattr(Config, 'ORANGE_VOICE_FILE', getattr(Config, 'DROWSY_VOICE_FILE', resolve_ai_path('nhac_nho_tap_trung.mp3')))
+            if not os.path.isabs(orange_voice_file):
+                orange_voice_file = resolve_ai_path(orange_voice_file)
+            drowsy_voice_sound = pygame.mixer.Sound(orange_voice_file) if os.path.isfile(orange_voice_file) else None
         except Exception:
             drowsy_voice_sound = None
 
         HAS_PYGAME = True
-    except (ImportError, FileNotFoundError):
+    except Exception:
         print("Cảnh báo: Không tìm thấy pygame hoặc file âm thanh.")
         HAS_PYGAME = False
         alert_sound = None
         face_missing_sound = None
         drowsy_voice_sound = None
 
-    # khởi tạo mô hình AI
-    model = YOLO('runs/detect/train/weights/best.pt')
+    # khởi tạo mô hình AI (neo đường dẫn tuyệt đối theo BASE_DIR)
+    yolo_model_path = getattr(Config, 'YOLO_MODEL_PATH', resolve_ai_path('runs', 'detect', 'train', 'weights', 'best.pt'))
+    model = YOLO(yolo_model_path)
     
-    base_options = python.BaseOptions(model_asset_path='face_landmarker.task')
+    landmarker_path = getattr(Config, 'FACE_LANDMARKER_PATH', resolve_ai_path('face_landmarker.task'))
+    base_options = python.BaseOptions(model_asset_path=landmarker_path)
     options = vision.FaceLandmarkerOptions(
         base_options=base_options,
         num_faces=1,
@@ -393,32 +496,7 @@ if __name__ == "__main__":
         print("⚠️ Không nhận được tín hiệu từ camera vật lý.")
         print("🔄 Tự động kích hoạt chế độ Giả lập Camera AI (Virtual Camera Feed) từ tập dữ liệu...")
         is_simulated = True
-
-        candidate_dirs = [
-            os.path.join(os.path.dirname(__file__), "Drowsiness Detectin Using Yolov8.v1i.yolov8", "valid", "images"),
-            os.path.join(os.path.dirname(__file__), "bang_chung", "CanhBaoDo"),
-            os.path.join(os.path.dirname(__file__), "bang_chung", "CanhBaoCam"),
-            os.path.join(os.path.dirname(__file__), "bang_chung", "CanhBaoVang")
-        ]
-
-        for s_dir in candidate_dirs:
-            if os.path.isdir(s_dir):
-                for f_name in sorted(os.listdir(s_dir)):
-                    if f_name.lower().endswith(('.jpg', '.jpeg', '.png')):
-                        img_path = os.path.join(s_dir, f_name)
-                        img = cv2.imread(img_path)
-                        if img is not None:
-                            img_resized = cv2.resize(img, (Config.FRAME_WIDTH, Config.FRAME_HEIGHT))
-                            simulation_frames.append(img_resized)
-                    if len(simulation_frames) >= 90:
-                        break
-            if len(simulation_frames) >= 90:
-                break
-
-        if not simulation_frames:
-            blank_frame = np.zeros((Config.FRAME_HEIGHT, Config.FRAME_WIDTH, 3), dtype=np.uint8)
-            cv2.putText(blank_frame, "CAMERA SIMULATION FEED", (80, 240), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
-            simulation_frames.append(blank_frame)
+        simulation_frames = _load_simulation_frames()
 
     # tạo cửa sổ hiển thị trước để tránh lỗi getWindowProperty
     cv2.namedWindow("DriveLinker Edge AI", cv2.WINDOW_NORMAL)
@@ -447,9 +525,17 @@ if __name__ == "__main__":
             now_mono = time.monotonic()
 
             if not ret:
-                # Nếu camera vật lý mất tín hiệu quá thời gian chờ, tự chuyển sang chế độ giả lập thay vì crash
+                # Nếu camera vật lý mất tín hiệu quá thời gian chờ, giải phóng cap sạch rồi chuyển sang chế độ giả lập
                 if now_mono - last_valid_frame_monotonic >= Config.CAMERA_TIMEOUT:
-                    print(f"⚠️ Camera mất tín hiệu quá {Config.CAMERA_TIMEOUT}s, tự động chuyển sang chế độ Giả lập...")
+                    print(f"⚠️ Camera mất tín hiệu quá {Config.CAMERA_TIMEOUT}s, tự động giải phóng camera và chuyển sang chế độ Giả lập...")
+                    if cap is not None:
+                        try:
+                            cap.release()
+                        except Exception:
+                            pass
+                        cap = None
+                    if not simulation_frames:
+                        simulation_frames = _load_simulation_frames()
                     is_simulated = True
                     last_valid_frame_monotonic = now_mono
                     continue
@@ -606,17 +692,16 @@ if __name__ == "__main__":
                                 display_time  = disp_missing,
                                 face_box      = None,
                                 box_label     = None,
+                                iot_kwargs    = {
+                                    "folder": "Unknown",
+                                    "reason": f"Camera không thấy khuôn mặt ({missing_duration:.1f}s)",
+                                    "drowsiness_score": 0,
+                                    "ear": 0.0,
+                                    "mar": 0.0,
+                                    "vehicle_plate": getattr(Config, 'BIEN_SO_XE', None),
+                                } if _iot_client else None,
                             )
                             print(f"📸 [UNKNOWN] ĐÃ CHỤP ẢNH KHÔNG THẤY KHUÔN MAT ({missing_duration:.1f}s): {img_unknown}")
-                            if _iot_client and img_unknown:
-                                _iot_client.enqueue_evidence_file(
-                                    img_unknown,
-                                    folder="Unknown",
-                                    reason=f"Camera không thấy khuôn mặt ({missing_duration:.1f}s)",
-                                    drowsiness_score=0,
-                                    ear=0.0,
-                                    mar=0.0,
-                                )
 
             # Làm mịn tọa độ bounding box bằng EMA filter chống rung giật
             smoothed_face_box = face_box_smoother.update(raw_face_box)
@@ -790,19 +875,8 @@ if __name__ == "__main__":
                 timestamp_str = time.strftime("%Y%m%d_%H%M%S")
                 display_time  = time.strftime("%d/%m/%Y %H:%M:%S")
                 box_vn = format_vietnamese_label(v_reason, v_level)
-                img_path = _chup_anh_bang_chung(
-                    frame         = target_frame,
-                    reason_text   = v_reason,
-                    warning_level = v_level,
-                    timestamp_str = timestamp_str,
-                    display_time  = display_time,
-                    face_box      = target_box,
-                    box_label     = box_vn
-                )
-                last_evidence_reason = v_reason
-                last_evidence_time   = current_loop_time
-                print(f"📸 [KẾT THÚC VI PHẠM] ĐÃ CHỤP ẢNH BẰNG CHỨNG [{v_level}] [{v_reason}]: {img_path}")
-                if _iot_client and img_path:
+                iot_ev_kwargs = None
+                if _iot_client:
                     sev = "CRITICAL" if v_level == "Danger" else ("DANGER" if v_level == "Orange" else "WARNING")
                     atype = "YAWN" if "NGAP" in str(v_reason).upper() else "DROWSINESS"
                     folder_name = "CanhBaoDo" if v_level == "Danger" else ("CanhBaoCam" if v_level == "Orange" else "CanhBaoVang")
@@ -817,15 +891,28 @@ if __name__ == "__main__":
                         ear=cur_ear,
                         mar=cur_mar
                     )
-                    _iot_client.enqueue_evidence_file(
-                        img_path,
-                        alert_event_id=eid,
-                        folder=folder_name,
-                        reason=v_reason,
-                        drowsiness_score=fatigue_manager.score,
-                        ear=cur_ear,
-                        mar=cur_mar,
-                    )
+                    iot_ev_kwargs = {
+                        "alert_event_id": eid,
+                        "folder": folder_name,
+                        "reason": v_reason,
+                        "drowsiness_score": fatigue_manager.score,
+                        "ear": cur_ear,
+                        "mar": cur_mar,
+                        "vehicle_plate": getattr(Config, 'BIEN_SO_XE', None),
+                    }
+                img_path = _chup_anh_bang_chung(
+                    frame         = target_frame,
+                    reason_text   = v_reason,
+                    warning_level = v_level,
+                    timestamp_str = timestamp_str,
+                    display_time  = display_time,
+                    face_box      = target_box,
+                    box_label     = box_vn,
+                    iot_kwargs    = iot_ev_kwargs,
+                )
+                last_evidence_reason = v_reason
+                last_evidence_time   = current_loop_time
+                print(f"📸 [KẾT THÚC VI PHẠM] ĐÃ CHỤP ẢNH BẰNG CHỨNG [{v_level}] [{v_reason}]: {img_path}")
 
             # Dự phòng khẩn cấp: Nếu vừa chuyển cấp lên Danger (ngủ gật >= 1.5s chưa kịp mở mắt)
             # chụp ngay 1 ảnh bằng chứng tức thời tại mốc 1.5s
@@ -841,19 +928,8 @@ if __name__ == "__main__":
                 target_frame = best_eye_frame if best_eye_frame is not None else display_frame
                 target_box = best_eye_box if best_eye_box is not None else smoothed_face_box
                 box_vn = format_vietnamese_label(violation_reason, status)
-                img_path = _chup_anh_bang_chung(
-                    frame         = target_frame,
-                    reason_text   = violation_reason,
-                    warning_level = status,
-                    timestamp_str = timestamp_str,
-                    display_time  = display_time,
-                    face_box      = target_box,
-                    box_label     = box_vn
-                )
-                last_evidence_reason = violation_reason
-                last_evidence_time   = current_loop_time
-                print(f"📸 [KHẨN CẤP 1.5S] ĐÃ CHỤP ẢNH BẰNG CHỨNG [{status}] [{violation_reason}]: {img_path}")
-                if _iot_client and img_path:
+                iot_emerg_kwargs = None
+                if _iot_client:
                     cur_ear = ear_val_float if 'ear_val_float' in locals() else (ear[2] if 'ear' in locals() and isinstance(ear, (tuple, list)) else (ear if 'ear' in locals() else None))
                     cur_mar = mar if 'mar' in locals() else None
                     eid = _iot_client.enqueue_alert(
@@ -865,15 +941,28 @@ if __name__ == "__main__":
                         ear=cur_ear,
                         mar=cur_mar
                     )
-                    _iot_client.enqueue_evidence_file(
-                        img_path,
-                        alert_event_id=eid,
-                        folder="CanhBaoDo",
-                        reason=violation_reason,
-                        drowsiness_score=fatigue_manager.score,
-                        ear=cur_ear,
-                        mar=cur_mar,
-                    )
+                    iot_emerg_kwargs = {
+                        "alert_event_id": eid,
+                        "folder": "CanhBaoDo",
+                        "reason": violation_reason,
+                        "drowsiness_score": fatigue_manager.score,
+                        "ear": cur_ear,
+                        "mar": cur_mar,
+                        "vehicle_plate": getattr(Config, 'BIEN_SO_XE', None),
+                    }
+                img_path = _chup_anh_bang_chung(
+                    frame         = target_frame,
+                    reason_text   = violation_reason,
+                    warning_level = status,
+                    timestamp_str = timestamp_str,
+                    display_time  = display_time,
+                    face_box      = target_box,
+                    box_label     = box_vn,
+                    iot_kwargs    = iot_emerg_kwargs,
+                )
+                last_evidence_reason = violation_reason
+                last_evidence_time   = current_loop_time
+                print(f"📸 [KHẨN CẤP 1.5S] ĐÃ CHỤP ẢNH BẰNG CHỨNG [{status}] [{violation_reason}]: {img_path}")
 
             status_changed = (status != prev_status)
             if _iot_client and (status_changed or (current_loop_time - _last_iot_ai_sync >= 1.0)):
@@ -895,7 +984,8 @@ if __name__ == "__main__":
                     ear=cur_ear,
                     mar=cur_mar,
                     fps=cur_fps,
-                    alert_level=live_level
+                    alert_level=live_level,
+                    vehicle_plate=getattr(Config, 'BIEN_SO_XE', None),
                 )
 
             # Đặt lại bộ đệm khung hình đỉnh điểm khi tài xế đã kết thúc hành vi
@@ -962,6 +1052,7 @@ if __name__ == "__main__":
     finally:
         # Bug I-12: Khối finally bảo đảm giải phóng mọi tài nguyên khi thoát
         print("Đang giải phóng tài nguyên...")
+        _evidence_writer.stop()
         if _iot_client:
             _iot_client.stop()
         if HAS_PYGAME:

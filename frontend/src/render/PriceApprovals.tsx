@@ -25,6 +25,7 @@ import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
 import { isManagerRole } from '../utils/roleUtils';
 import priceService from '../api/priceService';
+import { hasRealTenantToken } from '../api/axiosClient';
 import {
     ChevronRight,
     Edit3,
@@ -50,6 +51,7 @@ interface PriceRequest {
     managerNote?: string;
     oldPrice?: number;
     approvedPrice?: number;
+    reviewedAt?: string;
     processedAt?: string;
 }
 
@@ -148,35 +150,50 @@ export default function PriceApprovals() {
         });
         allRequests = uniqueRequests;
 
-        // Đồng bộ từ Backend API nếu có token thực
+        // Đồng bộ từ Backend API nếu có token thực (lấy đủ cả PENDING, APPROVED, REJECTED cho tab Lịch sử)
         try {
-            const token = localStorage.getItem('token');
-            const isRealToken = Boolean(token && !token.startsWith('dl_'));
-            if (isRealToken) {
-                const res = await priceService.getRequests();
-                const beList = res?.data || res;
-                if (Array.isArray(beList)) {
-                    const syncedForTenant: PriceRequest[] = beList.map((beReq: any) => {
-                        const beIdStr = String(beReq.id);
-                        const cIdStr = `HD-${beReq.contractId}`;
-                        return {
-                            id: beIdStr,
-                            tenantId,
-                            contractId: cIdStr,
-                            staff: beReq.requester?.fullName || beReq.requester?.username || 'Nhân viên',
-                            reason: beReq.reason || 'Đổi giá hợp đồng',
-                            suggestedPrice: beReq.proposedPrice || 0,
-                            status: beReq.status === 'PENDING' ? 'PENDING' : beReq.status === 'APPROVED' ? 'APPROVED' : 'REJECTED',
-                            managerNote: beReq.managerNote || '',
-                            processedAt: beReq.processedAt
-                        };
-                    });
-                    allRequests = [
-                        ...allRequests.filter(r => r.tenantId !== tenantId),
-                        ...syncedForTenant
-                    ];
-                    localStorage.setItem('sys_price_requests', JSON.stringify(allRequests));
+            if (hasRealTenantToken()) {
+                const [pendingRes, approvedRes, rejectedRes] = await Promise.allSettled([
+                    priceService.getRequests('PENDING'),
+                    priceService.getRequests('APPROVED'),
+                    priceService.getRequests('REJECTED'),
+                ]);
+                const mergedBe: any[] = [];
+                for (const r of [pendingRes, approvedRes, rejectedRes]) {
+                    if (r.status === 'fulfilled') {
+                        const list = r.value?.data || r.value;
+                        if (Array.isArray(list)) mergedBe.push(...list);
+                    }
                 }
+                const syncedForTenant: PriceRequest[] = mergedBe.map((beReq: any) => {
+                    const beIdStr = String(beReq.id);
+                    const cIdStr = `HD-${beReq.contractId}`;
+                    const reviewedTs = beReq.reviewedAt || beReq.processedAt || undefined;
+                    return {
+                        id: beIdStr,
+                        tenantId,
+                        contractId: cIdStr,
+                        staff:
+                            beReq.staffName ||
+                            beReq.requestedByStaff?.fullName ||
+                            beReq.requester?.fullName ||
+                            beReq.requester?.username ||
+                            'Nhân viên',
+                        reason: beReq.reason || 'Đổi giá hợp đồng',
+                        suggestedPrice: Number(beReq.proposedPrice ?? 0),
+                        oldPrice: typeof beReq.currentPrice === 'number' ? beReq.currentPrice : undefined,
+                        approvedPrice: beReq.status === 'APPROVED' ? Number(beReq.proposedPrice ?? beReq.currentPrice ?? 0) : undefined,
+                        status: beReq.status === 'PENDING' ? 'PENDING' : beReq.status === 'APPROVED' ? 'APPROVED' : 'REJECTED',
+                        managerNote: beReq.managerNote || '',
+                        reviewedAt: reviewedTs,
+                        processedAt: reviewedTs,
+                    };
+                });
+                allRequests = [
+                    ...allRequests.filter(r => r.tenantId !== tenantId),
+                    ...syncedForTenant
+                ];
+                localStorage.setItem('sys_price_requests', JSON.stringify(allRequests));
             }
         } catch (err) {
             console.warn('Backend price requests sync fallback:', err);
@@ -265,9 +282,9 @@ export default function PriceApprovals() {
         return { diff, percent };
     }, [newPrice, processingReq]);
 
-    // Xử lý Phê duyệt / Từ chối tức thì (Optimistic UI)
+    // Xử lý Phê duyệt / Từ chối (bắt buộc await Backend khi dùng JWT thật, không tạo kết quả giả khi lỗi)
     const submitAction = useCallback(
-        (action: 'APPROVED' | 'REJECTED') => {
+        async (action: 'APPROVED' | 'REJECTED') => {
             if (!processingReq) return;
 
             const numericNewPrice = Number(newPrice);
@@ -281,9 +298,33 @@ export default function PriceApprovals() {
                 return;
             }
 
-            const nowIso = new Date().toISOString();
+            // 1. Gọi Backend API trước và chờ xác nhận (await) nếu có JWT thật
+            let reviewedAtFromBe: string | undefined;
+            if (hasRealTenantToken() && processingReq.id) {
+                const cleanId = String(processingReq.id).replace(/^REQ-/, '');
+                if (/^\d+$/.test(cleanId)) {
+                    try {
+                        const beRes =
+                            action === 'APPROVED'
+                                ? await priceService.approve(cleanId, managerNote.trim(), numericNewPrice)
+                                : await priceService.reject(cleanId, managerNote.trim() || 'Từ chối');
+                        const beData = beRes?.data || beRes;
+                        reviewedAtFromBe = beData?.reviewedAt || undefined;
+                    } catch (beErr: any) {
+                        const errMsg =
+                            beErr?.response?.data?.message ||
+                            beErr?.message ||
+                            'Lỗi đồng bộ phê duyệt lên máy chủ.';
+                        setFormError(errMsg);
+                        showToast('error', errMsg);
+                        return;
+                    }
+                }
+            }
 
-            // 1. Cập nhật danh sách yêu cầu (lưu kèm oldPrice để tab History không bị sai lệch)
+            const nowIso = reviewedAtFromBe || new Date().toISOString();
+
+            // 2. Cập nhật danh sách yêu cầu (lưu kèm oldPrice và reviewedAt)
             const updatedRequests: PriceRequest[] = requests.map((r) =>
                 r.id === processingReq.id
                     ? {
@@ -292,12 +333,13 @@ export default function PriceApprovals() {
                           managerNote: managerNote.trim(),
                           oldPrice: processingReq.currentPrice,
                           approvedPrice: action === 'APPROVED' ? numericNewPrice : undefined,
+                          reviewedAt: nowIso,
                           processedAt: nowIso
                       }
                     : r
             );
 
-            // 2. Cập nhật hợp đồng tương ứng (đồng bộ cả contractData, tổng tiền thuê và trạng thái thông báo cho Staff)
+            // 3. Cập nhật hợp đồng tương ứng (đồng bộ cả contractData, tổng tiền thuê và trạng thái thông báo cho Staff)
             const applyContractUpdate = (c: EContract): EContract => {
                 if (c.id !== processingReq.contractId) return c;
                 if (action === 'APPROVED') {
@@ -332,13 +374,13 @@ export default function PriceApprovals() {
 
             const updatedContracts: EContract[] = contracts.map(applyContractUpdate);
 
-            // 3. Cập nhật React State ngay lập tức (0ms độ trễ giao diện)
+            // 4. Cập nhật React State sau khi Backend đã xác nhận
             setRequests(updatedRequests);
             setContracts(updatedContracts);
             setProcessingReq(null);
             setFormError('');
 
-            // 4. Ghi localStorage an toàn theo từng tenant & thông báo cho Staff/component khác
+            // 5. Ghi localStorage an toàn theo từng tenant & thông báo cho Staff/component khác
             isInternalSyncRef.current = true;
             const allStoredRequests = safeParseStorage<PriceRequest[]>('sys_price_requests', []);
             const mergedStoredRequests = allStoredRequests.some((r) => String(r.id) === String(processingReq.id))
@@ -350,6 +392,7 @@ export default function PriceApprovals() {
                                 managerNote: managerNote.trim(),
                                 oldPrice: processingReq.currentPrice,
                                 approvedPrice: action === 'APPROVED' ? numericNewPrice : undefined,
+                                reviewedAt: nowIso,
                                 processedAt: nowIso
                             }
                           : r
@@ -364,21 +407,6 @@ export default function PriceApprovals() {
             localStorage.setItem('sys_price_requests', JSON.stringify(mergedStoredRequests));
             localStorage.setItem('sys_e_contracts', JSON.stringify(mergedStoredContracts));
             window.dispatchEvent(new Event('storage'));
-
-            // 5. Đồng bộ phê duyệt/từ chối lên Backend API
-            const token = localStorage.getItem('token');
-            if (token && processingReq.id) {
-                const cleanId = String(processingReq.id).replace(/^REQ-/, '');
-                if (/^\d+$/.test(cleanId)) {
-                    const apiCall =
-                        action === 'APPROVED'
-                            ? priceService.approve(cleanId, managerNote.trim(), numericNewPrice)
-                            : priceService.reject(cleanId, managerNote.trim() || 'Từ chối');
-                    apiCall.catch((beErr: any) => {
-                        showToast('error', beErr?.response?.data?.message || 'Lỗi đồng bộ phê duyệt lên server.');
-                    });
-                }
-            }
 
             showToast(
                 'success',

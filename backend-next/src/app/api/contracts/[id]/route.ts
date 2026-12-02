@@ -11,3 +11,12 @@ export async function GET(
   return RentalContractController.getContractById(request, contractId);
 }
 
+export async function PUT(
+  request: NextRequest,
+  { params }: { params: { id: string } }
+) {
+  const contractId = parsePositiveIntId(params.id);
+  if (!contractId) return invalidIdResponse('ID hợp đồng');
+  return RentalContractController.updateContract(request, contractId);
+}
+

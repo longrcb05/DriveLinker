@@ -85,6 +85,22 @@ export class RentalContractController {
   }
 
   /**
+   * PUT /api/contracts/[id]
+   */
+  static async updateContract(request: NextRequest, id: number) {
+    try {
+      const userPayload = await RoleGuard.requireAuth(request);
+      RoleGuard.requireTenantAdmin(userPayload);
+
+      const body = await request.json();
+      const updated = await RentalContractService.updateContract(id, userPayload.organizationId, body);
+      return ApiResponse.success(updated, 'Cập nhật hợp đồng thành công.');
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi cập nhật hợp đồng.');
+    }
+  }
+
+  /**
    * POST /api/contracts/[id]/confirm
    */
   static async confirmContract(request: NextRequest, id: number) {

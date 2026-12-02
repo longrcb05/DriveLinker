@@ -246,21 +246,36 @@ export default function ContractManagement() {
       managerNote: ''
     };
 
-    // Đồng bộ lên Backend Price Request nếu có token
-    try {
-      const token = localStorage.getItem('token');
-      if (token && targetContract?.backendId) {
-        await priceService.createRequest(targetContract.backendId, {
+    // Đồng bộ lên Backend Price Request nếu có JWT thật (KHÔNG tạo yêu cầu giả khi Backend trả lỗi)
+    let createdBackendReqId: string | null = null;
+    if (hasRealTenantToken()) {
+      const numericContractId =
+        targetContract?.backendId ||
+        (/^HD-(\d+)$/.test(String(requestContractId))
+          ? Number(String(requestContractId).replace(/^HD-/, ''))
+          : null);
+      if (!numericContractId) {
+        alert('Không xác định được ID hợp đồng trên Backend để gửi yêu cầu đổi giá.');
+        return;
+      }
+      try {
+        const prRes = await priceService.createRequest(numericContractId, {
           proposedPrice: newRequest.suggestedPrice,
           reason
         });
+        const saved = prRes?.data || prRes;
+        if (saved?.id) {
+          createdBackendReqId = String(saved.id);
+        }
+      } catch (prErr: any) {
+        alert(prErr?.response?.data?.message || prErr?.message || 'Không thể gửi yêu cầu đổi giá lên máy chủ.');
+        return;
       }
-    } catch (prErr) {
-      console.warn('Lỗi đồng bộ yêu cầu đổi giá lên Backend:', prErr);
     }
 
+    const finalRequest = createdBackendReqId ? { ...newRequest, id: createdBackendReqId } : newRequest;
     const requests = JSON.parse(localStorage.getItem('sys_price_requests') || '[]');
-    localStorage.setItem('sys_price_requests', JSON.stringify([newRequest, ...requests]));
+    localStorage.setItem('sys_price_requests', JSON.stringify([finalRequest, ...requests]));
 
     const updatedContracts = allContracts.map((c: any) =>
       c.id === requestContractId ? { ...c, hasPendingRequest: true } : c
@@ -275,9 +290,12 @@ export default function ContractManagement() {
 
   const handleDeleteDraft = (id: string) => {
     if (window.confirm(t('contracts.confirmDeleteDraft'))) {
-      const updated = drafts.filter((d) => d.id !== id);
-      localStorage.setItem('sys_contract_drafts', JSON.stringify(updated));
-      setDrafts(updated);
+      const allStoredDrafts: any[] = JSON.parse(localStorage.getItem('sys_contract_drafts') || '[]');
+      const remainingAll = allStoredDrafts.filter(
+        (d) => !(String(d.id) === String(id) && (!d.tenantId || d.tenantId === tenantId))
+      );
+      localStorage.setItem('sys_contract_drafts', JSON.stringify(remainingAll));
+      setDrafts(drafts.filter((d) => String(d.id) !== String(id)));
     }
   };
 

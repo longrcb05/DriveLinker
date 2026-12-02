@@ -11,3 +11,12 @@ export async function PATCH(
   return CorePlatformController.updateTenant(request, tenantId);
 }
 
+export async function DELETE(
+  request: NextRequest,
+  { params }: { params: { id: string } }
+) {
+  const tenantId = parsePositiveIntId(params.id);
+  if (!tenantId) return invalidIdResponse('ID doanh nghiệp');
+  return CorePlatformController.deleteTenant(request, tenantId);
+}
+
