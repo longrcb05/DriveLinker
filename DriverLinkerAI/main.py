@@ -508,6 +508,9 @@ if __name__ == "__main__":
             cap.read()
 
     last_valid_frame_monotonic = time.monotonic()
+    prev_loop_mono = last_valid_frame_monotonic
+    fps = 0.0
+    _last_iot_gps_sync = 0.0
 
     try:
         while True:
@@ -523,6 +526,19 @@ if __name__ == "__main__":
 
             current_loop_time = time.time()
             now_mono = time.monotonic()
+
+            # AI-H2: Tính FPS thực tế (EMA làm mịn) & reset chỉ số sinh trắc học ở đầu mỗi frame
+            dt_mono = now_mono - prev_loop_mono
+            if dt_mono > 0.0005:
+                inst_fps = 1.0 / dt_mono
+                fps = inst_fps if fps <= 0.0 else (0.85 * fps + 0.15 * inst_fps)
+            prev_loop_mono = now_mono
+
+            ear = None
+            ear_val_float = None
+            mar = None
+            pitch_val = None
+            face_detected = False
 
             if not ret:
                 # Nếu camera vật lý mất tín hiệu quá thời gian chờ, giải phóng cap sạch rồi chuyển sang chế độ giả lập
@@ -570,6 +586,7 @@ if __name__ == "__main__":
             raw_face_box = None
             
             if results_mp.face_landmarks:
+                face_detected = True
                 landmarks = results_mp.face_landmarks[0]
                 last_face_seen_time = current_loop_time
 
@@ -636,11 +653,13 @@ if __name__ == "__main__":
                 # Giảm dần điểm khi lái xe an toàn tỉnh táo ổn định
                 fatigue_manager.apply_decay(current_loop_time)
 
-                # TỐI ƯU HÓA: Nếu trước đó mất mặt ngay sau cảnh báo đỏ (hoặc đang trong cảnh báo nguy hiểm),
-                # khi thấy lại khuôn mặt ở trạng thái bình thường -> LẬP TỨC TRỞ VỀ TRẠNG THÁI BÌNH THƯỜNG
+                # TỐI ƯU HÓA: Nếu trước đó mất mặt ngay sau cảnh báo đỏ (hoặc đang hú còi EMERGENCY),
+                # khi thấy lại khuôn mặt ở trạng thái bình thường -> LẬP TỨC tắt còi khẩn cấp.
+                # AI-H4: KHÔNG ngắt ngang giọng nói ORANGE_VOICE / POST_RED_VOICE khi thấy lại mặt sau mất dấu tạm thời.
                 if face_was_lost:
                     if fatigue_manager.is_driver_alert:
-                        if getattr(fatigue_manager, 'red_alert_face_lost', False) or is_alerting:
+                        is_voice_speaking = alert_reason_type in ("ORANGE_VOICE", "POST_RED_VOICE")
+                        if not is_voice_speaking and (getattr(fatigue_manager, 'red_alert_face_lost', False) or is_alerting):
                             if HAS_PYGAME:
                                 if alert_sound:
                                     alert_sound.stop()
@@ -662,9 +681,9 @@ if __name__ == "__main__":
                 face_was_lost = True
                 face_box_smoother.reset()
                 raw_face_box = best_yolo_box if best_yolo_box else None
-                # Bug I-01: Mất dấu khuôn mặt -> ngắt ngay các bộ đếm nhắm mắt/ngáp
-                fatigue_manager.on_face_lost(current_loop_time)
                 missing_duration = current_loop_time - last_face_seen_time
+                # Bug I-01 + AI-H4: Truyền missing_duration để bảo toàn ORANGE_VOICE khi mất landmark tạm thời
+                fatigue_manager.on_face_lost(current_loop_time, missing_duration=missing_duration)
                 if Config.ALERT_ON_FACE_MISSING:
                     if missing_duration >= Config.FACE_MISSING_TIME:
                         cv2.putText(display_frame, f"KHONG THAY KHUON MAT! ({missing_duration:.1f}s)", (20, 160),
@@ -733,12 +752,12 @@ if __name__ == "__main__":
                     if (not fatigue_manager.is_yawning) or (alert_elapsed >= Config.YAWN_ALERT_DURATION):
                         dismiss_alert = True
                 
-                # Nếu là Cảnh Báo Cam (giọng nói nhắc nhở): kết thúc khi đọc xong giọng nói -> RESET TOÀN BỘ ĐIỂM PHẠT VÀ BIẾN ĐẾM VÀNG
+                # Nếu là Cảnh Báo Cam (giọng nói nhắc nhở): AI-H4 chỉ kết thúc khi đọc xong giọng nói
+                # (không ngắt ngang chỉ vì mất landmark tạm thời trong 1 frame)
                 elif alert_reason_type == "ORANGE_VOICE":
-                    voice_dur = getattr(Config, 'ORANGE_VOICE_DURATION', getattr(Config, 'DROWSY_VOICE_DURATION', 6.3))
-                    if alert_elapsed >= voice_dur or (not fatigue_manager.is_orange_alert and not fatigue_manager.is_active_hazard):
+                    voice_dur = getattr(Config, 'ORANGE_VOICE_DURATION', getattr(Config, 'DROWSY_VOICE_DURATION', 4.5))
+                    if alert_elapsed >= voice_dur:
                         dismiss_alert = True
-                        # Sau khi kết thúc giọng nói: reset lại toàn bộ điểm phạt và biến đếm vàng về 0
                         fatigue_manager.reset_all_penalties(current_loop_time)
                         print("✅ [CẢNH BÁO CAM] Đã kết thúc giọng nói nhắc nhở -> Reset toàn bộ điểm phạt và biến đếm vàng về 0!")
 
@@ -967,16 +986,17 @@ if __name__ == "__main__":
             status_changed = (status != prev_status)
             if _iot_client and (status_changed or (current_loop_time - _last_iot_ai_sync >= 1.0)):
                 _last_iot_ai_sync = current_loop_time
-                eye_st = "CLOSED" if fatigue_manager.is_eye_closed else "OPEN"
-                head_st = "DROPPED" if fatigue_manager.is_head_dropped else "NORMAL"
+                eye_st = "UNKNOWN" if not face_detected else ("CLOSED" if fatigue_manager.is_eye_closed else "OPEN")
+                head_st = "NO_FACE" if not face_detected else ("DROPPED" if fatigue_manager.is_head_dropped else "NORMAL")
                 live_level = (
                     "RED" if status == "Danger"
                     else ("ORANGE" if status == "Orange"
                     else ("YELLOW" if status == "Warning" else "SAFE"))
                 )
-                cur_ear = ear_val_float if 'ear_val_float' in locals() else (ear[2] if 'ear' in locals() and isinstance(ear, (tuple, list)) else (ear if 'ear' in locals() else None))
-                cur_mar = mar if 'mar' in locals() else None
-                cur_fps = fps if 'fps' in locals() else None
+                # AI-H2: Chỉ gửi EAR/MAR hiện tại khi có khuôn mặt ở frame hiện tại (không gửi dữ liệu cũ)
+                cur_ear = ear_val_float if face_detected else None
+                cur_mar = mar if face_detected else None
+                cur_fps = round(fps, 1) if fps > 0 else None
                 _iot_client.enqueue_ai_result(
                     fatigue_manager.score,
                     eye_st,
@@ -987,6 +1007,24 @@ if __name__ == "__main__":
                     alert_level=live_level,
                     vehicle_plate=getattr(Config, 'BIEN_SO_XE', None),
                 )
+
+            # AI-H3: Gửi GPS Telemetry định kỳ mỗi 15 giây khi có tọa độ hợp lệ
+            if _iot_client and (current_loop_time - _last_iot_gps_sync >= 15.0):
+                _last_iot_gps_sync = current_loop_time
+                try:
+                    from gps_locator import get_last_coordinates
+                    coords = get_last_coordinates()
+                    if coords is not None:
+                        lat_val, lon_val = coords
+                        if not (lat_val == 0.0 and lon_val == 0.0):
+                            speed_num = 0.0
+                            try:
+                                speed_num = float(str(getattr(Config, 'TOC_DO', '0')).split()[0])
+                            except Exception:
+                                speed_num = 0.0
+                            _iot_client.enqueue_telemetry(lat_val, lon_val, speed=speed_num)
+                except Exception:
+                    pass
 
             # Đặt lại bộ đệm khung hình đỉnh điểm khi tài xế đã kết thúc hành vi
             if not fatigue_manager.is_eye_closed:
@@ -1031,12 +1069,12 @@ if __name__ == "__main__":
             cv2.putText(display_frame, cnt_str, (20, y_offset), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
             y_offset += 24
 
-            # Hiển thị số liệu cảm biến thời gian thực (EAR, MAR, Pitch)
-            ear_show = ear[2] if 'ear' in locals() and isinstance(ear, (tuple, list)) else (ear if 'ear' in locals() else 0.0)
-            mar_show = mar if 'mar' in locals() else 0.0
-            pitch_show = pitch_val if 'pitch_val' in locals() else 0.0
-            cv2.putText(display_frame, f"EAR: {ear_show:.2f} | MAR: {mar_show:.2f} | Pitch: {pitch_show:.1f} deg", 
-                        (20, y_offset), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 0), 1, cv2.LINE_AA)
+            # Hiển thị số liệu cảm biến thời gian thực (AI-H2: đồng bộ với trạng thái nhận diện hiện tại + FPS thực)
+            if face_detected and ear_val_float is not None and mar is not None and pitch_val is not None:
+                sensor_line = f"EAR: {ear_val_float:.2f} | MAR: {mar:.2f} | Pitch: {pitch_val:.1f} deg | FPS: {fps:.1f}"
+            else:
+                sensor_line = f"EAR: -- | MAR: -- | Pitch: -- | FPS: {fps:.1f} (NO FACE)"
+            cv2.putText(display_frame, sensor_line, (20, y_offset), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 0), 1, cv2.LINE_AA)
             y_offset += 20
 
             current_time_str = time.strftime("%d/%m/%Y %H:%M:%S", time.localtime())
