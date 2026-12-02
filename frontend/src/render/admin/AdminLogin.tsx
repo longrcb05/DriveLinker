@@ -18,7 +18,7 @@ import { recordAdminAction } from './adminAudit';
 import {
   syncUnifiedPlatformData,
   PLATFORM_SYNC_EVENT
-} from './AdminBillingManagement';
+} from './adminBillingShared';
 import coreAdminService from '../../api/coreAdminService';
 import { asApiError, getErrorMessage } from '../../utils/errorUtils';
 

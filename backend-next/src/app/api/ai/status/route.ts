@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
+import RoleGuard from '@/common/security/RoleGuard';
 import { execSync } from 'child_process';
 import os from 'os';
 import AiLiveStateManager from '@/ai/service/AiLiveStateManager';
@@ -27,6 +28,10 @@ export async function GET(request: NextRequest) {
     let pid: number | null = null;
 
     const isCloudEnv = Boolean(process.env.VERCEL || process.env.RENDER);
+    // Trên môi trường Cloud bắt buộc xác thực JWT; ở local cho phép probe kiểm thử nếu không gửi Bearer
+    if (isCloudEnv || request.headers.get('authorization')) {
+      await RoleGuard.requireAuth(request);
+    }
     if (AiLiveStateManager.isTelemetryFresh()) {
       isRunning = true;
     } else if (!isCloudEnv) {
@@ -74,12 +79,14 @@ export async function GET(request: NextRequest) {
 
     return ApiResponse.success(liveState);
   } catch (error: any) {
+    const authErr = RoleGuard.toErrorResponse(error);
+    if (authErr) return authErr;
     return ApiResponse.success({
       online: false,
       pid: null,
       serviceName: 'DriverLinkerAI - Edge Vision DMS',
-      deviceCode: 'PI-001',
-      vehiclePlate: '43A-112.22',
+      deviceCode: '',
+      vehiclePlate: AiLiveStateManager.getVehiclePlate() || '',
       latestTelemetry: null,
       latestAlert: null,
       latestEvidenceUrl: null,

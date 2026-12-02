@@ -4,6 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import ApiResponse from '@/common/response/ApiResponse';
+import RoleGuard from '@/common/security/RoleGuard';
 import AiLiveStateManager from '@/ai/service/AiLiveStateManager';
 
 const globalForAiControl = globalThis as unknown as {
@@ -17,10 +18,10 @@ function sleep(ms: number): Promise<void> {
 
 function resolveAiDirectory(): string | null {
   const candidates = [
+    process.env.AI_DIR ? path.resolve(process.env.AI_DIR) : '',
     path.resolve(process.cwd(), '../DriverLinkerAI'),
     path.resolve(process.cwd(), 'DriverLinkerAI'),
-    'D:\\Capstone 1\\drivelinker\\DriverLinkerAI',
-  ];
+  ].filter(Boolean);
   for (const dir of candidates) {
     if (fs.existsSync(path.join(dir, 'main.py'))) {
       return dir;
@@ -152,6 +153,8 @@ function safeMarkOffline(): void {
  */
 export async function POST(request: NextRequest) {
   try {
+    await RoleGuard.requireAuth(request);
+
     const body = await request.json().catch(() => ({}));
     const action = String(body?.action || '').toLowerCase();
 
@@ -294,6 +297,9 @@ export async function POST(request: NextRequest) {
       message: 'Đã tắt Camera thành công.',
     });
   } catch (error: any) {
-    return ApiResponse.error(error?.message || 'Không thể điều khiển tiến trình Camera.', 500);
+    return (
+      RoleGuard.toErrorResponse(error) ||
+      ApiResponse.error(error?.message || 'Không thể điều khiển tiến trình Camera.', 500)
+    );
   }
 }

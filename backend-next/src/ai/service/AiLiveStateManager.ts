@@ -60,8 +60,8 @@ export interface AiLiveFullState {
 }
 
 class AiLiveStateManagerClass {
-  private deviceCode: string = 'PI-001';
-  private vehiclePlate: string = '43A-112.22';
+  private deviceCode: string = process.env.DEFAULT_DEVICE_CODE || 'PI-001';
+  private vehiclePlate: string = '';
   private latestTelemetry: AiTelemetryState | null = null;
   private latestAlert: AiAlertState | null = null;
   private latestEvidenceUrl: string | null = null;
@@ -340,10 +340,10 @@ class AiLiveStateManagerClass {
 
     try {
       const candidatePaths = [
+        process.env.AI_EVIDENCE_DIR ? path.resolve(process.env.AI_EVIDENCE_DIR) : '',
         path.resolve(process.cwd(), '../DriverLinkerAI/bang_chung'),
         path.resolve(process.cwd(), 'DriverLinkerAI/bang_chung'),
-        'D:\\Capstone 1\\drivelinker\\DriverLinkerAI\\bang_chung',
-      ];
+      ].filter(Boolean);
 
       let basePath = '';
       for (const p of candidatePaths) {

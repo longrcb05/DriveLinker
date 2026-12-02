@@ -12,10 +12,11 @@ import { matchesPlate } from '../services/vehicleService';
 import { analyticsService } from '../api/analyticsService';
 import { alertService } from '../api/dashboardService';
 import axiosClient, { hasRealTenantToken, isKnownDemoTenant } from '../api/axiosClient';
+import { getErrorMessage } from '../utils/errorUtils';
 import {
   Download, ChevronRight, AlertTriangle, ShieldCheck,
   Activity, BarChart3, PieChart, FileText, Loader2,
-  TrendingDown, Flame, CheckCircle2, Clock, FileSpreadsheet, X, Building2,
+  TrendingDown, Flame, CheckCircle2, FileSpreadsheet, X,
   Users, MessageSquare
 } from 'lucide-react';
 
@@ -37,7 +38,7 @@ export interface ResolutionRecord {
  * 1. Liên hệ với người đi chung được ghi trong hợp đồng để nhắc nhở tài xế
  * 2. Biện pháp khác (nhập ghi chú chi tiết)
  */
-export const RESOLUTION_QUICK_ACTIONS = [
+const RESOLUTION_QUICK_ACTIONS = [
   {
     id: 'CALL_COMPANION',
     label: 'Liên hệ với người đi chung được ghi trong hợp đồng để nhắc nhở tài xế',
@@ -75,7 +76,7 @@ const todayStr = new Date().toISOString().split('T')[0];
  * @param index Chỉ số của sự cố trong danh sách (0-indexed)
  * @returns Chuỗi mã sự cố hoàn chỉnh (Ví dụ: VP-01, VP-02, ...)
  */
-export function formatIncidentCode(index: number): string {
+function formatIncidentCode(index: number): string {
   const sequenceNumber = index + 1;
   const paddedNumber = String(sequenceNumber).padStart(2, '0');
   return `VP-${paddedNumber}`;
@@ -186,17 +187,22 @@ export default function Analytics() {
           const res = await analyticsService.getEvents({ date: selectedDate });
           const list = res?.data || res;
           if (Array.isArray(list)) {
-            const mapped: RawEventItem[] = list.map((item: any) => ({
-              id: item.id ? String(item.id) : (item.eventId || ''),
-              tenantId,
-              date: item.timestamp ? item.timestamp.split('T')[0] : selectedDate,
-              time: item.timestamp ? new Date(item.timestamp).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '00:00:00',
-              vehicle: item.plateNumber || (item.vehicle ? item.vehicle.licensePlate : 'Xe hệ thống'),
-              driver: item.driver || 'Tài xế vận hành',
-              type: normalizeAlertType(item.alertType),
-              severity: (item.severity === 'CRITICAL' || item.severity === 'DANGER' || item.severity === 'HIGH' ? 'HIGH' : item.severity === 'WARNING' || item.severity === 'MEDIUM' ? 'MEDIUM' : 'LOW') as 'HIGH' | 'MEDIUM' | 'LOW',
-              status: item.status === 'RESOLVED' ? 'RESOLVED' : 'UNRESOLVED'
-            }));
+            const mapped: RawEventItem[] = (list as Array<Record<string, unknown>>).map((item) => {
+              const ts = typeof item.timestamp === 'string' ? item.timestamp : '';
+              const vehObj = item.vehicle as Record<string, unknown> | undefined;
+              const sevRaw = String(item.severity || '');
+              return {
+                id: item.id ? String(item.id) : String(item.eventId || ''),
+                tenantId,
+                date: ts ? ts.split('T')[0] : selectedDate,
+                time: ts ? new Date(ts).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '00:00:00',
+                vehicle: String(item.plateNumber || vehObj?.licensePlate || 'Xe hệ thống'),
+                driver: String(item.driver || 'Tài xế vận hành'),
+                type: normalizeAlertType(String(item.alertType || '')),
+                severity: (sevRaw === 'CRITICAL' || sevRaw === 'DANGER' || sevRaw === 'HIGH' ? 'HIGH' : sevRaw === 'WARNING' || sevRaw === 'MEDIUM' ? 'MEDIUM' : 'LOW') as 'HIGH' | 'MEDIUM' | 'LOW',
+                status: item.status === 'RESOLVED' ? 'RESOLVED' : 'UNRESOLVED'
+              };
+            });
             setBackendEvents(mapped);
           } else {
             setBackendEvents([]);
@@ -214,6 +220,64 @@ export default function Analytics() {
 
     fetchAnalytics();
   }, [selectedDate, tenantId]);
+
+  const [reportCode] = useState<string>(() => `RP-${Date.now().toString().slice(-6)}`);
+
+  // Các bộ lọc dùng chung cho bảng, thống kê, biểu đồ và dữ liệu xuất báo cáo.
+  const [plateSearch, setPlateSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+
+  const getEventTypeName = (type: string) => {
+    if (type === 'Nhắm mắt kéo dài' || type === 'Ngủ gật / Nhắm mắt' || type === 'DROWSINESS') return t('analytics.typeDrowsy');
+    if (type === 'Ngáp liên tục' || type === 'YAWN') return t('analytics.typeYawn');
+    if (type === 'Mất tập trung' || type === 'HEAD_DROP' || type === 'DISTRACTION') return t('analytics.typeDistracted');
+    if (type === 'Vượt tốc độ' || type === 'SPEEDING') return t('analytics.typeSpeeding');
+    if (type === 'Chớp mắt chậm' || type === 'SLOW_BLINK') return language === 'vi' ? 'Chớp mắt chậm' : 'Slow Blink';
+    return type;
+  };
+
+  // Chế độ hiển thị biểu đồ: 'burn' (Sơ đồ Burndown) hoặc 'bar' (Biểu đồ Cột)
+  const [chartMode, setChartMode] = useState<'burn' | 'bar'>('burn');
+  const [hoveredSlot, setHoveredSlot] = useState<number | null>(null);
+
+  // Áp dụng cùng bộ lọc cho bảng, thống kê, biểu đồ và CSV (Lọc sự kiện theo ngày, biển số, loại cảnh báo và trạng thái xử lý)
+  const isStrictLiveOrCustomTenant = hasRealTenantToken() || !isKnownDemoTenant(tenantId);
+
+  const filteredEvents = useMemo(() => {
+    const sourceEvents = backendEvents !== null
+      ? backendEvents
+      : isStrictLiveOrCustomTenant
+        ? []
+        : RAW_EVENTS.filter(e => e.tenantId === tenantId);
+
+    // Ghép trạng thái đã lưu trước khi lọc để bảng, thống kê và CSV dùng cùng kết quả.
+    return sourceEvents
+      .map(event => resolvedEvents.includes(`${event.date}:${event.id}`)
+        ? { ...event, status: 'RESOLVED' as const }
+        : event)
+      .filter(event =>
+        (!selectedDate || event.date === selectedDate) &&
+        (!plateSearch.trim() || matchesPlate(event.vehicle, plateSearch)) &&
+        (typeFilter === 'ALL' || event.type === typeFilter) &&
+        (statusFilter === 'ALL' || event.status === statusFilter)
+      );
+  }, [selectedDate, plateSearch, typeFilter, statusFilter, resolvedEvents, backendEvents, tenantId, isStrictLiveOrCustomTenant]);
+
+  /**
+   * Thống kê KPI tổng quan
+   */
+  const stats = useMemo(() => {
+    const total = filteredEvents.length;
+    const unresolved = filteredEvents.filter(e => e.status === 'UNRESOLVED').length;
+    const resolved = total - unresolved;
+    const resolveRate = total > 0 ? Math.round((resolved / total) * 100) : 100;
+
+    const highRiskCount = filteredEvents.filter(e => e.severity === 'HIGH').length;
+    const safetyScore = Math.max(0, 100 - (highRiskCount * 10) - ((total - highRiskCount) * 2));
+
+    return { total, unresolved, resolved, resolveRate, safetyScore, highRiskCount };
+  }, [filteredEvents]);
 
   /**
    * Phương thức: handleExportExcel
@@ -474,47 +538,6 @@ export default function Analytics() {
     }, 400);
   };
 
-  // Các bộ lọc dùng chung cho bảng, thống kê, biểu đồ và dữ liệu xuất báo cáo.
-  const [plateSearch, setPlateSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState('ALL');
-  const [statusFilter, setStatusFilter] = useState('ALL');
-
-  const getEventTypeName = (type: string) => {
-    if (type === 'Nhắm mắt kéo dài' || type === 'Ngủ gật / Nhắm mắt' || type === 'DROWSINESS') return t('analytics.typeDrowsy');
-    if (type === 'Ngáp liên tục' || type === 'YAWN') return t('analytics.typeYawn');
-    if (type === 'Mất tập trung' || type === 'HEAD_DROP' || type === 'DISTRACTION') return t('analytics.typeDistracted');
-    if (type === 'Vượt tốc độ' || type === 'SPEEDING') return t('analytics.typeSpeeding');
-    if (type === 'Chớp mắt chậm' || type === 'SLOW_BLINK') return language === 'vi' ? 'Chớp mắt chậm' : 'Slow Blink';
-    return type;
-  };
-
-  // Chế độ hiển thị biểu đồ: 'burn' (Sơ đồ Burndown) hoặc 'bar' (Biểu đồ Cột)
-  const [chartMode, setChartMode] = useState<'burn' | 'bar'>('burn');
-  const [hoveredSlot, setHoveredSlot] = useState<number | null>(null);
-
-  // Áp dụng cùng bộ lọc cho bảng, thống kê, biểu đồ và CSV (Lọc sự kiện theo ngày, biển số, loại cảnh báo và trạng thái xử lý)
-  const isStrictLiveOrCustomTenant = hasRealTenantToken() || !isKnownDemoTenant(tenantId);
-
-  const filteredEvents = useMemo(() => {
-    const sourceEvents = backendEvents !== null
-      ? backendEvents
-      : isStrictLiveOrCustomTenant
-        ? []
-        : RAW_EVENTS.filter(e => e.tenantId === tenantId);
-
-    // Ghép trạng thái đã lưu trước khi lọc để bảng, thống kê và CSV dùng cùng kết quả.
-    return sourceEvents
-      .map(event => resolvedEvents.includes(`${event.date}:${event.id}`)
-        ? { ...event, status: 'RESOLVED' as const }
-        : event)
-      .filter(event =>
-        (!selectedDate || event.date === selectedDate) &&
-        (!plateSearch.trim() || matchesPlate(event.vehicle, plateSearch)) &&
-        (typeFilter === 'ALL' || event.type === typeFilter) &&
-        (statusFilter === 'ALL' || event.status === statusFilter)
-      );
-  }, [selectedDate, plateSearch, typeFilter, statusFilter, resolvedEvents, backendEvents, tenantId, isStrictLiveOrCustomTenant]);
-
   /**
    * Phương thức: handleOpenResolutionModal
    * Mục đích: Mở modal xử lý vi phạm an toàn, tải thông tin sự cố và trạng thái/ghi chú đã ghi nhận trước đó (nếu có).
@@ -593,28 +616,15 @@ export default function Analytics() {
 
       setResolutionError('');
       setPendingEvent(null);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setResolutionError(
-        err?.response?.data?.message ||
-          (language === 'vi' ? 'Không thể lưu trạng thái lên máy chủ. Vui lòng thử lại.' : 'Could not save status on server. Please try again.')
+        getErrorMessage(
+          err,
+          language === 'vi' ? 'Không thể lưu trạng thái lên máy chủ. Vui lòng thử lại.' : 'Could not save status on server. Please try again.'
+        )
       );
     }
   };
-
-  /**
-   * Thống kê KPI tổng quan
-   */
-  const stats = useMemo(() => {
-    const total = filteredEvents.length;
-    const unresolved = filteredEvents.filter(e => e.status === 'UNRESOLVED').length;
-    const resolved = total - unresolved;
-    const resolveRate = total > 0 ? Math.round((resolved / total) * 100) : 100;
-
-    const highRiskCount = filteredEvents.filter(e => e.severity === 'HIGH').length;
-    const safetyScore = Math.max(0, 100 - (highRiskCount * 10) - ((total - highRiskCount) * 2));
-
-    return { total, unresolved, resolved, resolveRate, safetyScore, highRiskCount };
-  }, [filteredEvents]);
 
   /**
    * 8 Khung giờ chuẩn hóa 3 tiếng/khung (00:00 -> 24:00) tính trực tiếp từ filteredEvents cho cả Burndown & Bar Chart.
@@ -1511,7 +1521,7 @@ export default function Analytics() {
                       </h4>
                     </div>
                     <div className="text-right text-[10px] text-slate-500 font-mono">
-                      <p>MÃ BÁO CÁO: <strong>RP-{Date.now().toString().slice(-6)}</strong></p>
+                      <p>MÃ BÁO CÁO: <strong>{reportCode}</strong></p>
                       <p>NGÀY XUẤT: {new Date().toLocaleDateString('vi-VN')}</p>
                     </div>
                   </div>

@@ -68,7 +68,7 @@ export class EvidenceController {
    */
   static async getAiEvidence(request: NextRequest) {
     try {
-      // Cho phép lấy dữ liệu phục vụ giao diện LiveTracking
+      const user = await RoleGuard.requireAuth(request);
       const { searchParams } = new URL(request.url);
       const vehicleId = searchParams.get('vehicleId') ? Number(searchParams.get('vehicleId')) : undefined;
       const licensePlate = searchParams.get('plate') || undefined;
@@ -78,6 +78,7 @@ export class EvidenceController {
       const folderFilter = validFolders.includes(folderParam) ? (folderParam as any) : 'ALL';
 
       const data = await EvidenceService.getAiFolderEvidence({
+        organizationId: user.organizationId,
         vehicleId,
         licensePlate,
         folderFilter
@@ -85,7 +86,10 @@ export class EvidenceController {
 
       return ApiResponse.success(data);
     } catch (error: any) {
-      return ApiResponse.error(error.message || 'Lỗi tải bằng chứng AI.', 400);
+      return (
+        RoleGuard.toErrorResponse(error) ||
+        ApiResponse.error(error.message || 'Lỗi tải bằng chứng AI.', 400)
+      );
     }
   }
 

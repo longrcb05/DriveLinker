@@ -1,5 +1,7 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
+import RoleGuard from '@/common/security/RoleGuard';
+import AiLiveStateManager from '@/ai/service/AiLiveStateManager';
 
 const AI_SERVICE_URL = (
   process.env.AI_SERVICE_URL || 'https://longrcb05-drivelinker-ai.hf.space'
@@ -15,6 +17,8 @@ const AI_SERVICE_URL = (
  */
 export async function POST(request: NextRequest) {
   try {
+    await RoleGuard.requireAuth(request);
+
     if (!AI_SERVICE_URL) {
       return ApiResponse.error('Chưa cấu hình AI_SERVICE_URL trên Backend.', 503);
     }
@@ -25,10 +29,15 @@ export async function POST(request: NextRequest) {
       return ApiResponse.error('Thiếu trường ảnh "file" trong form-data.', 400);
     }
 
-    const plate =
-      String(incomingForm.get('plate') || request.nextUrl.searchParams.get('plate') || '43A-112.22').trim();
-    const deviceCode =
-      String(incomingForm.get('deviceCode') || request.nextUrl.searchParams.get('deviceCode') || 'PI-001').trim();
+    const plate = String(
+      incomingForm.get('plate') ||
+        request.nextUrl.searchParams.get('plate') ||
+        AiLiveStateManager.getVehiclePlate() ||
+        ''
+    ).trim();
+    const deviceCode = String(
+      incomingForm.get('deviceCode') || request.nextUrl.searchParams.get('deviceCode') || ''
+    ).trim();
     const sessionId =
       String(incomingForm.get('sessionId') || request.nextUrl.searchParams.get('sessionId') || 'backend-proxy').trim();
 
@@ -62,6 +71,8 @@ export async function POST(request: NextRequest) {
       clearTimeout(timer);
     }
   } catch (error: any) {
+    const authErr = RoleGuard.toErrorResponse(error);
+    if (authErr) return authErr;
     const isTimeout = error?.name === 'AbortError';
     return ApiResponse.error(
       isTimeout

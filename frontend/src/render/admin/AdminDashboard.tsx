@@ -15,11 +15,11 @@ import {
     getReceivableAmountForInvoice,
     PLATFORM_SYNC_EVENT,
     EXPIRING_SOON_DAYS,
-} from './AdminBillingManagement';
+} from './adminBillingShared';
 import type {
     BillingInvoice,
     TenantLifecycleStatus,
-} from './AdminBillingManagement';
+} from './adminBillingShared';
 import { vi } from '../../locales/vi';
 import { en } from '../../locales/en';
 import coreAdminService from '../../api/coreAdminService';

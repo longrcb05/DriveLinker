@@ -8,6 +8,7 @@ import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useLanguage } from '../context/languageStore';
+import { getErrorMessage } from '../utils/errorUtils';
 import contractService from '../api/contractService';
 import customerService from '../api/customerService';
 import priceService from '../api/priceService';
@@ -144,28 +145,109 @@ const readActiveTenantId = (): string =>
     sessionStorage.getItem('tenantId') ||
     'COMPANY_A';
 
+interface RawStoredVehicle {
+    id?: string | number;
+    tenantId?: string;
+    plate?: string;
+    carPlate?: string;
+    licensePlate?: string;
+    model?: string;
+    name?: string;
+    vehicleName?: string;
+    price?: number | string;
+    dailyRate?: number | string;
+    status?: string;
+}
+
+interface StoredContractLike {
+    id?: string | number;
+    backendId?: number;
+    tenantId?: string;
+    type?: string;
+    status?: string;
+    date?: string;
+    carPlate?: string;
+    partnerName?: string;
+    partnerPhone?: string;
+    cccdNumber?: string;
+    hasInvoice?: boolean;
+    requireInvoice?: boolean;
+    taxCode?: string;
+    companyName?: string;
+    companyAddress?: string;
+    price?: number | string;
+    rentPrice?: string | number;
+    value?: string;
+    depositAmount?: string | number;
+    rentStartDate?: string;
+    rentEndDate?: string;
+    signature?: string | null;
+    vehicle?: { plate?: string; price?: number | string };
+    partyA?: Partial<ContractFormData> & {
+        name?: string;
+        address?: string;
+        phone?: string;
+        representative?: string;
+        role?: string;
+    };
+    partyB?: {
+        name?: string;
+        phone?: string;
+        address?: string;
+        cccd?: string;
+        cccdDate?: string;
+        cccdPlace?: string;
+        licenseNumber?: string;
+        guarantorName?: string;
+        guarantorPhone?: string;
+        guarantorRelation?: string;
+    };
+    contractData?: Partial<ContractFormData> & { signatureData?: string | null };
+    [key: string]: unknown;
+}
+
+interface StoredDraftItem {
+    id: string;
+    tenantId?: string;
+    formData?: Partial<ContractFormData>;
+    signatureData?: string | null;
+    lastModified?: string;
+}
+
+interface RawCustomerApiItem {
+    id: number;
+    phone?: string;
+    idCardNumber?: string;
+}
+
+interface RawVehicleApiItem {
+    id: number;
+    licensePlate?: string;
+    plate?: string;
+}
+
 const readAllVehiclesForTenant = (currentTenantId: string): VehicleOption[] => {
     try {
-        let sourceList: any[] = [];
+        let sourceList: RawStoredVehicle[] = [];
         const globalRaw = localStorage.getItem('sys_vehicles');
         if (globalRaw) {
-            const parsedGlobal = JSON.parse(globalRaw);
+            const parsedGlobal: unknown = JSON.parse(globalRaw);
             if (Array.isArray(parsedGlobal)) {
-                sourceList = parsedGlobal.filter(
-                    (v: any) => String(v?.tenantId || '') === currentTenantId
+                sourceList = (parsedGlobal as RawStoredVehicle[]).filter(
+                    (v) => String(v?.tenantId || '') === currentTenantId
                 );
             }
         }
         const storageKey = `sys_vehicles_${currentTenantId}`;
         const storedRaw = localStorage.getItem(storageKey);
         if (storedRaw) {
-            const parsed = JSON.parse(storedRaw);
+            const parsed: unknown = JSON.parse(storedRaw);
             if (Array.isArray(parsed)) {
-                const tenantSpecific = parsed.filter(
-                    (v: any) => !v?.tenantId || String(v.tenantId) === currentTenantId
+                const tenantSpecific = (parsed as RawStoredVehicle[]).filter(
+                    (v) => !v?.tenantId || String(v.tenantId) === currentTenantId
                 );
-                tenantSpecific.forEach((tv: any) => {
-                    const idx = sourceList.findIndex((sv: any) => sv.plate === tv.plate);
+                tenantSpecific.forEach((tv) => {
+                    const idx = sourceList.findIndex((sv) => sv.plate === tv.plate);
                     if (idx >= 0) {
                         sourceList[idx] = tv;
                     } else {
@@ -175,8 +257,8 @@ const readAllVehiclesForTenant = (currentTenantId: string): VehicleOption[] => {
             }
         }
 
-        return sourceList.map((v: any, idx: number) => ({
-            id: v.id || `${currentTenantId}-VEH-${idx}`,
+        return sourceList.map((v, idx: number) => ({
+            id: String(v.id || `${currentTenantId}-VEH-${idx}`),
             plate: formatCarPlate(String(v.plate || v.carPlate || v.licensePlate || `XE-${idx + 1}`).trim()),
             model: v.model || v.name || v.vehicleName || '',
             dailyRate: Number(v.price || v.dailyRate || 0),
@@ -196,9 +278,9 @@ const readTenantVehicles = (currentTenantId: string): VehicleOption[] => {
         try {
             const contractsRaw = localStorage.getItem('sys_e_contracts');
             if (contractsRaw) {
-                const contracts = JSON.parse(contractsRaw);
+                const contracts: unknown = JSON.parse(contractsRaw);
                 if (Array.isArray(contracts)) {
-                    contracts.forEach((c: any) => {
+                    (contracts as StoredContractLike[]).forEach((c) => {
                         if (c.status === 'ACTIVE' && (!c.tenantId || c.tenantId === currentTenantId)) {
                             const plate = formatCarPlate(String(c.carPlate || c.contractData?.carPlate || '').trim());
                             if (plate) activeContractPlates.add(plate);
@@ -350,7 +432,7 @@ export default function CreateContract() {
     const routeState = (location.state as {
         draftId?: string;
         editContractId?: string;
-        editContract?: any;
+        editContract?: StoredContractLike;
         returnTo?: string;
     } | null) || null;
     const draftId = routeState?.draftId;
@@ -434,7 +516,7 @@ export default function CreateContract() {
     const hasUserEditedRef = useRef(false);
     const isFinalizedRef = useRef(false);
     const originalEditPlateRef = useRef<string>('');
-    const editingContractMetaRef = useRef<any>(null);
+    const editingContractMetaRef = useRef<StoredContractLike | null>(null);
 
     const todayDateStr = useMemo(() => new Date().toISOString().split('T')[0], []);
 
@@ -493,118 +575,124 @@ export default function CreateContract() {
     // Khôi phục toàn bộ thông tin khi Admin / Manage bấm "Sửa" hợp đồng chính thức
     useEffect(() => {
         if (!editContractId || !canEditOfficialContract) return;
-        try {
-            const storedContracts = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
-            const foundInStorage = Array.isArray(storedContracts)
-                ? storedContracts.find((item: any) => String(item.id) === String(editContractId))
-                : null;
-            const target = foundInStorage || editContractSnapshot;
-            if (!target) return;
+        const timer = window.setTimeout(() => {
+            try {
+                const storedContracts: unknown = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
+                const foundInStorage = Array.isArray(storedContracts)
+                    ? (storedContracts as StoredContractLike[]).find((item) => String(item.id) === String(editContractId))
+                    : null;
+                const target = foundInStorage || editContractSnapshot;
+                if (!target) return;
 
-            editingContractMetaRef.current = target;
-            const cd = target.contractData || {};
-            const pA = target.partyA || {};
-            const pB = target.partyB || {};
-            const resolvedPlate = formatCarPlate(
-                String(cd.carPlate || target.carPlate || target.vehicle?.plate || '')
-            );
-            originalEditPlateRef.current = resolvedPlate;
+                editingContractMetaRef.current = target;
+                const cd = target.contractData || {};
+                const pA = target.partyA || {};
+                const pB = target.partyB || {};
+                const resolvedPlate = formatCarPlate(
+                    String(cd.carPlate || target.carPlate || target.vehicle?.plate || '')
+                );
+                originalEditPlateRef.current = resolvedPlate;
 
-            const rawRentPrice =
-                cd.rentPrice ?? target.rentPrice ?? target.price ?? target.vehicle?.price ?? target.value ?? '';
-            const cleanRentPrice = sanitizeDigits(String(rawRentPrice), 12);
-            const rawDeposit = cd.depositAmount ?? target.depositAmount ?? '';
-            const cleanDeposit = sanitizeDigits(String(rawDeposit), 12);
+                const rawRentPrice =
+                    cd.rentPrice ?? target.rentPrice ?? target.price ?? target.vehicle?.price ?? target.value ?? '';
+                const cleanRentPrice = sanitizeDigits(String(rawRentPrice), 12);
+                const rawDeposit = cd.depositAmount ?? target.depositAmount ?? '';
+                const cleanDeposit = sanitizeDigits(String(rawDeposit), 12);
 
-            setFormData((prev) => ({
-                ...prev,
-                id: String(target.id || editContractId),
-                partyAName: cd.partyAName || pA.partyAName || pA.name || prev.partyAName,
-                partyAAddress: cd.partyAAddress || pA.partyAAddress || pA.address || prev.partyAAddress,
-                partyAPhone: sanitizeDigits(
-                    String(cd.partyAPhone || pA.partyAPhone || pA.phone || prev.partyAPhone),
-                    10
-                ),
-                partyARepresentative:
-                    cd.partyARepresentative || pA.partyARepresentative || pA.representative || prev.partyARepresentative,
-                partyARole: cd.partyARole || pA.partyARole || pA.role || prev.partyARole,
+                setFormData((prev) => ({
+                    ...prev,
+                    id: String(target.id || editContractId),
+                    partyAName: cd.partyAName || pA.partyAName || pA.name || prev.partyAName,
+                    partyAAddress: cd.partyAAddress || pA.partyAAddress || pA.address || prev.partyAAddress,
+                    partyAPhone: sanitizeDigits(
+                        String(cd.partyAPhone || pA.partyAPhone || pA.phone || prev.partyAPhone),
+                        10
+                    ),
+                    partyARepresentative:
+                        cd.partyARepresentative || pA.partyARepresentative || pA.representative || prev.partyARepresentative,
+                    partyARole: cd.partyARole || pA.partyARole || pA.role || prev.partyARole,
 
-                renterName: cd.renterName || target.partnerName || pB.name || '',
-                renterPhone: sanitizeDigits(
-                    String(cd.renterPhone || target.partnerPhone || pB.phone || ''),
-                    10
-                ),
-                renterAddress: cd.renterAddress || pB.address || '',
+                    renterName: cd.renterName || target.partnerName || pB.name || '',
+                    renterPhone: sanitizeDigits(
+                        String(cd.renterPhone || target.partnerPhone || pB.phone || ''),
+                        10
+                    ),
+                    renterAddress: cd.renterAddress || pB.address || '',
 
-                carPlate: resolvedPlate,
-                rentStartDate: toDateTimeLocalInput(cd.rentStartDate || target.rentStartDate),
-                rentEndDate: toDateTimeLocalInput(cd.rentEndDate || target.rentEndDate),
-                rentPrice: cleanRentPrice,
-                depositAmount: cleanDeposit,
+                    carPlate: resolvedPlate,
+                    rentStartDate: toDateTimeLocalInput(cd.rentStartDate || target.rentStartDate),
+                    rentEndDate: toDateTimeLocalInput(cd.rentEndDate || target.rentEndDate),
+                    rentPrice: cleanRentPrice,
+                    depositAmount: cleanDeposit,
 
-                cccdNumber: sanitizeDigits(
-                    String(cd.cccdNumber || target.cccdNumber || pB.cccd || ''),
-                    12
-                ),
-                cccdDate: toDateInput(cd.cccdDate || pB.cccdDate),
-                cccdPlace: cd.cccdPlace || pB.cccdPlace || '',
-                licenseNumber: cd.licenseNumber || pB.licenseNumber || '',
+                    cccdNumber: sanitizeDigits(
+                        String(cd.cccdNumber || target.cccdNumber || pB.cccd || ''),
+                        12
+                    ),
+                    cccdDate: toDateInput(cd.cccdDate || pB.cccdDate),
+                    cccdPlace: cd.cccdPlace || pB.cccdPlace || '',
+                    licenseNumber: cd.licenseNumber || pB.licenseNumber || '',
 
-                guarantorName: cd.guarantorName || pB.guarantorName || '',
-                guarantorPhone: sanitizeDigits(
-                    String(cd.guarantorPhone || pB.guarantorPhone || ''),
-                    10
-                ),
-                guarantorRelation: cd.guarantorRelation || pB.guarantorRelation || '',
+                    guarantorName: cd.guarantorName || pB.guarantorName || '',
+                    guarantorPhone: sanitizeDigits(
+                        String(cd.guarantorPhone || pB.guarantorPhone || ''),
+                        10
+                    ),
+                    guarantorRelation: cd.guarantorRelation || pB.guarantorRelation || '',
 
-                requireInvoice: Boolean(cd.requireInvoice ?? target.hasInvoice ?? target.requireInvoice),
-                taxCode: sanitizeDigits(String(cd.taxCode || target.taxCode || ''), 13),
-                companyName: cd.companyName || target.companyName || '',
-                companyAddress: cd.companyAddress || target.companyAddress || ''
-            }));
+                    requireInvoice: Boolean(cd.requireInvoice ?? target.hasInvoice ?? target.requireInvoice),
+                    taxCode: sanitizeDigits(String(cd.taxCode || target.taxCode || ''), 13),
+                    companyName: cd.companyName || target.companyName || '',
+                    companyAddress: cd.companyAddress || target.companyAddress || ''
+                }));
 
-            setSignatureData(target.signature || cd.signatureData || null);
+                setSignatureData(target.signature || cd.signatureData || null);
 
-            // Bổ sung xe hiện tại của hợp đồng vào danh sách chọn ngay lập tức
-            const activeId = readActiveTenantId();
-            const avail = readTenantVehicles(activeId);
-            const allV = readAllVehiclesForTenant(activeId);
-            const ownVehicle = allV.find((v) => formatCarPlate(v.plate) === resolvedPlate);
-            if (ownVehicle) {
-                setStandardVehiclePrice(ownVehicle.dailyRate || 0);
-                if (!avail.some((v) => formatCarPlate(v.plate) === resolvedPlate)) {
-                    setAvailableVehicles([ownVehicle, ...avail]);
+                // Bổ sung xe hiện tại của hợp đồng vào danh sách chọn ngay lập tức
+                const activeId = readActiveTenantId();
+                const avail = readTenantVehicles(activeId);
+                const allV = readAllVehiclesForTenant(activeId);
+                const ownVehicle = allV.find((v) => formatCarPlate(v.plate) === resolvedPlate);
+                if (ownVehicle) {
+                    setStandardVehiclePrice(ownVehicle.dailyRate || 0);
+                    if (!avail.some((v) => formatCarPlate(v.plate) === resolvedPlate)) {
+                        setAvailableVehicles([ownVehicle, ...avail]);
+                    }
                 }
+            } catch (err) {
+                console.error('Lỗi khôi phục dữ liệu hợp đồng để chỉnh sửa:', err);
             }
-        } catch (err) {
-            console.error('Lỗi khôi phục dữ liệu hợp đồng để chỉnh sửa:', err);
-        }
+        }, 0);
+        return () => window.clearTimeout(timer);
     }, [editContractId, editContractSnapshot, canEditOfficialContract]);
 
     // Khôi phục bản nháp nếu có
     useEffect(() => {
         if (!draftId) return;
-        try {
-            const drafts = JSON.parse(localStorage.getItem(draftKey) || '[]');
-            const draft = drafts.find((item: any) => item.id === draftId);
-            if (draft && draft.formData) {
-                const restored = draft.formData;
-                setFormData((prev) => ({
-                    ...prev,
-                    ...restored,
-                    carPlate: restored.carPlate ? formatCarPlate(restored.carPlate) : '',
-                    partyAPhone: sanitizeDigits(restored.partyAPhone || prev.partyAPhone, 10),
-                    renterPhone: sanitizeDigits(restored.renterPhone || '', 10),
-                    guarantorPhone: sanitizeDigits(restored.guarantorPhone || '', 10),
-                    cccdNumber: sanitizeDigits(restored.cccdNumber || '', 12),
-                    taxCode: sanitizeDigits(restored.taxCode || '', 13)
-                }));
-                setSignatureData(draft.signatureData || null);
-                setSaveStatus('SAVED');
+        const timer = window.setTimeout(() => {
+            try {
+                const drafts: StoredDraftItem[] = JSON.parse(localStorage.getItem(draftKey) || '[]');
+                const draft = drafts.find((item) => item.id === draftId);
+                if (draft && draft.formData) {
+                    const restored = draft.formData;
+                    setFormData((prev) => ({
+                        ...prev,
+                        ...restored,
+                        carPlate: restored.carPlate ? formatCarPlate(restored.carPlate) : '',
+                        partyAPhone: sanitizeDigits(restored.partyAPhone || prev.partyAPhone, 10),
+                        renterPhone: sanitizeDigits(restored.renterPhone || '', 10),
+                        guarantorPhone: sanitizeDigits(restored.guarantorPhone || '', 10),
+                        cccdNumber: sanitizeDigits(restored.cccdNumber || '', 12),
+                        taxCode: sanitizeDigits(restored.taxCode || '', 13)
+                    }));
+                    setSignatureData(draft.signatureData || null);
+                    setSaveStatus('SAVED');
+                }
+            } catch (err) {
+                console.error('Lỗi khôi phục bản nháp:', err);
             }
-        } catch (err) {
-            console.error('Lỗi khôi phục bản nháp:', err);
-        }
+        }, 0);
+        return () => window.clearTimeout(timer);
     }, [draftId]);
 
     useEffect(() => {
@@ -615,8 +703,8 @@ export default function CreateContract() {
         if (isSuccess || isEditMode) return;
         const currentData = formRef.current;
         try {
-            const drafts = JSON.parse(localStorage.getItem(draftKey) || '[]');
-            const draftPayload = {
+            const drafts: StoredDraftItem[] = JSON.parse(localStorage.getItem(draftKey) || '[]');
+            const draftPayload: StoredDraftItem = {
                 id: currentData.id,
                 tenantId,
                 formData: currentData,
@@ -624,7 +712,7 @@ export default function CreateContract() {
                 lastModified: new Date().toISOString()
             };
 
-            const index = drafts.findIndex((item: any) => item.id === currentData.id);
+            const index = drafts.findIndex((item) => item.id === currentData.id);
             if (index >= 0) {
                 drafts[index] = draftPayload;
             } else {
@@ -1054,9 +1142,9 @@ export default function CreateContract() {
         try {
             const rawContracts = localStorage.getItem('sys_e_contracts');
             if (rawContracts) {
-                const contracts = JSON.parse(rawContracts);
+                const contracts: unknown = JSON.parse(rawContracts);
                 if (Array.isArray(contracts)) {
-                    const conflictContract = contracts.find((c: any) => {
+                    const conflictContract = (contracts as StoredContractLike[]).find((c) => {
                         const plate = formatCarPlate(String(c.carPlate || c.contractData?.carPlate || '').trim());
                         return c.status === 'ACTIVE' && plate === cleanPlate && String(c.id) !== String(formData.id);
                     });
@@ -1173,8 +1261,8 @@ export default function CreateContract() {
             }
 
             // Kiểm tra trùng hợp đồng hiệu lực
-            const currentContracts = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
-            const activeConflict = currentContracts.find((c: any) => {
+            const currentContracts: StoredContractLike[] = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
+            const activeConflict = currentContracts.find((c) => {
                 const plate = formatCarPlate(String(c.carPlate || c.contractData?.carPlate || '').trim());
                 return c.status === 'ACTIVE' && plate === cleanPlate && String(c.id) !== String(formData.id);
             });
@@ -1233,8 +1321,8 @@ export default function CreateContract() {
                                 const vList = vListRes?.data?.data || vListRes?.data || [];
                                 const normalizedTargetPlate = cleanPlate.replace(/\./g, '').toUpperCase();
                                 const matchedV = Array.isArray(vList)
-                                    ? vList.find(
-                                          (v: any) =>
+                                    ? (vList as RawVehicleApiItem[]).find(
+                                          (v) =>
                                               (v.licensePlate || v.plate || '').replace(/\./g, '').toUpperCase() ===
                                               normalizedTargetPlate
                                       )
@@ -1253,14 +1341,15 @@ export default function CreateContract() {
                                 depositAmount: Number(formData.depositAmount) || 0,
                                 notes: `Cập nhật hợp đồng thuê xe ${cleanPlate || 'tự lái'} - Khách: ${formData.renterName}`,
                             });
-                        } catch (editErr: any) {
+                        } catch (editErr: unknown) {
                             setIsSaving(false);
                             return failValidation(
-                                editErr?.response?.data?.message ||
-                                    editErr?.message ||
-                                    (language === 'vi'
+                                getErrorMessage(
+                                    editErr,
+                                    language === 'vi'
                                         ? 'Không thể cập nhật hợp đồng lên máy chủ. Vui lòng thử lại.'
-                                        : 'Failed to update contract on Backend server.')
+                                        : 'Failed to update contract on Backend server.'
+                                )
                             );
                         }
                     }
@@ -1297,7 +1386,7 @@ export default function CreateContract() {
                 };
 
                 const idx = currentContracts.findIndex(
-                    (c: any) => String(c.id) === String(editContractId)
+                    (c) => String(c.id) === String(editContractId)
                 );
                 if (idx >= 0) {
                     currentContracts[idx] = updatedContract;
@@ -1365,7 +1454,7 @@ export default function CreateContract() {
                     const custRes = await customerService.getAll();
                     const custList = custRes?.data || custRes || [];
                     const foundCust = Array.isArray(custList)
-                        ? custList.find((c: any) => c.phone === cleanPhone || (cleanCccd && c.idCardNumber === cleanCccd))
+                        ? (custList as RawCustomerApiItem[]).find((c) => c.phone === cleanPhone || (cleanCccd && c.idCardNumber === cleanCccd))
                         : null;
                     if (foundCust) {
                         resolvedCustomerId = foundCust.id;
@@ -1386,7 +1475,7 @@ export default function CreateContract() {
                     const vListRes = await axiosClient.get('/vehicles');
                     const vList = vListRes?.data?.data || vListRes?.data || [];
                     const matchedV = Array.isArray(vList)
-                        ? vList.find((v: any) => (v.licensePlate || v.plate || '').replace(/\./g, '').toUpperCase() === normalizedTargetPlate)
+                        ? (vList as RawVehicleApiItem[]).find((v) => (v.licensePlate || v.plate || '').replace(/\./g, '').toUpperCase() === normalizedTargetPlate)
                         : null;
                     if (matchedV) {
                         resolvedVehicleId = matchedV.id;
@@ -1418,14 +1507,15 @@ export default function CreateContract() {
                     } catch (activateErr) {
                         console.warn('Hợp đồng đã tạo (DRAFT) trên Backend, chờ kích hoạt/bàn giao:', activateErr);
                     }
-                } catch (beErr: any) {
+                } catch (beErr: unknown) {
                     setIsSaving(false);
                     return failValidation(
-                        beErr?.response?.data?.message ||
-                            beErr?.message ||
-                            (language === 'vi'
+                        getErrorMessage(
+                            beErr,
+                            language === 'vi'
                                 ? 'Không thể tạo hợp đồng trên Backend. Vui lòng kiểm tra dữ liệu và thử lại.'
-                                : 'Failed to create contract on Backend server.')
+                                : 'Failed to create contract on Backend server.'
+                        )
                     );
                 }
             }
@@ -1495,8 +1585,8 @@ export default function CreateContract() {
                             createdAt: prData?.createdAt || new Date().toISOString()
                         });
                         localStorage.setItem('sys_price_requests', JSON.stringify(existingPriceReqs));
-                    } catch (prErr: any) {
-                        const prMsg = prErr?.response?.data?.message || prErr?.message || 'Không thể gửi yêu cầu duyệt giá lên máy chủ.';
+                    } catch (prErr: unknown) {
+                        const prMsg = getErrorMessage(prErr, 'Không thể gửi yêu cầu duyệt giá lên máy chủ.');
                         console.error('Lỗi gửi duyệt giá lên backend:', prErr);
                         newContract.hasPendingRequest = false;
                         existingContracts[0] = newContract;
@@ -1541,10 +1631,10 @@ export default function CreateContract() {
                 }
             }
 
-            const drafts = JSON.parse(localStorage.getItem(draftKey) || '[]');
+            const drafts: StoredDraftItem[] = JSON.parse(localStorage.getItem(draftKey) || '[]');
             localStorage.setItem(
                 draftKey,
-                JSON.stringify(drafts.filter((item: any) => item.id !== formData.id))
+                JSON.stringify(drafts.filter((item) => item.id !== formData.id))
             );
 
             window.dispatchEvent(new Event('storage'));

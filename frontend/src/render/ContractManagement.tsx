@@ -14,6 +14,254 @@ import priceService from '../api/priceService';
 import { hasRealTenantToken } from '../api/axiosClient';
 import { printContractElement } from '../utils/contractPrint';
 import LegalContractDocument from '../components/LegalContractDocument';
+import { getErrorMessage } from '../utils/errorUtils';
+
+interface ContractPartyA {
+  name?: string;
+  partyAName?: string;
+  address?: string;
+  partyAAddress?: string;
+  phone?: string;
+  partyAPhone?: string;
+  role?: string;
+  partyARole?: string;
+  representative?: string;
+  partyARepresentative?: string;
+}
+
+interface ContractPartyB {
+  name?: string;
+  phone?: string;
+  address?: string;
+  cccd?: string;
+  cccdDate?: string;
+  cccdPlace?: string;
+  licenseNumber?: string;
+  guarantorName?: string;
+  guarantorRelation?: string;
+  guarantorPhone?: string;
+}
+
+interface ContractFormSnapshot {
+  carPlate?: string;
+  partyAName?: string;
+  partyAAddress?: string;
+  partyAPhone?: string;
+  partyARole?: string;
+  partyARepresentative?: string;
+  renterName?: string;
+  renterPhone?: string;
+  renterAddress?: string;
+  cccdNumber?: string;
+  cccdDate?: string;
+  cccdPlace?: string;
+  licenseNumber?: string;
+  guarantorName?: string;
+  guarantorRelation?: string;
+  guarantorPhone?: string;
+  rentStartDate?: string;
+  rentEndDate?: string;
+  rentPrice?: string | number;
+  depositAmount?: string | number;
+  requireInvoice?: boolean;
+  taxCode?: string;
+  companyName?: string;
+  companyAddress?: string;
+  signatureData?: string | null;
+}
+
+interface StoredContractRecord {
+  id: string;
+  contractCode?: string;
+  backendId?: number;
+  tenantId?: string;
+  partnerName?: string;
+  partnerPhone?: string;
+  carPlate?: string;
+  type?: string;
+  status?: string;
+  recallStatus?: string;
+  hasPendingRequest?: boolean;
+  totalRentalAmount?: number;
+  price?: number;
+  rentPrice?: string | number;
+  depositAmount?: number | string;
+  rentalDays?: number;
+  notes?: string;
+  value?: string;
+  rentStartDate?: string;
+  rentEndDate?: string;
+  date?: string;
+  cccdNumber?: string;
+  hasInvoice?: boolean;
+  requireInvoice?: boolean;
+  taxCode?: string;
+  companyName?: string;
+  companyAddress?: string;
+  signature?: string | null;
+  vehicleModel?: string;
+  partyA?: ContractPartyA;
+  partyB?: ContractPartyB;
+  contractData?: ContractFormSnapshot;
+  vehicle?: { licensePlate?: string; plate?: string; model?: string; price?: number | string };
+  customer?: { fullName?: string; phone?: string };
+  lastApprovalStatus?: string;
+  lastApprovalNote?: string;
+  lastApprovedAt?: string;
+  [key: string]: unknown;
+}
+
+interface ContractDraftRecord extends StoredContractRecord {
+  lastModified?: string;
+  formData?: ContractFormSnapshot;
+}
+
+interface RawBackendContract {
+  id: number;
+  customerName?: string;
+  customerPhone?: string;
+  licensePlate?: string;
+  status?: string;
+  recallStatus?: string;
+  hasPendingPriceRequest?: boolean;
+  price?: number;
+  depositAmount?: number;
+  notes?: string;
+  startTime?: string;
+  endTime?: string;
+  createdAt?: string;
+  vehicle?: { licensePlate?: string; plate?: string; model?: string; price?: number | string };
+  customer?: { fullName?: string; phone?: string };
+}
+
+function ContractPrintDocument({ contract }: { contract: StoredContractRecord }) {
+  const activeTenantName =
+    localStorage.getItem('tenantName') || 'Công ty TNHH Vận tải & Cho thuê xe';
+  const plate =
+    contract.carPlate ||
+    contract.vehicle?.plate ||
+    contract.contractData?.carPlate ||
+    '';
+  const rawPartyAName =
+    contract.partyA?.name ||
+    contract.partyA?.partyAName ||
+    contract.contractData?.partyAName ||
+    activeTenantName;
+  const partyAName = /drivelinker/i.test(rawPartyAName) ? activeTenantName : rawPartyAName;
+  const partyAAddress =
+    contract.partyA?.address ||
+    contract.partyA?.partyAAddress ||
+    contract.contractData?.partyAAddress ||
+    '120 Hoàng Minh Thảo, Phường Hòa Khánh, TP Đà Nẵng';
+  const partyAPhone =
+    contract.partyA?.phone ||
+    contract.partyA?.partyAPhone ||
+    contract.contractData?.partyAPhone ||
+    '0977737475';
+  const partyARole =
+    contract.partyA?.role ||
+    contract.partyA?.partyARole ||
+    contract.contractData?.partyARole ||
+    'Giám đốc';
+  const rawRepresentative =
+    contract.partyA?.representative ||
+    contract.partyA?.partyARepresentative ||
+    contract.contractData?.partyARepresentative ||
+    'Đại diện doanh nghiệp';
+  const partyARepresentative = /drivelinker/i.test(rawRepresentative)
+    ? 'Đại diện doanh nghiệp'
+    : rawRepresentative;
+
+  const renterName =
+    contract.partnerName ||
+    contract.partyB?.name ||
+    contract.contractData?.renterName ||
+    '';
+  const renterPhone =
+    contract.partnerPhone ||
+    contract.partyB?.phone ||
+    contract.contractData?.renterPhone ||
+    '';
+  const renterAddress =
+    contract.partyB?.address ||
+    contract.contractData?.renterAddress ||
+    '';
+  const renterCccd =
+    contract.partyB?.cccd ||
+    contract.cccdNumber ||
+    contract.contractData?.cccdNumber ||
+    '';
+  const renterCccdDate =
+    contract.partyB?.cccdDate || contract.contractData?.cccdDate || '';
+  const renterCccdPlace =
+    contract.partyB?.cccdPlace || contract.contractData?.cccdPlace || '';
+  const renterLicense =
+    contract.partyB?.licenseNumber || contract.contractData?.licenseNumber || '';
+  const guarantorName =
+    contract.partyB?.guarantorName || contract.contractData?.guarantorName || '';
+  const guarantorRelation =
+    contract.partyB?.guarantorRelation || contract.contractData?.guarantorRelation || '';
+  const guarantorPhone =
+    contract.partyB?.guarantorPhone || contract.contractData?.guarantorPhone || '';
+
+  const rawRentPrice =
+    contract.price ||
+    contract.rentPrice ||
+    contract.contractData?.rentPrice ||
+    contract.vehicle?.price ||
+    contract.value ||
+    '';
+  const rawDeposit =
+    contract.depositAmount || contract.contractData?.depositAmount || '';
+
+  const hasInvoice = Boolean(
+    contract.hasInvoice ||
+      contract.requireInvoice ||
+      contract.contractData?.requireInvoice
+  );
+  const taxCode = contract.taxCode || contract.contractData?.taxCode || '';
+  const companyName = contract.companyName || contract.contractData?.companyName || '';
+  const companyAddress =
+    contract.companyAddress || contract.contractData?.companyAddress || '';
+  const signature = contract.signature || contract.contractData?.signatureData || null;
+
+  return (
+    <LegalContractDocument
+      data={{
+        contractCode: contract.id,
+        signedDateText: contract.date || undefined,
+        partyAName,
+        partyAAddress,
+        partyAPhone,
+        partyARepresentative,
+        partyARole,
+        renterName,
+        renterPhone,
+        renterAddress,
+        cccdNumber: renterCccd,
+        cccdDate: renterCccdDate,
+        cccdPlace: renterCccdPlace,
+        licenseNumber: renterLicense,
+        guarantorName,
+        guarantorRelation,
+        guarantorPhone,
+        carPlate: plate,
+        vehicleModel: contract.vehicle?.model || contract.vehicleModel || undefined,
+        rentStartDate: contract.rentStartDate || contract.contractData?.rentStartDate,
+        rentEndDate: contract.rentEndDate || contract.contractData?.rentEndDate,
+        rentalDays: contract.rentalDays || undefined,
+        rentPrice: rawRentPrice,
+        totalRental: contract.totalRentalAmount || undefined,
+        depositAmount: rawDeposit,
+        requireInvoice: hasInvoice,
+        companyName,
+        taxCode,
+        companyAddress,
+        signatureData: signature
+      }}
+    />
+  );
+}
 
 export default function ContractManagement() {
   const { t } = useLanguage();
@@ -24,19 +272,19 @@ export default function ContractManagement() {
   const isManager = isManagerRole(userRole);
 
   const [activeTab, setActiveTab] = useState<'OFFICIAL' | 'DRAFT'>('OFFICIAL');
-  const [contracts, setContracts] = useState<any[]>([]);
-  const [drafts, setDrafts] = useState<any[]>([]);
+  const [contracts, setContracts] = useState<StoredContractRecord[]>([]);
+  const [drafts, setDrafts] = useState<ContractDraftRecord[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
-  const [viewingContract, setViewingContract] = useState<any | null>(null);
+  const [viewingContract, setViewingContract] = useState<StoredContractRecord | null>(null);
   const [requestContractId, setRequestContractId] = useState<string | null>(null);
-  const [recallingContract, setRecallingContract] = useState<any | null>(null);
+  const [recallingContract, setRecallingContract] = useState<StoredContractRecord | null>(null);
 
   const loadData = useCallback(async () => {
     if (!localStorage.getItem('sys_price_requests')) {
       localStorage.setItem('sys_price_requests', JSON.stringify([]));
     }
 
-    let allContracts = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
+    let allContracts: StoredContractRecord[] = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
 
     // Đồng bộ từ Backend API nếu có token xác thực thực
     try {
@@ -44,17 +292,17 @@ export default function ContractManagement() {
         const beRes = await contractService.getAll();
         const beList = beRes?.data || beRes;
         if (Array.isArray(beList)) {
-          const prevById = new Map<string, any>();
+          const prevById = new Map<string, StoredContractRecord>();
           allContracts
-            .filter((c: any) => c.tenantId === tenantId)
-            .forEach((c: any) => {
+            .filter((c) => c.tenantId === tenantId)
+            .forEach((c) => {
               if (c.backendId) prevById.set(String(c.backendId), c);
               if (c.id) prevById.set(String(c.id), c);
             });
 
-          const syncedForTenant = beList.map((bc: any) => {
+          const syncedForTenant: StoredContractRecord[] = (beList as RawBackendContract[]).map((bc) => {
             const cId = `HD-${bc.id}`;
-            const cur = prevById.get(String(bc.id)) || prevById.get(cId) || {};
+            const cur: Partial<StoredContractRecord> = prevById.get(String(bc.id)) || prevById.get(cId) || {};
             const normalizedRecall = bc.recallStatus || 'NONE';
             return {
               ...cur,
@@ -83,7 +331,7 @@ export default function ContractManagement() {
           });
 
           allContracts = [
-            ...allContracts.filter((c: any) => c.tenantId !== tenantId),
+            ...allContracts.filter((c) => c.tenantId !== tenantId),
             ...syncedForTenant
           ];
           localStorage.setItem('sys_e_contracts', JSON.stringify(allContracts));
@@ -93,27 +341,34 @@ export default function ContractManagement() {
       console.warn('Backend contract sync fallback:', err);
     }
 
-    setContracts(allContracts.filter((c: any) => c.tenantId === tenantId).reverse());
+    setContracts(allContracts.filter((c) => c.tenantId === tenantId).reverse());
 
-    const legacyDrafts = JSON.parse(localStorage.getItem(`sys_contract_drafts_${tenantId}`) || '[]');
-    const standardDrafts = JSON.parse(localStorage.getItem('sys_contract_drafts') || '[]');
-    const draftMap = new Map();
-    [...legacyDrafts, ...standardDrafts].forEach((d: any) => {
+    const legacyDrafts: ContractDraftRecord[] = JSON.parse(localStorage.getItem(`sys_contract_drafts_${tenantId}`) || '[]');
+    const standardDrafts: ContractDraftRecord[] = JSON.parse(localStorage.getItem('sys_contract_drafts') || '[]');
+    const draftMap = new Map<string, ContractDraftRecord>();
+    [...legacyDrafts, ...standardDrafts].forEach((d) => {
       if (d && d.id) draftMap.set(d.id, d);
     });
     const merged = Array.from(draftMap.values());
     localStorage.setItem('sys_contract_drafts', JSON.stringify(merged));
-    setDrafts(merged.filter((d: any) => d.tenantId === tenantId).reverse());
+    setDrafts(merged.filter((d) => d.tenantId === tenantId).reverse());
   }, [tenantId]);
 
   useEffect(() => {
-    loadData();
-    const handleStorageChange = () => loadData();
+    const initialTimer = window.setTimeout(() => {
+      void loadData();
+    }, 0);
+    const handleStorageChange = () => {
+      void loadData();
+    };
     window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.removeEventListener('storage', handleStorageChange);
+    };
   }, [loadData]);
 
-  const calculateContractExpiry = useCallback((contract: any) => {
+  const calculateContractExpiry = useCallback((contract: StoredContractRecord) => {
     if (
       contract.status === 'COMPLETED' ||
       contract.recallStatus === 'COMPLETED' ||
@@ -225,8 +480,8 @@ export default function ContractManagement() {
   const handleSubmitPriceRequest = async (reason: string, proposedPrice?: number) => {
     if (!requestContractId) return;
 
-    const allContracts = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
-    const targetContract = allContracts.find((c: any) => c.id === requestContractId);
+    const allContracts: StoredContractRecord[] = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
+    const targetContract = allContracts.find((c) => c.id === requestContractId);
     const currentNumPrice = Number(
       String(
         targetContract?.value ||
@@ -276,8 +531,8 @@ export default function ContractManagement() {
         if (saved?.id) {
           createdBackendReqId = String(saved.id);
         }
-      } catch (prErr: any) {
-        alert(prErr?.response?.data?.message || prErr?.message || 'Không thể gửi yêu cầu đổi giá lên máy chủ.');
+      } catch (prErr: unknown) {
+        alert(getErrorMessage(prErr, 'Không thể gửi yêu cầu đổi giá lên máy chủ.'));
         return;
       }
     }
@@ -286,7 +541,7 @@ export default function ContractManagement() {
     const requests = JSON.parse(localStorage.getItem('sys_price_requests') || '[]');
     localStorage.setItem('sys_price_requests', JSON.stringify([finalRequest, ...requests]));
 
-    const updatedContracts = allContracts.map((c: any) =>
+    const updatedContracts = allContracts.map((c) =>
       c.id === requestContractId ? { ...c, hasPendingRequest: true } : c
     );
     localStorage.setItem('sys_e_contracts', JSON.stringify(updatedContracts));
@@ -299,7 +554,7 @@ export default function ContractManagement() {
 
   const handleDeleteDraft = (id: string) => {
     if (window.confirm(t('contracts.confirmDeleteDraft'))) {
-      const allStoredDrafts: any[] = JSON.parse(localStorage.getItem('sys_contract_drafts') || '[]');
+      const allStoredDrafts: ContractDraftRecord[] = JSON.parse(localStorage.getItem('sys_contract_drafts') || '[]');
       const remainingAll = allStoredDrafts.filter(
         (d) => !(String(d.id) === String(id) && (!d.tenantId || d.tenantId === tenantId))
       );
@@ -308,7 +563,7 @@ export default function ContractManagement() {
     }
   };
 
-  const handleActivateContract = async (contract: any) => {
+  const handleActivateContract = async (contract: StoredContractRecord) => {
     if (!contract?.backendId) return;
     try {
       if (contract.status === 'DRAFT') {
@@ -317,8 +572,8 @@ export default function ContractManagement() {
       await contractService.handover(contract.backendId);
       await loadData();
       alert(`Đã bàn giao xe và kích hoạt hợp đồng ${contract.id} sang ACTIVE.`);
-    } catch (err: any) {
-      alert(err?.response?.data?.message || err?.message || 'Không thể bàn giao kích hoạt hợp đồng.');
+    } catch (err: unknown) {
+      alert(getErrorMessage(err, 'Không thể bàn giao kích hoạt hợp đồng.'));
     }
   };
 
@@ -328,156 +583,28 @@ export default function ContractManagement() {
     [contracts]
   );
   const expectedRevenue = useMemo(() => {
-    return contracts.reduce((sum, c: any) => {
+    return contracts.reduce((sum, c) => {
       const val = Number(c.totalRentalAmount || c.price || c.rentPrice || 0);
       return sum + (isNaN(val) ? 0 : val);
     }, 0);
   }, [contracts]);
 
-  const filteredData = useMemo(() => {
-    const displayData = activeTab === 'OFFICIAL' ? contracts : drafts;
+  const filteredData = useMemo<StoredContractRecord[]>(() => {
+    const displayData: StoredContractRecord[] =
+      activeTab === 'OFFICIAL' ? contracts : drafts;
     if (!searchTerm.trim()) return displayData;
     const lowerSearch = searchTerm.toLowerCase();
     return displayData.filter(
-      (c: any) =>
+      (c) =>
         (c.partnerName || c.partyB?.name || '').toLowerCase().includes(lowerSearch) ||
         c.id?.toLowerCase().includes(lowerSearch)
     );
   }, [activeTab, contracts, drafts, searchTerm]);
 
-  const formatMoney = (amount: any) => {
+  const formatMoney = (amount: unknown) => {
     if (!amount) return '0 VNĐ';
     const num = Number(String(amount).replace(/[^0-9]/g, ''));
     return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(num);
-  };
-
-  const ContractPrintDocument = ({ contract }: { contract: any }) => {
-    const activeTenantName =
-      localStorage.getItem('tenantName') || 'Công ty TNHH Vận tải & Cho thuê xe';
-    const plate =
-      contract.carPlate ||
-      contract.vehicle?.plate ||
-      contract.contractData?.carPlate ||
-      '';
-    const rawPartyAName =
-      contract.partyA?.name ||
-      contract.partyA?.partyAName ||
-      contract.contractData?.partyAName ||
-      activeTenantName;
-    const partyAName = /drivelinker/i.test(rawPartyAName) ? activeTenantName : rawPartyAName;
-    const partyAAddress =
-      contract.partyA?.address ||
-      contract.partyA?.partyAAddress ||
-      contract.contractData?.partyAAddress ||
-      '120 Hoàng Minh Thảo, Phường Hòa Khánh, TP Đà Nẵng';
-    const partyAPhone =
-      contract.partyA?.phone ||
-      contract.partyA?.partyAPhone ||
-      contract.contractData?.partyAPhone ||
-      '0977737475';
-    const partyARole =
-      contract.partyA?.role ||
-      contract.partyA?.partyARole ||
-      contract.contractData?.partyARole ||
-      'Giám đốc';
-    const rawRepresentative =
-      contract.partyA?.representative ||
-      contract.partyA?.partyARepresentative ||
-      contract.contractData?.partyARepresentative ||
-      'Đại diện doanh nghiệp';
-    const partyARepresentative = /drivelinker/i.test(rawRepresentative)
-      ? 'Đại diện doanh nghiệp'
-      : rawRepresentative;
-
-    const renterName =
-      contract.partnerName ||
-      contract.partyB?.name ||
-      contract.contractData?.renterName ||
-      '';
-    const renterPhone =
-      contract.partnerPhone ||
-      contract.partyB?.phone ||
-      contract.contractData?.renterPhone ||
-      '';
-    const renterAddress =
-      contract.partyB?.address ||
-      contract.contractData?.renterAddress ||
-      '';
-    const renterCccd =
-      contract.partyB?.cccd ||
-      contract.cccdNumber ||
-      contract.contractData?.cccdNumber ||
-      '';
-    const renterCccdDate =
-      contract.partyB?.cccdDate || contract.contractData?.cccdDate || '';
-    const renterCccdPlace =
-      contract.partyB?.cccdPlace || contract.contractData?.cccdPlace || '';
-    const renterLicense =
-      contract.partyB?.licenseNumber || contract.contractData?.licenseNumber || '';
-    const guarantorName =
-      contract.partyB?.guarantorName || contract.contractData?.guarantorName || '';
-    const guarantorRelation =
-      contract.partyB?.guarantorRelation || contract.contractData?.guarantorRelation || '';
-    const guarantorPhone =
-      contract.partyB?.guarantorPhone || contract.contractData?.guarantorPhone || '';
-
-    const rawRentPrice =
-      contract.price ||
-      contract.rentPrice ||
-      contract.contractData?.rentPrice ||
-      contract.vehicle?.price ||
-      contract.value ||
-      '';
-    const rawDeposit =
-      contract.depositAmount || contract.contractData?.depositAmount || '';
-
-    const hasInvoice = Boolean(
-      contract.hasInvoice ||
-        contract.requireInvoice ||
-        contract.contractData?.requireInvoice
-    );
-    const taxCode = contract.taxCode || contract.contractData?.taxCode || '';
-    const companyName = contract.companyName || contract.contractData?.companyName || '';
-    const companyAddress =
-      contract.companyAddress || contract.contractData?.companyAddress || '';
-    const signature = contract.signature || contract.contractData?.signatureData || null;
-
-    return (
-      <LegalContractDocument
-        data={{
-          contractCode: contract.id,
-          signedDateText: contract.date || undefined,
-          partyAName,
-          partyAAddress,
-          partyAPhone,
-          partyARepresentative,
-          partyARole,
-          renterName,
-          renterPhone,
-          renterAddress,
-          cccdNumber: renterCccd,
-          cccdDate: renterCccdDate,
-          cccdPlace: renterCccdPlace,
-          licenseNumber: renterLicense,
-          guarantorName,
-          guarantorRelation,
-          guarantorPhone,
-          carPlate: plate,
-          vehicleModel: contract.vehicle?.model || contract.vehicleModel || undefined,
-          rentStartDate: contract.rentStartDate || contract.contractData?.rentStartDate,
-          rentEndDate: contract.rentEndDate || contract.contractData?.rentEndDate,
-          rentalDays: contract.rentalDays || undefined,
-          rentPrice: rawRentPrice,
-          totalRental: contract.totalRentalAmount || undefined,
-          depositAmount: rawDeposit,
-          requireInvoice: hasInvoice,
-          companyName,
-          taxCode,
-          companyAddress,
-          signatureData: signature
-        }}
-      />
-    );
   };
 
   return (

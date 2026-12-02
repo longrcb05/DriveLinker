@@ -9,13 +9,14 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Truck, Search, Plus, RefreshCw, AlertTriangle, CheckCircle2,
   Clock, Wrench, ShieldAlert, Edit3, Trash2, Eye, X, Phone,
-  ChevronRight, Car, Cpu, Radio, Camera, Calendar, Hash, MapPin
+  ChevronRight, Car, Cpu, Radio, Camera
 } from 'lucide-react';
 import { vehicleService, matchesPlate, type Vehicle, type VehicleStatus } from '../services/vehicleService';
 import { useLanguage } from '../context/languageStore';
 import coreAdminService from '../api/coreAdminService';
 import axiosClient, { hasRealCoreToken, hasRealTenantToken } from '../api/axiosClient';
 import { isManagerRole } from '../utils/roleUtils';
+import { getErrorMessage } from '../utils/errorUtils';
 
 interface AdminDevice {
   id: string;
@@ -34,8 +35,9 @@ const DEFAULT_ADMIN_DEVICES: AdminDevice[] = [
   { id: 'demo-4', imei: '123456789076899', serial: '1234567893788248', type: 'Camera', status: 'Tồn kho' }
 ];
 
-const normalizeAdminDevice = (d: any): AdminDevice => {
-  const rawType = String(d?.type ?? d?.deviceType ?? 'Camera');
+const normalizeAdminDevice = (rawInput: unknown): AdminDevice => {
+  const d = (rawInput && typeof rawInput === 'object' ? rawInput : {}) as Record<string, unknown>;
+  const rawType = String(d.type ?? d.deviceType ?? 'Camera');
   const normalizedType =
     rawType === 'AI Camera'
       ? 'Camera'
@@ -46,13 +48,13 @@ const normalizeAdminDevice = (d: any): AdminDevice => {
           : rawType;
 
   return {
-    id: String(d?.id ?? `dev-${Date.now()}`),
-    imei: String(d?.imei ?? ''),
-    serial: String(d?.serial ?? d?.serialNumber ?? d?.deviceCode ?? ''),
+    id: String(d.id ?? `dev-${Date.now()}`),
+    imei: String(d.imei ?? ''),
+    serial: String(d.serial ?? d.serialNumber ?? d.deviceCode ?? ''),
     type: normalizedType,
-    status: d?.status ?? d?.inventoryStatus,
-    tenantId: d?.tenantId,
-    vehicle: d?.vehicle ?? d?.licensePlate ?? '',
+    status: typeof d.status === 'string' ? d.status : typeof d.inventoryStatus === 'string' ? d.inventoryStatus : undefined,
+    tenantId: typeof d.tenantId === 'string' ? d.tenantId : undefined,
+    vehicle: String(d.vehicle ?? d.licensePlate ?? ''),
   };
 };
 
@@ -317,7 +319,7 @@ export default function FleetManagement() {
     try {
       const data = await vehicleService.getFleetList(tenantId);
       setVehicles(data);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Lỗi khi tải danh sách xe:', err);
     } finally {
       setLoading(false);
@@ -337,7 +339,7 @@ export default function FleetManagement() {
         type: 'success'
       });
       setTimeout(() => setRefreshToast(null), 3000);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Lỗi khi làm mới đội xe:', err);
       setRefreshToast({
         show: true,
@@ -351,7 +353,9 @@ export default function FleetManagement() {
   };
 
   useEffect(() => {
-    loadVehicles();
+    const initialTimer = window.setTimeout(() => {
+      void loadVehicles();
+    }, 0);
 
     // Lắng nghe sự kiện cập nhật dữ liệu từ các tab hoặc component khác
     const handleStorageUpdate = () => {
@@ -367,6 +371,7 @@ export default function FleetManagement() {
     window.addEventListener('dl_vehicles_updated', handleStorageUpdate);
 
     return () => {
+      window.clearTimeout(initialTimer);
       window.removeEventListener('storage', handleStorageUpdate);
       window.removeEventListener('dl_vehicles_updated', handleStorageUpdate);
       if (pendingReload.current !== null) {
@@ -559,8 +564,8 @@ export default function FleetManagement() {
       }
       setIsModalOpen(false);
       await loadVehicles();
-    } catch (err: any) {
-      setFormError(err.message || 'Lỗi khi lưu phương tiện.');
+    } catch (err: unknown) {
+      setFormError(getErrorMessage(err, 'Lỗi khi lưu phương tiện.'));
     }
   };
 
@@ -571,8 +576,8 @@ export default function FleetManagement() {
       await vehicleService.deleteVehicle(tenantId, deletingVehicle.id);
       setDeletingVehicle(null);
       await loadVehicles();
-    } catch (err: any) {
-      alert(err.message || 'Lỗi khi xóa phương tiện.');
+    } catch (err: unknown) {
+      alert(getErrorMessage(err, 'Lỗi khi xóa phương tiện.'));
     }
   };
 
@@ -590,8 +595,8 @@ export default function FleetManagement() {
       );
       setInspectingVehicle(null);
       await loadVehicles();
-    } catch (err: any) {
-      alert(err.message);
+    } catch (err: unknown) {
+      alert(getErrorMessage(err, 'Lỗi khi nghiệm thu phương tiện.'));
     }
   };
 
@@ -607,8 +612,8 @@ export default function FleetManagement() {
       );
       setCompletingVehicle(null);
       await loadVehicles();
-    } catch (err: any) {
-      alert(err.message || 'Lỗi khi cập nhật trạng thái.');
+    } catch (err: unknown) {
+      alert(getErrorMessage(err, 'Lỗi khi cập nhật trạng thái.'));
     }
   };
 
@@ -857,7 +862,7 @@ export default function FleetManagement() {
         <div className="flex items-center gap-2 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">
           <select
             value={selectedStatus}
-            onChange={e => setSelectedStatus(e.target.value as any)}
+            onChange={e => setSelectedStatus(e.target.value as VehicleStatus | 'ALL')}
             className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none focus:border-sky-500 cursor-pointer"
           >
             <option value="ALL">{t('fleet.filterAllStatus')} • {vehicles.length}</option>
@@ -1147,7 +1152,7 @@ export default function FleetManagement() {
                       <input
                         type="number"
                         value={formData.year || ''}
-                        onChange={e => setFormData({ ...formData, year: e.target.value ? Number(e.target.value) : ('' as any) })}
+                        onChange={e => setFormData({ ...formData, year: e.target.value ? Number(e.target.value) : 0 })}
                         placeholder="VD: 2024"
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium outline-none focus:border-sky-500 focus:bg-white transition"
                       />
