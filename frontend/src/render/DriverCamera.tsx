@@ -1,23 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import axiosClient, { hasRealTenantToken } from '../api/axiosClient';
 import { getErrorMessage } from '../utils/errorUtils';
 import {
+  ArrowLeft,
   Video,
   VideoOff,
   Volume2,
   VolumeX,
-  Wifi,
-  WifiOff,
   AlertTriangle,
   ShieldCheck,
   Flame,
-  RefreshCw,
-  Car,
-  Cpu,
   RotateCcw,
-  Camera,
-  MapPin,
   UserX,
 } from 'lucide-react';
 
@@ -83,7 +77,7 @@ interface TenantVehicleOption {
 
 const FRAME_WIDTH = 640;
 const FRAME_HEIGHT = 480;
-const SEND_INTERVAL_MS = 100; // Tự động điều tiết theo backpressure awaitingReplyRef
+const SEND_INTERVAL_MS = 100;
 const FACE_MISSING_REPEAT_MS = 4500;
 
 function resolveWsEndpoint(plate: string, deviceCode: string, sessionId: string): string {
@@ -122,28 +116,17 @@ function getStatusHudColor(alertLevel: CloudAiFrameResult['alertLevel'], state?:
   return '#00ff41';
 }
 
-function getSoundBadgeText(soundType: CloudSoundType | undefined): string {
-  switch (soundType) {
-    case 'EMERGENCY':
-      return 'Đang phát còi khẩn cấp';
-    case 'ORANGE_VOICE':
-    case 'POST_RED_VOICE':
-      return 'Đang phát giọng nhắc tập trung';
-    case 'FACE_MISSING':
-      return 'Đang phát cảnh báo mất khuôn mặt';
-    case 'YAWN':
-    case 'GENERAL':
-      return 'Đang phát tín hiệu nhắc nhở';
-    default:
-      return 'Yên tĩnh';
+function getFolderBadge(folder: string): { label: string; className: string } {
+  if (folder === 'CanhBaoDo') {
+    return { label: 'Mức đỏ', className: 'bg-red-50 text-red-700 border-red-200' };
   }
-}
-
-function getFolderBadgeStyle(folder: string): string {
-  if (folder === 'CanhBaoDo') return 'bg-rose-500/20 text-rose-300 border-rose-500/40';
-  if (folder === 'CanhBaoCam') return 'bg-orange-500/20 text-orange-300 border-orange-500/40';
-  if (folder === 'CanhBaoVang') return 'bg-amber-500/20 text-amber-300 border-amber-500/40';
-  return 'bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-500/40';
+  if (folder === 'CanhBaoCam') {
+    return { label: 'Mức cam', className: 'bg-orange-50 text-orange-700 border-orange-200' };
+  }
+  if (folder === 'CanhBaoVang') {
+    return { label: 'Mức vàng', className: 'bg-amber-50 text-amber-700 border-amber-200' };
+  }
+  return { label: 'Mất mặt', className: 'bg-purple-50 text-purple-700 border-purple-200' };
 }
 
 function drawOutlinedText(
@@ -173,35 +156,31 @@ function drawSmartFaceBox(
   const [x, y, w, h] = box;
   if (w <= 4 || h <= 4) return;
 
-  // Khung viền mỏng toàn bộ mặt giống main.py
   ctx.save();
   ctx.strokeStyle = color;
   ctx.lineWidth = 1.5;
   ctx.strokeRect(x, y, w, h);
 
-  // 4 góc bo chữ L dày kiểu Edge AI
   const cornerLen = Math.max(12, Math.min(26, Math.round(Math.min(w, h) * 0.2)));
   ctx.lineWidth = 4;
   ctx.beginPath();
-  // Top-left
   ctx.moveTo(x, y + cornerLen);
   ctx.lineTo(x, y);
   ctx.lineTo(x + cornerLen, y);
-  // Top-right
+
   ctx.moveTo(x + w - cornerLen, y);
   ctx.lineTo(x + w, y);
   ctx.lineTo(x + w, y + cornerLen);
-  // Bottom-left
+
   ctx.moveTo(x, y + h - cornerLen);
   ctx.lineTo(x, y + h);
   ctx.lineTo(x + cornerLen, y + h);
-  // Bottom-right
+
   ctx.moveTo(x + w - cornerLen, y + h);
   ctx.lineTo(x + w, y + h);
   ctx.lineTo(x + w, y + h - cornerLen);
   ctx.stroke();
 
-  // Nhãn tiếng Việt có dấu trên góc trái khung mặt giống hệt localhost
   const cleanLabel = label.trim() || 'Tỉnh táo';
   ctx.font = 'bold 14px "Segoe UI", system-ui, -apple-system, sans-serif';
   const metrics = ctx.measureText(cleanLabel);
@@ -223,21 +202,19 @@ function drawSmartFaceBox(
 }
 
 export default function DriverCamera() {
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [plate, setPlate] = useState<string>(() => (searchParams.get('plate') || '').trim().toUpperCase());
   const [deviceCode, setDeviceCode] = useState<string>(() => (searchParams.get('deviceCode') || '').trim().toUpperCase());
   const [vehicleOptions, setVehicleOptions] = useState<TenantVehicleOption[]>([]);
   const [isLoadingFleet, setIsLoadingFleet] = useState<boolean>(() => hasRealTenantToken());
-  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
 
   const [isRunning, setIsRunning] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [gpsStatus, setGpsStatus] = useState<'idle' | 'active' | 'denied'>('idle');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<CloudAiFrameResult | null>(null);
-  const [fpsCount, setFpsCount] = useState<number>(0);
   const [evidenceFeed, setEvidenceFeed] = useState<SessionEvidenceItem[]>([]);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -254,7 +231,7 @@ export default function DriverCamera() {
   const frameCounterRef = useRef(0);
   const latestFpsRef = useRef(0);
 
-  // 3 đối tượng âm thanh thật đồng bộ 100% với DriverLinkerAI/main.py
+  // 3 file âm thanh cảnh báo thật đồng bộ với bản localhost
   const sirenAudioRef = useRef<HTMLAudioElement | null>(null);
   const drowsyVoiceRef = useRef<HTMLAudioElement | null>(null);
   const faceMissingAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -310,7 +287,6 @@ export default function DriverCamera() {
           void audioCtxRef.current.resume();
         }
       }
-      // Prime 3 audio elements trong user gesture để Chrome/Safari không chặn phát sau đó
       const elements = [sirenAudioRef.current, drowsyVoiceRef.current, faceMissingAudioRef.current];
       for (const el of elements) {
         if (!el) continue;
@@ -454,13 +430,12 @@ export default function DriverCamera() {
   useEffect(() => {
     const fpsTimer = setInterval(() => {
       latestFpsRef.current = frameCounterRef.current;
-      setFpsCount(frameCounterRef.current);
       frameCounterRef.current = 0;
     }, 1000);
     return () => clearInterval(fpsTimer);
   }, []);
 
-  // Tải danh sách xe & thiết bị thật thuộc đúng doanh nghiệp đang đăng nhập
+  // Tải danh sách xe & thiết bị thuộc doanh nghiệp đang đăng nhập
   useEffect(() => {
     if (!hasRealTenantToken()) return;
     let mounted = true;
@@ -533,7 +508,7 @@ export default function DriverCamera() {
     };
   }, [searchParams]);
 
-  // Vẽ HUD + Smart Face Box đồng bộ 100% với cửa sổ DriveLinker Edge AI (main.py)
+  // Vẽ HUD & khung mặt trên video giống bản localhost
   const drawOverlay = (result: CloudAiFrameResult) => {
     const canvas = overlayCanvasRef.current;
     if (!canvas) return;
@@ -553,7 +528,6 @@ export default function DriverCamera() {
             : 'Normal');
     const statusColor = getStatusHudColor(result.alertLevel, hudState);
 
-    // 1. Score & State (góc trên trái y hệt main.py)
     drawOutlinedText(
       ctx,
       `Score: ${result.score}/100`,
@@ -598,7 +572,6 @@ export default function DriverCamera() {
       yCursor += 24;
     }
 
-    // 2. Dòng đếm vi phạm chuẩn localhost
     const b = result.behaviors;
     const microsleep = b?.microsleepCount ?? 0;
     const yawnTotal = b?.yawnCount ?? 0;
@@ -618,7 +591,6 @@ export default function DriverCamera() {
     );
     yCursor += 24;
 
-    // 3. Dòng EAR | MAR | Pitch | FPS màu cyan chuẩn localhost
     const shownFps = typeof result.fps === 'number' && result.fps > 0 ? result.fps : latestFpsRef.current;
     const metricsLine =
       result.faceDetected && result.ear !== null && result.mar !== null
@@ -636,7 +608,6 @@ export default function DriverCamera() {
     );
     yCursor += 22;
 
-    // 4. Dòng đồng hồ ngày/giờ chuẩn DD/MM/YYYY HH:MM:SS
     drawOutlinedText(
       ctx,
       formatDateTimeVN(result.timestamp),
@@ -647,7 +618,6 @@ export default function DriverCamera() {
       3
     );
 
-    // 5. Banner cảnh báo mất khuôn mặt (Unknown) khi >= 2.0s
     if (result.faceMissing) {
       yCursor += 28;
       const missingText = `KHONG THAY KHUON MAT! (${(result.missingDuration ?? 0).toFixed(1)}s)`;
@@ -662,7 +632,6 @@ export default function DriverCamera() {
       );
     }
 
-    // 6. Khung mặt góc chữ L + nhãn tiếng Việt có dấu
     if (result.faceBox && result.faceBox.length === 4) {
       drawSmartFaceBox(ctx, result.faceBox, statusColor, result.boxLabel || result.reason || 'Tỉnh táo');
     }
@@ -673,7 +642,6 @@ export default function DriverCamera() {
       navigator.geolocation.clearWatch(geoWatchIdRef.current);
       geoWatchIdRef.current = null;
     }
-    setGpsStatus('idle');
   };
 
   const startGeolocation = () => {
@@ -682,7 +650,6 @@ export default function DriverCamera() {
     try {
       geoWatchIdRef.current = navigator.geolocation.watchPosition(
         (pos) => {
-          setGpsStatus('active');
           const now = Date.now();
           if (now - lastGpsPushAtRef.current < 2000) return;
           lastGpsPushAtRef.current = now;
@@ -703,12 +670,12 @@ export default function DriverCamera() {
           }
         },
         () => {
-          setGpsStatus('denied');
+          // Bỏ qua nếu trình duyệt không cấp GPS
         },
         { enableHighAccuracy: false, maximumAge: 5000, timeout: 10000 }
       );
     } catch {
-      setGpsStatus('denied');
+      // Bỏ qua
     }
   };
 
@@ -740,7 +707,6 @@ export default function DriverCamera() {
     setWsConnected(false);
     setIsConnecting(false);
     setIsRunning(false);
-    setFpsCount(0);
   };
 
   const handleResetSession = () => {
@@ -751,11 +717,16 @@ export default function DriverCamera() {
     }
   };
 
-  const startCamera = async (overrideFacing?: 'user' | 'environment') => {
+  const handleReturnTracking = () => {
+    stopCamera(true);
+    navigate('/tracking');
+  };
+
+  const startCamera = async () => {
     const cleanPlate = plate.trim().toUpperCase();
     const cleanDeviceCode = deviceCode.trim().toUpperCase();
     if (!cleanPlate || !cleanDeviceCode) {
-      setErrorMsg('Vui lòng chọn hoặc nhập đầy đủ Biển số xe và Mã thiết bị thuộc doanh nghiệp trước khi bật Camera.');
+      setErrorMsg('Vui lòng chọn xe và nhập mã thiết bị trước khi bật camera.');
       return;
     }
 
@@ -766,13 +737,12 @@ export default function DriverCamera() {
     setEvidenceFeed([]);
     setIsConnecting(true);
 
-    const targetFacing = overrideFacing || facingMode;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           width: { ideal: FRAME_WIDTH },
           height: { ideal: FRAME_HEIGHT },
-          facingMode: targetFacing,
+          facingMode: 'user',
         },
         audio: false,
       });
@@ -831,7 +801,7 @@ export default function DriverCamera() {
         try {
           const data: CloudAiFrameResult & { error?: string } = JSON.parse(event.data);
           if (data.status === 'error') {
-            setErrorMsg(`Lỗi xử lý khung hình AI: ${data.error || 'Không rõ nguyên nhân'}`);
+            setErrorMsg(`Lỗi xử lý khung hình: ${data.error || 'Không rõ nguyên nhân'}`);
             return;
           }
           if (data.status === 'ok') {
@@ -840,7 +810,6 @@ export default function DriverCamera() {
             setLastResult(data);
             drawOverlay(data);
 
-            // Đồng bộ máy trạng thái 3 file âm thanh thật giống hệt localhost main.py
             const soundType: CloudSoundType =
               data.soundType ||
               (data.playSound
@@ -857,9 +826,7 @@ export default function DriverCamera() {
             if (data.evidenceCaptured) {
               const captured = data.evidenceCaptured;
               const capturedAt = formatDateTimeVN(data.timestamp);
-              setEvidenceFeed((prev) =>
-                [{ ...captured, capturedAt }, ...prev].slice(0, 6)
-              );
+              setEvidenceFeed((prev) => [{ ...captured, capturedAt }, ...prev].slice(0, 6));
             }
           }
         } catch {
@@ -868,9 +835,7 @@ export default function DriverCamera() {
       };
 
       ws.onerror = () => {
-        setErrorMsg(
-          'Không kết nối được Hugging Face AI Server. Hãy kiểm tra Space đang ở trạng thái Running.'
-        );
+        setErrorMsg('Không kết nối được máy chủ nhận diện. Vui lòng thử lại sau ít phút.');
         stopCamera(false);
       };
 
@@ -881,28 +846,20 @@ export default function DriverCamera() {
           stopCamera(false);
           if (!wasManual) {
             setErrorMsg(
-              `Kết nối AI WebSocket bị ngắt đột ngột (mã ${ev.code}${ev.reason ? `: ${ev.reason}` : ''}). Vui lòng kiểm tra trạng thái Hugging Face Space rồi bấm Bắt đầu lại.`
+              `Kết nối bị ngắt đột ngột (mã ${ev.code}${ev.reason ? `: ${ev.reason}` : ''}). Vui lòng bấm Bật camera để thử lại.`
             );
           }
         }
       };
     } catch (err: unknown) {
-      stopCamera();
-      setErrorMsg(getErrorMessage(err, 'Không thể mở Webcam (hãy cấp quyền truy cập Camera cho trình duyệt).'));
-    }
-  };
-
-  const handleFlipCamera = () => {
-    const nextFacing = facingMode === 'user' ? 'environment' : 'user';
-    setFacingMode(nextFacing);
-    if (isRunning) {
-      void startCamera(nextFacing);
+      stopCamera(false);
+      setErrorMsg(getErrorMessage(err, 'Không thể mở webcam. Hãy cấp quyền camera cho trình duyệt.'));
     }
   };
 
   useEffect(() => {
     return () => {
-      stopCamera();
+      stopCamera(true);
     };
   }, []);
 
@@ -913,95 +870,73 @@ export default function DriverCamera() {
   const yellowPercent = Math.min(100, Math.round((yellowCount / Math.max(1, yellowThreshold)) * 100));
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
-      {/* Thanh tiêu đề thiết bị Camera Cabin độc lập */}
-      <header className="px-4 sm:px-6 py-3 bg-slate-900/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400">
-            <Video className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="text-sm font-bold text-white tracking-wide">
-              DriveLinker Edge AI — Cabin Camera
-            </h1>
-            <p className="text-[11px] text-slate-400">
-              Đồng bộ 100% engine Localhost · YOLO + MediaPipe FaceLandmarker + Peak Frame Evidence
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <span
-            className={`inline-flex items-center gap-1.5 text-[11px] font-mono px-2.5 py-1 rounded-full border ${
-              wsConnected
-                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                : isConnecting
-                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
-                  : 'bg-slate-800 border-slate-700 text-slate-400'
-            }`}
-          >
-            {wsConnected ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-            <span>
-              {wsConnected
-                ? `AI ONLINE · ${fpsCount} FPS`
-                : isConnecting
-                  ? 'ĐANG KẾT NỐI...'
-                  : 'OFFLINE'}
-            </span>
-          </span>
-
-          {gpsStatus === 'active' && (
-            <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2.5 py-1 rounded-full border bg-sky-500/10 border-sky-500/30 text-sky-300">
-              <MapPin className="w-3 h-3" />
-              <span>GPS LIVE</span>
-            </span>
-          )}
-
-          {wsConnected && (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans">
+      {/* Header gọn gàng, đồng bộ với toàn bộ ứng dụng DriveLinker */}
+      <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3">
+        <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={handleResetSession}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs inline-flex items-center gap-1.5 cursor-pointer"
-              title="Reset điểm mệt mỏi & bộ đếm vi phạm phiên hiện tại"
+              onClick={handleReturnTracking}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium cursor-pointer shrink-0 transition-colors"
+              title="Quay về trang Theo dõi & AI"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset</span>
+              <ArrowLeft className="w-4 h-4" />
+              <span>Theo dõi &amp; AI</span>
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={handleFlipCamera}
-            className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 cursor-pointer"
-            title="Đổi camera trước / sau"
-          >
-            <RefreshCw className="w-4 h-4" />
-          </button>
+            <div className="h-6 w-px bg-slate-200 hidden sm:block" />
 
-          <button
-            type="button"
-            onClick={() => setSoundEnabled((v) => !v)}
-            className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 cursor-pointer"
-            title={soundEnabled ? 'Tắt âm thanh cảnh báo' : 'Bật âm thanh cảnh báo'}
-          >
-            {soundEnabled ? (
-              <Volume2 className="w-4 h-4 text-emerald-400" />
-            ) : (
-              <VolumeX className="w-4 h-4 text-slate-500" />
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                DriveLinker AI - Giả lập
+              </h1>
+              <p className="text-xs text-slate-500 truncate">Drive Safe - Arrive Alive</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {wsConnected && (
+              <button
+                type="button"
+                onClick={handleResetSession}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium cursor-pointer transition-colors"
+                title="Đặt lại bộ đếm phiên hiện tại"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Đặt lại</span>
+              </button>
             )}
-          </button>
+
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                soundEnabled
+                  ? 'border-slate-200 bg-white hover:bg-slate-100 text-slate-700'
+                  : 'border-slate-200 bg-slate-100 text-slate-400'
+              }`}
+              title={soundEnabled ? 'Tắt âm thanh cảnh báo' : 'Bật âm thanh cảnh báo'}
+            >
+              {soundEnabled ? (
+                <Volume2 className="w-4 h-4 text-emerald-600" />
+              ) : (
+                <VolumeX className="w-4 h-4 text-slate-400" />
+              )}
+              <span className="hidden sm:inline">{soundEnabled ? 'Âm thanh' : 'Đã tắt tiếng'}</span>
+            </button>
+          </div>
         </div>
       </header>
 
       {/* Nội dung chính */}
       <main className="flex-1 max-w-6xl w-full mx-auto p-4 sm:p-6 flex flex-col gap-4">
-        {/* Thanh cấu hình Biển số & Mã thiết bị */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+        {/* Thanh chọn xe & nút Bật / Tắt camera */}
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
             {vehicleOptions.length > 0 ? (
-              <label className="flex items-center gap-2 text-xs text-slate-400">
-                <Car className="w-4 h-4 text-sky-400" />
-                <span>Xe giám sát:</span>
+              <label className="flex items-center gap-2 text-xs text-slate-600">
+                <span className="font-medium">Xe giám sát:</span>
                 <select
                   value={plate}
                   onChange={(e) => {
@@ -1011,79 +946,78 @@ export default function DriverCamera() {
                     if (opt?.deviceCode) setDeviceCode(opt.deviceCode);
                   }}
                   disabled={isRunning}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono text-xs font-bold focus:border-sky-500 outline-none disabled:opacity-60"
+                  className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-900 text-xs font-medium focus:border-blue-500 outline-none disabled:bg-slate-100 disabled:text-slate-500"
                 >
                   <option value="">-- Chọn xe --</option>
                   {vehicleOptions.map((opt) => (
                     <option key={opt.plate} value={opt.plate}>
                       {opt.plate}
                       {opt.model ? ` (${opt.model})` : ''}
-                      {opt.deviceCode ? ` · ${opt.deviceCode}` : ''}
+                      {opt.deviceCode ? ` - ${opt.deviceCode}` : ''}
                     </option>
                   ))}
                 </select>
               </label>
             ) : (
-              <label className="flex items-center gap-2 text-xs text-slate-400">
-                <Car className="w-4 h-4 text-sky-400" />
-                <span>Biển số xe:</span>
+              <label className="flex items-center gap-2 text-xs text-slate-600">
+                <span className="font-medium">Biển số xe:</span>
                 <input
                   type="text"
                   value={plate}
                   onChange={(e) => setPlate(e.target.value.toUpperCase())}
                   disabled={isRunning || isLoadingFleet}
-                  placeholder="Nhập biển số xe"
-                  className="w-36 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono text-xs font-bold focus:border-sky-500 outline-none disabled:opacity-60"
+                  placeholder="Nhập biển số"
+                  className="w-36 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-900 font-mono text-xs font-semibold focus:border-blue-500 outline-none disabled:bg-slate-100"
                 />
               </label>
             )}
 
-            <label className="flex items-center gap-2 text-xs text-slate-400">
-              <Cpu className="w-4 h-4 text-emerald-400" />
-              <span>Mã thiết bị:</span>
+            <label className="flex items-center gap-2 text-xs text-slate-600">
+              <span className="font-medium">Mã thiết bị:</span>
               <input
                 type="text"
                 value={deviceCode}
                 onChange={(e) => setDeviceCode(e.target.value.toUpperCase())}
                 disabled={isRunning}
                 placeholder="Nhập mã thiết bị"
-                className="w-32 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono text-xs font-bold focus:border-sky-500 outline-none disabled:opacity-60"
+                className="w-32 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-900 font-mono text-xs font-semibold focus:border-blue-500 outline-none disabled:bg-slate-100"
               />
             </label>
           </div>
 
-          {!isRunning ? (
-            <button
-              type="button"
-              onClick={() => void startCamera()}
-              disabled={isConnecting}
-              className="px-5 py-2 bg-sky-500 hover:bg-sky-600 disabled:opacity-60 text-white text-xs font-bold rounded-lg inline-flex items-center gap-2 shadow-lg shadow-sky-500/20 cursor-pointer"
-            >
-              <Video className="w-4 h-4" />
-              <span>{isConnecting ? 'Đang khởi động...' : 'Bắt đầu Giám sát AI'}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => stopCamera(true)}
-              className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg inline-flex items-center gap-2 cursor-pointer"
-            >
-              <VideoOff className="w-4 h-4" />
-              <span>Dừng Camera</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (isRunning) {
+                stopCamera(true);
+              } else {
+                void startCamera();
+              }
+            }}
+            disabled={isConnecting}
+            className={`px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-60 ${
+              isRunning
+                ? 'bg-red-600 hover:bg-red-700 text-white'
+                : 'bg-blue-600 hover:bg-blue-700 text-white'
+            }`}
+          >
+            {isRunning ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
+            <span>
+              {isConnecting ? 'Đang bật camera...' : isRunning ? 'Tắt camera' : 'Bật camera'}
+            </span>
+          </button>
         </div>
 
         {errorMsg && (
-          <div className="px-4 py-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+          <div className="px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{errorMsg}</span>
           </div>
         )}
 
-        {/* Khung Camera HUD chuẩn Localhost + Bảng thông số thời gian thực */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start flex-1">
-          <div className="lg:col-span-8 relative rounded-2xl overflow-hidden bg-black border border-slate-800 aspect-[4/3] w-full flex items-center justify-center shadow-2xl">
+        {/* Khung Camera + Thông số đơn giản, dễ nhìn */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <div className="lg:col-span-8 relative rounded-xl overflow-hidden bg-slate-950 border border-slate-200 aspect-[4/3] w-full flex items-center justify-center">
             <video
               ref={videoRef}
               muted
@@ -1098,158 +1032,145 @@ export default function DriverCamera() {
             />
 
             {!isRunning && (
-              <div className="text-center p-8 space-y-3 max-w-sm">
-                <div className="w-14 h-14 mx-auto rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center text-sky-400">
-                  <Video className="w-7 h-7" />
-                </div>
-                <h2 className="text-sm font-bold text-white">Camera Cabin sẵn sàng</h2>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  Hiển thị đầy đủ HUD, khung mặt góc L tiếng Việt, 3 giọng/còi cảnh báo thật và tự động đẩy bằng chứng Peak Frame lên trung tâm quản trị.
+              <div className="text-center p-6 space-y-2 max-w-xs">
+                <VideoOff className="w-8 h-8 mx-auto text-slate-500" />
+                <p className="text-sm font-semibold text-slate-200">Camera đang tắt</p>
+                <p className="text-xs text-slate-400">
+                  Chọn xe và bấm <strong className="text-slate-200">Bật camera</strong> để bắt đầu.
                 </p>
               </div>
             )}
           </div>
 
           <div className="lg:col-span-4 flex flex-col gap-3">
-            {/* Thẻ trạng thái cảnh báo 4 mức + Unknown */}
+            {/* Trạng thái */}
             <div
-              className={`p-4 rounded-2xl border ${
+              className={`p-3.5 rounded-xl border ${
                 alertLevel === 'RED'
-                  ? 'bg-rose-500/15 border-rose-500/50 text-rose-200'
+                  ? 'bg-red-50 border-red-200 text-red-800'
                   : alertLevel === 'ORANGE'
-                    ? 'bg-orange-500/15 border-orange-500/50 text-orange-200'
+                    ? 'bg-orange-50 border-orange-200 text-orange-800'
                     : alertLevel === 'YELLOW'
-                      ? 'bg-amber-500/15 border-amber-500/50 text-amber-200'
+                      ? 'bg-amber-50 border-amber-200 text-amber-800'
                       : alertLevel === 'UNKNOWN'
-                        ? 'bg-fuchsia-500/15 border-fuchsia-500/50 text-fuchsia-200'
-                        : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                        ? 'bg-purple-50 border-purple-200 text-purple-800'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-800'
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider opacity-80">
-                  Trạng thái Cabin · {lastResult?.state || 'Normal'}
-                </span>
-                <span className="text-[11px] font-mono opacity-85">
-                  {getSoundBadgeText(lastResult?.soundType)}
-                </span>
-              </div>
-              <div className="mt-1.5 flex items-center gap-2 text-sm font-bold">
+              <div className="text-[11px] font-medium opacity-80">Trạng thái hiện tại</div>
+              <div className="mt-1 flex items-center gap-2 text-sm font-bold">
                 {alertLevel === 'RED' ? (
-                  <Flame className="w-5 h-5 text-rose-400 shrink-0" />
+                  <Flame className="w-4 h-4 text-red-600 shrink-0" />
                 ) : alertLevel === 'UNKNOWN' ? (
-                  <UserX className="w-5 h-5 text-fuchsia-400 shrink-0" />
+                  <UserX className="w-4 h-4 text-purple-600 shrink-0" />
                 ) : alertLevel === 'ORANGE' || alertLevel === 'YELLOW' ? (
-                  <AlertTriangle className="w-5 h-5 shrink-0" />
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
                 ) : (
-                  <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                 )}
-                <span className="truncate">{lastResult?.reason || 'Chờ khởi động Camera'}</span>
+                <span className="truncate">{lastResult?.reason || 'Chưa hoạt động'}</span>
               </div>
             </div>
 
-            {/* 4 chỉ số sinh trắc học: EAR / MAR / Pitch / Score */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2.5">
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-                <div className="text-[10px] font-semibold uppercase text-slate-500">EAR (Mắt)</div>
-                <div className="mt-1 text-lg font-mono font-bold text-cyan-300">
-                  {lastResult && lastResult.ear !== null ? lastResult.ear.toFixed(2) : '--'}
+            {/* Chỉ số cơ bản */}
+            <div className="bg-white border border-slate-200 rounded-xl p-3.5">
+              <div className="text-xs font-semibold text-slate-700 mb-2.5">Chỉ số theo dõi</div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] text-slate-500">EAR (Mắt)</div>
+                  <div className="mt-0.5 text-base font-mono font-bold text-slate-900">
+                    {lastResult && lastResult.ear !== null ? lastResult.ear.toFixed(2) : '--'}
+                  </div>
                 </div>
-              </div>
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-                <div className="text-[10px] font-semibold uppercase text-slate-500">MAR (Miệng)</div>
-                <div className="mt-1 text-lg font-mono font-bold text-cyan-300">
-                  {lastResult && lastResult.mar !== null ? lastResult.mar.toFixed(2) : '--'}
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] text-slate-500">MAR (Miệng)</div>
+                  <div className="mt-0.5 text-base font-mono font-bold text-slate-900">
+                    {lastResult && lastResult.mar !== null ? lastResult.mar.toFixed(2) : '--'}
+                  </div>
                 </div>
-              </div>
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-                <div className="text-[10px] font-semibold uppercase text-slate-500">Pitch (Đầu)</div>
-                <div className="mt-1 text-lg font-mono font-bold text-cyan-300">
-                  {lastResult && typeof lastResult.pitch === 'number'
-                    ? `${lastResult.pitch.toFixed(1)}°`
-                    : '--'}
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] text-slate-500">Pitch (Đầu)</div>
+                  <div className="mt-0.5 text-base font-mono font-bold text-slate-900">
+                    {lastResult && typeof lastResult.pitch === 'number'
+                      ? `${lastResult.pitch.toFixed(1)}°`
+                      : '--'}
+                  </div>
                 </div>
-              </div>
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-                <div className="text-[10px] font-semibold uppercase text-slate-500">Điểm mệt mỏi</div>
-                <div className="mt-1 text-lg font-mono font-bold text-sky-400">
-                  {lastResult ? `${lastResult.score}/100` : '--'}
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] text-slate-500">Điểm mệt mỏi</div>
+                  <div className="mt-0.5 text-base font-mono font-bold text-slate-900">
+                    {lastResult ? `${lastResult.score}/100` : '--'}
+                  </div>
                 </div>
               </div>
             </div>
 
-            {/* Bộ đếm vi phạm 100% giống Localhost */}
-            <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-200">Đếm vi phạm phiên hiện tại</span>
-                <span className="text-[11px] font-mono text-amber-300">
+            {/* Bộ đếm vi phạm */}
+            <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-700">Thống kê vi phạm</span>
+                <span className="font-mono text-amber-700 font-medium">
                   Vàng: {yellowCount}/{yellowThreshold}
                 </span>
               </div>
 
-              <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+              <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-amber-400 to-orange-500 transition-all duration-300"
+                  className="h-full bg-amber-500 transition-all duration-300"
                   style={{ width: `${yellowPercent}%` }}
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800">
-                  <span className="text-slate-400">Ngủ gật</span>
-                  <span className="font-mono font-bold text-rose-400">{behaviors?.microsleepCount ?? 0}</span>
+              <div className="divide-y divide-slate-100 text-xs">
+                <div className="flex items-center justify-between py-1.5">
+                  <span className="text-slate-600">Ngủ gật</span>
+                  <span className="font-mono font-semibold text-red-600">{behaviors?.microsleepCount ?? 0}</span>
                 </div>
-                <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800">
-                  <span className="text-slate-400">Ngáp</span>
-                  <span className="font-mono font-bold text-amber-300">{behaviors?.yawnCount ?? 0}</span>
+                <div className="flex items-center justify-between py-1.5">
+                  <span className="text-slate-600">Ngáp</span>
+                  <span className="font-mono font-semibold text-amber-600">{behaviors?.yawnCount ?? 0}</span>
                 </div>
-                <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800">
-                  <span className="text-slate-400">Chớp mắt chậm</span>
-                  <span className="font-mono font-bold text-yellow-300">{behaviors?.slowBlinkCount ?? 0}</span>
+                <div className="flex items-center justify-between py-1.5">
+                  <span className="text-slate-600">Chớp mắt chậm</span>
+                  <span className="font-mono font-semibold text-slate-800">{behaviors?.slowBlinkCount ?? 0}</span>
                 </div>
-                <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800">
-                  <span className="text-slate-400">Gục đầu</span>
-                  <span className="font-mono font-bold text-orange-400">{behaviors?.headDropCount ?? 0}</span>
+                <div className="flex items-center justify-between py-1.5">
+                  <span className="text-slate-600">Gục đầu</span>
+                  <span className="font-mono font-semibold text-orange-600">{behaviors?.headDropCount ?? 0}</span>
                 </div>
               </div>
             </div>
 
-            {/* Nhật ký ảnh bằng chứng Peak Frame vừa đồng bộ lên Backend */}
-            <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-200 inline-flex items-center gap-1.5">
-                  <Camera className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Bằng chứng đã đồng bộ</span>
-                </span>
-                <span className="text-[10px] font-mono text-slate-500">
-                  {evidenceFeed.length} ảnh phiên này
-                </span>
+            {/* Danh sách bằng chứng */}
+            <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-700">Ảnh bằng chứng</span>
+                <span className="text-[11px] text-slate-500">{evidenceFeed.length} ảnh</span>
               </div>
 
               {evidenceFeed.length === 0 ? (
-                <p className="text-[11px] text-slate-500 leading-relaxed">
-                  Khi phát hiện hành vi mệt mỏi hoặc mất khuôn mặt, hệ thống sẽ tự chọn Peak Frame, vẽ nhãn tiếng Việt và đồng bộ ngay về trang{' '}
-                  <strong className="text-sky-400">Theo dõi &amp; AI</strong>.
-                </p>
+                <p className="text-xs text-slate-400">Chưa có ảnh bằng chứng trong phiên này.</p>
               ) : (
                 <ul className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
-                  {evidenceFeed.map((item, idx) => (
-                    <li
-                      key={`${item.fileName}-${idx}`}
-                      className="text-[11px] bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-slate-200 font-medium truncate">{item.reason}</div>
-                        <div className="text-[10px] font-mono text-slate-500">{item.capturedAt}</div>
-                      </div>
-                      <span
-                        className={`shrink-0 text-[10px] font-mono px-1.5 py-0.5 rounded border ${getFolderBadgeStyle(
-                          item.folder
-                        )}`}
+                  {evidenceFeed.map((item, idx) => {
+                    const badge = getFolderBadge(item.folder);
+                    return (
+                      <li
+                        key={`${item.fileName}-${idx}`}
+                        className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2"
                       >
-                        {item.folder}
-                      </span>
-                    </li>
-                  ))}
+                        <div className="min-w-0">
+                          <div className="text-slate-800 font-medium truncate">{item.reason}</div>
+                          <div className="text-[10px] font-mono text-slate-500">{item.capturedAt}</div>
+                        </div>
+                        <span
+                          className={`shrink-0 text-[10px] font-medium px-2 py-0.5 rounded border ${badge.className}`}
+                        >
+                          {badge.label}
+                        </span>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>
