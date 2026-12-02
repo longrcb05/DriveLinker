@@ -14,6 +14,7 @@ import {
 import { vehicleService, matchesPlate, type Vehicle, type VehicleStatus } from '../services/vehicleService';
 import { useLanguage } from '../context/LanguageContext';
 import coreAdminService from '../api/coreAdminService';
+import axiosClient, { hasRealCoreToken, hasRealTenantToken } from '../api/axiosClient';
 import { isManagerRole } from '../utils/roleUtils';
 
 interface AdminDevice {
@@ -56,6 +57,9 @@ const normalizeAdminDevice = (d: any): AdminDevice => {
 };
 
 const readAdminDevices = (): AdminDevice[] => {
+  if (hasRealTenantToken()) {
+    return [];
+  }
   try {
     const raw = localStorage.getItem('sys_admin_inventory_demo_v1');
     if (raw) {
@@ -118,16 +122,30 @@ export default function FleetManagement() {
 
   useEffect(() => {
     const syncDevices = () => {
-      setAdminDevices(readAdminDevices());
+      if (!hasRealTenantToken()) {
+        setAdminDevices(readAdminDevices());
+      }
     };
 
     const fetchRemoteDevices = async () => {
-      // Chỉ gọi API /core/devices khi đang có phiên Core Admin (tránh lỗi 401 đá Tenant về trang Admin Login)
-      if (!sessionStorage.getItem('sys_core_token')) return;
+      // FE-H4: Khi dùng JWT Tenant thật, lấy danh sách thiết bị đúng quyền doanh nghiệp qua /vehicles/devices
+      if (hasRealTenantToken()) {
+        try {
+          const res = await axiosClient.get('/vehicles/devices');
+          const fetched = res.data?.data || res.data;
+          if (Array.isArray(fetched)) {
+            setAdminDevices(fetched.map(normalizeAdminDevice));
+            return;
+          }
+        } catch (err) {
+          console.warn('Không thể tải danh sách thiết bị doanh nghiệp:', err);
+        }
+      }
+      if (!hasRealCoreToken()) return;
       try {
         const res = await coreAdminService.getDevices();
         const fetched = res?.data || res;
-        if (Array.isArray(fetched) && fetched.length > 0) {
+        if (Array.isArray(fetched)) {
           const normalized = fetched.map(normalizeAdminDevice);
           setAdminDevices(normalized);
           localStorage.setItem('sys_admin_inventory_demo_v1', JSON.stringify(normalized));
@@ -144,7 +162,7 @@ export default function FleetManagement() {
       window.removeEventListener('sys_platform_sync_v1', syncDevices);
       window.removeEventListener('storage', syncDevices);
     };
-  }, []);
+  }, [tenantId]);
 
   // Danh sách thiết bị GPS từ Admin
   const gpsDeviceOptions = useMemo(() => {

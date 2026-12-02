@@ -256,6 +256,9 @@ class VehicleService {
   private initStorage(): Vehicle[] {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
+      if (hasRealTenantToken()) {
+        return [];
+      }
       localStorage.setItem(STORAGE_KEY, JSON.stringify(SEED_VEHICLES));
       return SEED_VEHICLES;
     }
@@ -549,6 +552,24 @@ class VehicleService {
     return found || null;
   }
 
+  private parseSeatsFromPayload(payload?: string): number | undefined {
+    const m = String(payload || '').match(/(\d+)/);
+    if (!m) return undefined;
+    const n = parseInt(m[1], 10);
+    return Number.isInteger(n) && n >= 2 && n <= 60 ? n : undefined;
+  }
+
+  private resolveVehicleType(payload?: string): 'CAR' | 'TRUCK' | 'MOTORCYCLE' {
+    const payloadLower = String(payload || '').toLowerCase();
+    if (payloadLower.includes('xe máy') || payloadLower.includes('mô tô') || payloadLower.includes('moto')) {
+      return 'MOTORCYCLE';
+    }
+    if (payloadLower.includes('tải') || payloadLower.includes('truck')) {
+      return 'TRUCK';
+    }
+    return 'CAR';
+  }
+
   /**
    * Thêm mới phương tiện vào doanh nghiệp. Kiểm tra chống trùng biển số.
    */
@@ -584,21 +605,26 @@ class VehicleService {
       throw new Error(`Biển số xe "${cleanPlate}" đã tồn tại trong hệ thống!`);
     }
 
+    const isRealSession = hasRealTenantToken();
     const now = Date.now();
+    const parsedYear = Number(data.year) || new Date().getFullYear();
+    const parsedSeats = this.parseSeatsFromPayload(data.payload);
+    const vType = this.resolveVehicleType(data.payload);
+
     const newVehicle: Vehicle = {
       id: cleanPlate,
       plate: cleanPlate,
       brand: data.brand.trim() || 'Toyota',
       model: data.model.trim() || 'Vios',
-      year: Number(data.year) || new Date().getFullYear(),
+      year: parsedYear,
       payload: data.payload.trim() || '5 Chỗ',
       status: data.status || 'AVAILABLE',
       driver: data.driver?.trim() || 'Chưa xếp tài',
       driverPhone: data.driverPhone?.trim() || '',
       speed: '0 km/h',
-      lat: 16.047079 + (Math.random() - 0.5) * 0.02,
-      lng: 108.206230 + (Math.random() - 0.5) * 0.02,
-      gpsOnline: true,
+      lat: isRealSession ? undefined : 16.047079 + (Math.random() - 0.5) * 0.02,
+      lng: isRealSession ? undefined : 108.206230 + (Math.random() - 0.5) * 0.02,
+      gpsOnline: !isRealSession,
       cameraOnline: Boolean(data.cameraImei),
       gpsImei: data.gpsImei?.trim() || '',
       gpsSerial: data.gpsSerial?.trim() || '',
@@ -613,35 +639,33 @@ class VehicleService {
       notes: data.notes?.trim() || '',
     };
 
-    // Đồng bộ lên backend API trước khi ghi localStorage nếu có phiên đăng nhập
-    try {
-      const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
-      if (token) {
-        const payloadLower = (data.payload || '').toLowerCase();
-        const vType =
-          payloadLower.includes('xe máy') || payloadLower.includes('mô tô') || payloadLower.includes('moto')
-            ? 'MOTORCYCLE'
-            : payloadLower.includes('chỗ') || payloadLower.includes('car')
-              ? 'CAR'
-              : 'TRUCK';
+    // Đồng bộ lên backend API trước khi ghi localStorage nếu có JWT thật (không nuốt lỗi thật)
+    if (isRealSession) {
+      try {
         const res = await axiosClient.post('/vehicles', {
           licensePlate: cleanPlate,
           vehicleType: vType,
-          brand: data.brand.trim() || 'Hyundai',
-          model: data.model.trim() || 'Thương mại',
-          year: data.year,
+          brand: newVehicle.brand,
+          model: newVehicle.model,
+          year: parsedYear,
+          seats: parsedSeats,
           driverPhone: data.driverPhone?.trim() || undefined,
         });
-        const createdId = res.data?.data?.id;
-        if (createdId) {
-          newVehicle.backendId = Number(createdId);
+        const created = res.data?.data || res.data;
+        if (created?.id) {
+          newVehicle.backendId = Number(created.id);
         }
+        if (created?.licensePlate) {
+          newVehicle.id = String(created.licensePlate);
+          newVehicle.plate = String(created.licensePlate);
+        }
+      } catch (apiErr: any) {
+        throw new Error(
+          apiErr?.response?.data?.message ||
+            apiErr?.message ||
+            'Không thể lưu phương tiện lên hệ thống.'
+        );
       }
-    } catch (apiErr: any) {
-      if (apiErr?.response) {
-        throw new Error(apiErr.response.data?.message || 'Không thể lưu phương tiện lên hệ thống.');
-      }
-      console.warn('Backend không phản hồi, tạm lưu phương tiện cục bộ:', apiErr);
     }
 
     all.unshift(newVehicle);
@@ -675,20 +699,27 @@ class VehicleService {
       updatedAt: Date.now(),
     };
 
-    try {
-      const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
-      if (token && updatedVehicle.backendId) {
+    if (hasRealTenantToken() && updatedVehicle.backendId) {
+      try {
+        const seats = data.payload !== undefined ? this.parseSeatsFromPayload(data.payload) : undefined;
+        const vehicleType = data.payload !== undefined ? this.resolveVehicleType(data.payload) : undefined;
         await axiosClient.put(`/vehicles/${updatedVehicle.backendId}`, {
           licensePlate: data.plate,
+          vehicleType,
           brand: data.brand,
           model: data.model,
           year: data.year,
-          driverPhone: data.driverPhone,
+          seats,
+          driverPhone: data.driverPhone !== undefined ? (data.driverPhone.trim() || null) : undefined,
           status: data.status,
         });
+      } catch (apiErr: any) {
+        throw new Error(
+          apiErr?.response?.data?.message ||
+            apiErr?.message ||
+            'Không thể cập nhật phương tiện trên hệ thống.'
+        );
       }
-    } catch (apiErr: any) {
-      console.warn('Cập nhật phương tiện trên backend chưa thành công:', apiErr?.response?.data?.message || apiErr);
     }
 
     all[index] = updatedVehicle;
@@ -764,19 +795,21 @@ class VehicleService {
     }
 
     if (
+      hasRealTenantToken() &&
       vehicle.backendId &&
       (currentStatus === 'PENDING_INSPECTION' || currentStatus === 'MAINTENANCE') &&
       (targetStatus === 'AVAILABLE' || targetStatus === 'MAINTENANCE')
     ) {
       try {
-        const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
-        if (token) {
-          await axiosClient.post(`/vehicles/${vehicle.backendId}/inspect`, {
-            passed: targetStatus === 'AVAILABLE',
-          });
-        }
+        await axiosClient.post(`/vehicles/${vehicle.backendId}/inspect`, {
+          passed: targetStatus === 'AVAILABLE',
+        });
       } catch (apiErr: any) {
-        console.warn('Nghiệm thu xe trên backend chưa thành công:', apiErr?.response?.data?.message || apiErr);
+        throw new Error(
+          apiErr?.response?.data?.message ||
+            apiErr?.message ||
+            'Nghiệm thu phương tiện trên hệ thống thất bại.'
+        );
       }
     }
 
@@ -801,14 +834,13 @@ class VehicleService {
       throw new Error('Không thể xóa phương tiện đang trong hợp đồng thuê. Vui lòng hoàn tất thu hồi xe trước khi xóa!');
     }
 
-    // Đồng bộ xóa trên backend API nếu có token và backendId số
-    try {
-      const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
-      if (token && target.backendId) {
+    // Đồng bộ xóa trên backend API nếu có JWT thật và backendId số
+    if (hasRealTenantToken() && target.backendId) {
+      try {
         await axiosClient.delete(`/vehicles/${target.backendId}`);
+      } catch (apiErr: any) {
+        throw new Error(apiErr?.response?.data?.message || 'Không thể xóa phương tiện trên hệ thống.');
       }
-    } catch (apiErr: any) {
-      throw new Error(apiErr?.response?.data?.message || 'Không thể xóa phương tiện trên hệ thống.');
     }
 
     const remaining = all.filter(v => !(v.tenantId === tenantId && (v.id === id || v.plate === id)));

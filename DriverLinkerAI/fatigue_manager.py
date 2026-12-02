@@ -618,8 +618,17 @@ class FatigueManager:
             self.is_active_head_drop = False
             self.head_reason = f"CUI DAU - NHAM MAT ({elapsed:.1f}s)"
 
-    def on_face_lost(self, current_time=None):
-        """Xử lý khi mất dấu khuôn mặt: ngắt ngay các bộ đếm nhắm mắt/ngáp/gục đầu."""
+    def on_face_lost(self, current_time=None, missing_duration=0.0):
+        """
+        Xử lý khi mất dấu khuôn mặt (AI-H4):
+        - Ngắt ngay các bộ đếm nhắm mắt / ngáp / gục đầu đang chạy để tránh cộng dồn sai khi không thấy mặt.
+        - BẢO TOÀN trạng thái Cảnh Báo Cam (is_orange_alert / orange_alert_start_time / orange_reason)
+          khi mất landmark tạm thời để không ngắt ngang giọng nói nhắc nhở ORANGE_VOICE.
+          Cảnh Báo Cam chỉ kết thúc khi đủ thời lượng ORANGE_VOICE_DURATION hoặc reset_all_penalties().
+        """
+        if current_time is None:
+            current_time = time.time()
+
         if self.red_alert_face_lost or self.is_active_hazard or (self.score >= 100) or self.is_sleeping or self.is_active_head_drop:
             self.red_alert_face_lost = True
 
@@ -634,9 +643,11 @@ class FatigueManager:
         self.is_deep_yawn = False
         self.yawn_warning_logged = False
         self.deep_yawn_warning_logged = False
-        self.is_yellow_red_alert = False
-        self.yellow_red_alert_start_time = 0.0
-        self.slow_blink_until = 0.0
+
+        # Chỉ xóa slow_blink_until nếu mất mặt vượt quá ngưỡng nhấp nháy tạm thời
+        grace_time = getattr(Config, 'FACE_MISSING_TIME', 2.0)
+        if missing_duration >= grace_time:
+            self.slow_blink_until = 0.0
 
         self.head_drop_start_time = 0
         self.head_open_start_time = None
@@ -650,7 +661,11 @@ class FatigueManager:
         self.eye_reason = ""
         self.mouth_reason = ""
         self.head_reason = ""
-        if not self.red_alert_face_lost:
+
+        # Bảo toàn lý do cảnh báo Đỏ hoặc Cảnh báo Cam đang phát giọng nói
+        if self.is_orange_alert:
+            self.violation_reason = self.orange_reason or self.violation_reason
+        elif not self.red_alert_face_lost:
             self.violation_reason = ""
 
     def apply_decay(self, current_time=None):

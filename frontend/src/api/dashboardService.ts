@@ -22,6 +22,11 @@ export const alertService = {
   resolveAlert: async (id: number | string, action: string, note?: string) => {
     const res = await axiosClient.post(`/alerts/${id}/resolve`, { action, note });
     return res.data;
+  },
+
+  recordAction: async (id: number | string, action: string, note?: string) => {
+    const res = await axiosClient.post(`/alerts/${id}/action`, { action, note });
+    return res.data;
   }
 };
 

@@ -198,6 +198,51 @@ export class AlertService {
 
     return new AlertDetailResponse(updatedAlert);
   }
+
+  /**
+   * Ghi nhận thao tác can thiệp (VD: phát còi cabin khẩn cấp CABIN_ALARM)
+   * mà KHÔNG đóng/resolve nhầm cảnh báo đang hoạt động (FE-M1).
+   */
+  public static async recordAlertAction(
+    alertId: string | number,
+    userId: number,
+    organizationId: number,
+    actionName: string,
+    note?: string
+  ): Promise<{ id: string; alertId: string; action: string; resolutionStatus: string }> {
+    const idStr = String(alertId).trim();
+    if (!/^\d+$/.test(idStr)) {
+      throw new Error('ID cảnh báo không hợp lệ.');
+    }
+    const numericId = BigInt(idStr);
+
+    const existingAlert = await prisma.alert.findFirst({
+      where: {
+        id: numericId,
+        organizationId,
+      },
+    });
+    if (!existingAlert) {
+      throw new Error('Không tìm thấy cảnh báo hoặc bạn không có quyền truy cập.');
+    }
+
+    const cleanAction = (actionName || 'CABIN_ALARM').trim().toUpperCase().slice(0, 50);
+    const createdAction = await prisma.alertAction.create({
+      data: {
+        alertId: numericId,
+        action: cleanAction,
+        performedBy: userId,
+        note: (note || 'Kích hoạt còi cảnh báo cabin từ trung tâm điều hành').slice(0, 500),
+      },
+    });
+
+    return {
+      id: createdAction.id.toString(),
+      alertId: existingAlert.id.toString(),
+      action: createdAction.action,
+      resolutionStatus: existingAlert.resolutionStatus,
+    };
+  }
 }
 
 export default AlertService;

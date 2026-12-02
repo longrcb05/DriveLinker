@@ -580,7 +580,7 @@ const BACKEND_ORIGIN = (
 
 /**
  * Chuyển đổi linh hoạt đường dẫn ảnh sang URL hợp lệ hướng về Backend Next.js
- * (tự động dùng domain Vercel Backend qua VITE_API_BASE_URL hoặc localhost:3000 khi chạy local).
+ * (FE-M1: chuẩn hóa mapping NGU_GAT / GUC_DAU / NGAP_SAU / UNKNOWN và giữ đúng thư mục con).
  */
 const resolveImageUrl = (imgUrl?: string | null): string => {
   if (!imgUrl) return '';
@@ -591,11 +591,39 @@ const resolveImageUrl = (imgUrl?: string | null): string => {
     return `${BACKEND_ORIGIN}${imgUrl}`;
   }
   if (imgUrl.startsWith('/bang_chung/')) {
-    const rawName = imgUrl.replace('/bang_chung/', '');
+    const subPath = imgUrl.replace(/^\/bang_chung\/+/, '');
+    const parts = subPath.split('/').filter(Boolean);
+    const knownFolders = new Set(['CanhBaoDo', 'CanhBaoCam', 'CanhBaoVang', 'Unknown']);
+    if (parts.length >= 2 && knownFolders.has(parts[0])) {
+      const folder = parts[0];
+      const fileName = parts.slice(1).join('/');
+      return `${BACKEND_ORIGIN}/api/tracking/ai-evidence/file?folder=${encodeURIComponent(folder)}&file=${encodeURIComponent(fileName)}`;
+    }
+    const rawName = parts[parts.length - 1] || subPath;
+    const upper = rawName.toUpperCase();
     let folder = 'CanhBaoVang';
-    if (rawName.startsWith('DO_') || rawName.startsWith('DANGER_')) folder = 'CanhBaoDo';
-    else if (rawName.startsWith('CAM_') || rawName.startsWith('ORANGE_')) folder = 'CanhBaoCam';
-    return `${BACKEND_ORIGIN}/api/tracking/ai-evidence/file?folder=${folder}&file=${encodeURIComponent(rawName)}`;
+    if (
+      upper.startsWith('UNKNOWN_') ||
+      upper.includes('KHONG_THAY_KHUON_MAT')
+    ) {
+      folder = 'Unknown';
+    } else if (
+      upper.startsWith('DO_') ||
+      upper.startsWith('DANGER_') ||
+      upper.includes('NGU_GAT') ||
+      upper.includes('GUC_DAU') ||
+      upper.includes('CANH_BAO_DO')
+    ) {
+      folder = 'CanhBaoDo';
+    } else if (
+      upper.startsWith('CAM_') ||
+      upper.startsWith('ORANGE_') ||
+      upper.includes('NGAP_SAU') ||
+      upper.includes('NGAP_LIEN_TUC')
+    ) {
+      folder = 'CanhBaoCam';
+    }
+    return `${BACKEND_ORIGIN}/api/tracking/ai-evidence/file?folder=${encodeURIComponent(folder)}&file=${encodeURIComponent(rawName)}`;
   }
   return `${BACKEND_ORIGIN}${imgUrl.startsWith('/') ? '' : '/'}${imgUrl}`;
 };
@@ -692,7 +720,7 @@ export default function LiveTracking() {
 
   const EMPTY_EVIDENCE: AiEvidenceItem = {
     id: 'EV-NONE',
-    image: '/bang_chung/BINH_THUONG.jpg',
+    image: '',
     time: '--:--:--',
     date: 'Hôm nay',
     type: 'SLOW_BLINK',
@@ -767,7 +795,22 @@ export default function LiveTracking() {
             (a: any) => a.severityLevel === 'CRITICAL' && a.resolutionStatus === 'NEW'
           );
           if (activeEmergency) {
-            setCabinAlarmAlert(String(activeEmergency.id));
+            const emPlate =
+              activeEmergency.vehicle?.licensePlate ||
+              activeEmergency.licensePlate ||
+              activeEmergency.vehiclePlate ||
+              'Xe giám sát';
+            const emTypeLabel =
+              activeEmergency.alertType === 'DROWSINESS'
+                ? 'Phát hiện ngủ gật nguy hiểm'
+                : activeEmergency.alertType === 'YAWN'
+                  ? 'Phát hiện ngáp sâu liên tục'
+                  : activeEmergency.alertType || 'Cảnh báo an toàn khẩn cấp';
+            setCabinAlarmAlert((prev) =>
+              prev && prev.includes(t('tracking.alarmSent'))
+                ? prev
+                : `Cảnh báo khẩn cấp xe ${emPlate}: ${emTypeLabel}`
+            );
           }
         }
 
@@ -831,7 +874,7 @@ export default function LiveTracking() {
                   sev === 'HIGH' ? 'RED' : a.alertType === 'YAWN' || sevRaw === 'DANGER' ? 'ORANGE' : sev === 'MEDIUM' ? 'YELLOW' : 'SAFE';
                 return {
                   id: String(a.id || a.eventId || Math.random()),
-                  image: a.evidenceImageUrl || (sev === 'HIGH' ? '/bang_chung/NGU_GAT_1.5s_20261029_100605.jpg' : '/bang_chung/NGAP_20261029_100612.jpg'),
+                  image: a.evidenceImageUrl || '',
                   time: a.occurredAt
                     ? new Date(a.occurredAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
                     : '--:--:--',
@@ -885,8 +928,8 @@ export default function LiveTracking() {
                 speed: Number(p.speed || 0),
                 status: nextStatus,
                 statusLabel,
-                lat: Number(p.latitude || 10.7769),
-                lng: Number(p.longitude || 106.7009),
+                lat: typeof p.latitude === 'number' ? p.latitude : 0,
+                lng: typeof p.longitude === 'number' ? p.longitude : 0,
                 currentEar: recentEv.ear ?? 0.3,
                 currentMar: recentEv.mar ?? 0.16,
                 lastSeen: p.lastSeenAt ? new Date(p.lastSeenAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : 'Vừa xong',
@@ -1124,7 +1167,7 @@ export default function LiveTracking() {
 
     let isSyncing = false;
     let lastEvidenceFingerprint = '';
-    let latestMonitoredPlate = '43A-112.22';
+    let latestMonitoredPlate = '';
     let latestMonitoredHasLiveTelemetry = false;
 
     const syncAiData = async () => {
@@ -1505,18 +1548,21 @@ export default function LiveTracking() {
     };
   }, [vehicles]);
 
-  // Hàm kích hoạt còi cabin khẩn cấp
+  // Hàm kích hoạt còi cabin khẩn cấp (FE-M1: ghi nhận thao tác CABIN_ALARM, KHÔNG resolve nhầm cảnh báo)
   const handleTriggerCabinAlarm = async () => {
     if (!activeVehicle) return;
     setCabinAlarmAlert(`${t('tracking.alarmSent')} ${activeVehicle.plate}!`);
     try {
-      const token = localStorage.getItem('token');
       const alertId = activeVehicle.recentEvidence?.id;
-      if (token && alertId && /^\d+$/.test(String(alertId))) {
-        await alertService.resolveAlert(String(alertId), 'CABIN_ALARM', 'Kích hoạt còi báo động cabin taplo từ giao diện');
+      if (hasRealTenantToken() && alertId && /^\d+$/.test(String(alertId))) {
+        await alertService.recordAction(
+          String(alertId),
+          'CABIN_ALARM',
+          'Kích hoạt còi báo động cabin taplo từ giao diện điều hành'
+        );
       }
-    } catch {
-      // Offline fallback
+    } catch (err: any) {
+      console.warn('Ghi nhận thao tác còi cabin:', err?.response?.data?.message || err);
     }
     setTimeout(() => {
       setCabinAlarmAlert(null);
@@ -1561,8 +1607,12 @@ export default function LiveTracking() {
       const data = res?.data;
       if (data?.mode === 'cloud') {
         if (nextAction === 'start') {
+          const params = new URLSearchParams();
+          if (activeVehicle?.plate) params.set('plate', activeVehicle.plate);
+          if (aiServiceStatus?.deviceCode) params.set('deviceCode', aiServiceStatus.deviceCode);
+          const q = params.toString();
           window.open(
-            `/camera?plate=${encodeURIComponent(activeVehicle?.plate || '51A-112.34')}&deviceCode=PI-001`,
+            q ? `/camera?${q}` : '/camera',
             '_blank',
             'noopener,noreferrer'
           );
@@ -1962,7 +2012,7 @@ export default function LiveTracking() {
 
                 {/* CỘT TRÁI: HÌNH ẢNH BẰNG CHỨNG */}
                 <div className="lg:col-span-7 flex flex-col">
-                  {currentEvidence ? (
+                  {currentEvidence && currentEvidence.image ? (
                     <div className="relative rounded-xl overflow-hidden bg-slate-950 border border-slate-200/80 group flex-1 min-h-[290px] flex items-center justify-center">
                       <img
                         src={resolveImageUrl(currentEvidence.image)}

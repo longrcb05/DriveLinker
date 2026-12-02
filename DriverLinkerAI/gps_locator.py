@@ -13,8 +13,15 @@ import urllib.request
 
 # Cache kết quả GPS có thời hạn (TTL) — không giữ lỗi mãi mãi
 _gps_cache = None
+_gps_coords_cache = None
 _gps_cache_expires_at = 0.0
 _gps_lock = threading.Lock()
+
+
+def get_last_coordinates():
+    """Trả về tuple (lat, lon) hợp lệ gần nhất nếu đã xác định được GPS, ngược lại None."""
+    with _gps_lock:
+        return _gps_coords_cache
 
 SUCCESS_CACHE_TTL_SECONDS = 1800.0  # 30 phút cho kết quả GPS thành công
 FAILURE_RETRY_TTL_SECONDS = 60.0    # 60 giây sẽ tự thử lại nếu trước đó mất mạng / lỗi
@@ -116,7 +123,7 @@ def get_location(force_refresh: bool = False):
     Trả về chuỗi dạng: "16.0649N, 108.2027E (Thanh Khe, Da Nang)"
     Nếu thất bại, trả về "Khong xac dinh" và KHÔNG cache vĩnh viễn (sẽ thử lại sau 60s).
     """
-    global _gps_cache, _gps_cache_expires_at
+    global _gps_cache, _gps_coords_cache, _gps_cache_expires_at
     now = time.monotonic()
     with _gps_lock:
         if not force_refresh and _gps_cache is not None and now < _gps_cache_expires_at:
@@ -157,6 +164,7 @@ def get_location(force_refresh: bool = False):
 
     with _gps_lock:
         _gps_cache = location_str
+        _gps_coords_cache = (float(lat), float(lon))
         _gps_cache_expires_at = time.monotonic() + SUCCESS_CACHE_TTL_SECONDS
 
     return location_str

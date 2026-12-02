@@ -74,6 +74,37 @@ export class AlertController {
       return handleApiError(error, 'Lỗi xử lý cảnh báo.');
     }
   }
+
+  /**
+   * POST /api/alerts/[id]/action (Ghi nhận thao tác can thiệp như kích hoạt còi cabin, không đóng cảnh báo)
+   */
+  static async recordAction(request: NextRequest, alertId: string) {
+    try {
+      const userPayload = await RoleGuard.requireAuth(request);
+      RoleGuard.requireWriteAccess(userPayload);
+
+      let note: string | undefined;
+      let action = 'CABIN_ALARM';
+      try {
+        const body = await request.json();
+        if (typeof body?.note === 'string') note = body.note;
+        if (typeof body?.action === 'string' && body.action.trim()) action = body.action.trim();
+      } catch {
+        // Body có thể để trống
+      }
+
+      const recorded = await AlertService.recordAlertAction(
+        alertId,
+        userPayload.userId,
+        userPayload.organizationId,
+        action,
+        note
+      );
+      return ApiResponse.success(recorded, 'Đã ghi nhận thao tác can thiệp cảnh báo.');
+    } catch (error: unknown) {
+      return handleApiError(error, 'Lỗi ghi nhận thao tác cảnh báo.');
+    }
+  }
 }
 
 export default AlertController;
