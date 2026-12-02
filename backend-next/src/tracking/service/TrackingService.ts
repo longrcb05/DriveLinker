@@ -98,6 +98,8 @@ export class TrackingService {
         model: v.model || 'N/A',
         make: v.brand || 'N/A',
         vehicleType: v.vehicleType || 'Car',
+        driverName: v.driverName || null,
+        driverPhone: v.driverPhone || null,
         status: v.status,
         movementStatus: v.movementStatus || 'STOPPED',
         latitude: v.lastLatitude ? Number(v.lastLatitude) : null,

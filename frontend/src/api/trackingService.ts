@@ -16,6 +16,8 @@ export interface LiveVehiclePosition {
   make: string;
   year?: number;
   vin?: string;
+  driverName?: string | null;
+  driverPhone?: string | null;
   status: string;
   movementStatus: string;
   latitude: number | null;

@@ -12,6 +12,7 @@ export class VehicleResponse {
   model: string | null;
   year: number | null;
   seats: number | null;
+  driverName: string | null;
   driverPhone: string | null;
   status: string;
   movementStatus: string;
@@ -28,6 +29,7 @@ export class VehicleResponse {
     this.model = vehicle.model;
     this.year = vehicle.year;
     this.seats = vehicle.seats;
+    this.driverName = vehicle.driverName;
     this.driverPhone = vehicle.driverPhone;
     this.status = vehicle.status;
     this.movementStatus = vehicle.movementStatus;

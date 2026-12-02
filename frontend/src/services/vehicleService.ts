@@ -471,6 +471,15 @@ class VehicleService {
             const normalizedBePlate = plate.replace(/\./g, '');
             const existing = prevByPlate.get(normalizedBePlate);
 
+            const hasBeDriver = 'driverName' in beVehicle;
+            const resolvedDriver = hasBeDriver
+              ? String(beVehicle.driverName || '').trim() || 'Chưa xếp tài'
+              : String(beVehicle.driver || existing?.driver || 'Chưa xếp tài');
+            const hasBePhone = 'driverPhone' in beVehicle;
+            const resolvedPhone = hasBePhone
+              ? String(beVehicle.driverPhone || '').trim()
+              : String(existing?.driverPhone || '');
+
             syncedForTenant.push({
               ...(existing || {}),
               id: plate,
@@ -483,8 +492,8 @@ class VehicleService {
                 ? `${String(beVehicle.seats)} Chỗ`
                 : String(beVehicle.vehicleType || existing?.payload || '5 Chỗ'),
               status: (String(beVehicle.status || '') as VehicleStatus) || existing?.status || 'AVAILABLE',
-              driver: String(beVehicle.driver || existing?.driver || 'Chưa xếp tài'),
-              driverPhone: String(beVehicle.driverPhone || existing?.driverPhone || ''),
+              driver: resolvedDriver,
+              driverPhone: resolvedPhone,
               speed: beVehicle.lastSpeed !== undefined ? `${String(beVehicle.lastSpeed)} km/h` : (existing?.speed || '0 km/h'),
               lat: typeof beVehicle.lastLatitude === 'number' ? beVehicle.lastLatitude : existing?.lat,
               lng: typeof beVehicle.lastLongitude === 'number' ? beVehicle.lastLongitude : existing?.lng,
@@ -644,6 +653,10 @@ class VehicleService {
     // Đồng bộ lên backend API trước khi ghi localStorage nếu có JWT thật (không nuốt lỗi thật)
     if (isRealSession) {
       try {
+        const cleanDriverName =
+          data.driver && data.driver.trim() && data.driver.trim() !== 'Chưa xếp tài'
+            ? data.driver.trim()
+            : undefined;
         const res = await axiosClient.post('/vehicles', {
           licensePlate: cleanPlate,
           vehicleType: vType,
@@ -651,6 +664,7 @@ class VehicleService {
           model: newVehicle.model,
           year: parsedYear,
           seats: parsedSeats,
+          driverName: cleanDriverName,
           driverPhone: data.driverPhone?.trim() || undefined,
         });
         const created = res.data?.data || res.data;
@@ -703,6 +717,12 @@ class VehicleService {
       try {
         const seats = data.payload !== undefined ? this.parseSeatsFromPayload(data.payload) : undefined;
         const vehicleType = data.payload !== undefined ? this.resolveVehicleType(data.payload) : undefined;
+        const normalizedDriverName =
+          data.driver === undefined
+            ? undefined
+            : data.driver.trim() && data.driver.trim() !== 'Chưa xếp tài'
+              ? data.driver.trim()
+              : null;
         await axiosClient.put(`/vehicles/${updatedVehicle.backendId}`, {
           licensePlate: data.plate,
           vehicleType,
@@ -710,6 +730,7 @@ class VehicleService {
           model: data.model,
           year: data.year,
           seats,
+          driverName: normalizedDriverName,
           driverPhone: data.driverPhone !== undefined ? (data.driverPhone.trim() || null) : undefined,
           status: data.status,
         });

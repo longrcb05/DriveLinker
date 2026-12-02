@@ -91,6 +91,7 @@ model Vehicle {
   model          String?      @map("model") @db.VarChar(50)
   year           Int?         @map("year")
   seats          Int?         @map("seats")
+  driverName     String?      @map("drivername") @db.VarChar(100)
   driverPhone    String?      @map("driverphone") @db.VarChar(20)
   organizationId Int          @map("organizationid")
   status         String       @default("AVAILABLE") @map("status") @db.VarChar(20)

@@ -7,5 +7,9 @@ export interface VehicleRequest {
   vehicleType: string;
   brand: string;
   model: string;
+  year?: number;
+  seats?: number;
+  driverName?: string | null;
+  driverPhone?: string | null;
 }
 

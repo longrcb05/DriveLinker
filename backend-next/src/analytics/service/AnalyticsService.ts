@@ -54,6 +54,7 @@ export class AnalyticsService {
             licensePlate: true,
             model: true,
             brand: true,
+            driverName: true,
           },
         },
         resolver: {
@@ -75,6 +76,7 @@ export class AnalyticsService {
         eventId: alert.eventId,
         vehicleId: alert.vehicleId,
         plateNumber: alert.vehicle?.licensePlate || 'N/A',
+        driver: alert.vehicle?.driverName || null,
         vehicleModel: alert.vehicle
           ? `${(alert.vehicle as { brand: string | null; model: string | null }).brand || ''} ${(alert.vehicle as { brand: string | null; model: string | null }).model || ''}`.trim()
           : 'N/A',

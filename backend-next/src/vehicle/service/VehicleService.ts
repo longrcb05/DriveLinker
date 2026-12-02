@@ -78,6 +78,7 @@ export class VehicleService {
   private static validateOptionalSpecs(data: {
     year?: number | null;
     seats?: number | null;
+    driverName?: string | null;
     driverPhone?: string | null;
   }): void {
     if (data.year !== undefined && data.year !== null) {
@@ -93,13 +94,17 @@ export class VehicleService {
       }
     }
 
+    if (data.driverName && data.driverName.trim().length > 100) {
+      throw new Error('Tên tài xế phụ trách tối đa 100 ký tự.');
+    }
+
     if (data.driverPhone && !/^0\d{9}$/.test(data.driverPhone.trim())) {
       throw new Error('Số điện thoại tài xế phải gồm 10 chữ số và bắt đầu bằng số 0.');
     }
   }
 
   public static async createVehicle(
-    request: VehicleRequest & { year?: number; seats?: number; driverPhone?: string },
+    request: VehicleRequest,
     organizationId: number
   ): Promise<VehicleResponse> {
     const normalizedPlate = (request.licensePlate || '').trim().toUpperCase().replace(/\./g, '');
@@ -138,6 +143,7 @@ export class VehicleService {
         model: normalizedModel,
         year: request.year ?? null,
         seats: request.seats ?? null,
+        driverName: request.driverName?.trim() || null,
         driverPhone: request.driverPhone?.trim() || null,
         organizationId: organizationId,
         status: 'AVAILABLE',
@@ -182,6 +188,7 @@ export class VehicleService {
       model?: string;
       year?: number;
       seats?: number;
+      driverName?: string | null;
       driverPhone?: string | null;
       status?: string;
     }
@@ -231,7 +238,18 @@ export class VehicleService {
         model: data.model?.trim(),
         year: data.year,
         seats: data.seats,
-        driverPhone: data.driverPhone === null ? null : data.driverPhone?.trim(),
+        driverName:
+          data.driverName === undefined
+            ? undefined
+            : data.driverName === null
+              ? null
+              : data.driverName.trim() || null,
+        driverPhone:
+          data.driverPhone === undefined
+            ? undefined
+            : data.driverPhone === null
+              ? null
+              : data.driverPhone.trim() || null,
         status: data.status,
       },
     });
