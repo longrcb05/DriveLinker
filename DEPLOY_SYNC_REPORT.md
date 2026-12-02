@@ -136,24 +136,22 @@ Do nguyên tắc an toàn không tự ý thực hiện thao tác `git push` thay
 ### A. Cập nhật Frontend / Backend lên GitHub (tự động deploy Vercel & Render)
 ```powershell
 cd "D:\Capstone 1\drivelinker"
-git add frontend/src/render/DriverCamera.tsx frontend/public/sounds DriverLinkerAI/api_server.py DriverLinkerAI/Dockerfile DriverLinkerAI/requirements-cloud.txt DriverLinkerAI/.dockerignore DEPLOY_SYNC_REPORT.md
+git add frontend/src/render/DriverCamera.tsx frontend/public/sounds DriverLinkerAI/app.py DriverLinkerAI/api_server.py DriverLinkerAI/Dockerfile DriverLinkerAI/requirements-cloud.txt DriverLinkerAI/requirements-hf.txt DriverLinkerAI/.dockerignore DEPLOY_SYNC_REPORT.md
 git commit -m "feat(ai-sync): sync 100% localhost CAM engine, HUD and audio to Hugging Face Spaces & Vercel"
 git push origin Long
 ```
 
-### B. Đẩy thư mục `DriverLinkerAI` lên Hugging Face Spaces
-*(Lưu ý: đảm bảo đã cài `git-lfs` cho các file trọng số `.pt` / `.task`, và đẩy riêng nội dung trong `DriverLinkerAI` lên repo Space `https://huggingface.co/spaces/longrcb05/drivelinker-ai`)*:
+### B. Đẩy thư mục `DriverLinkerAI` lên Hugging Face Spaces (`sdk: gradio`, entrypoint `app.py`)
+*(Giữ nguyên `README.md`, `packages.txt`, `.gitattributes` của Space; dùng `requirements-hf.txt` làm `requirements.txt`; loại trừ `*.png` để không bị Hugging Face Xet chặn file ảnh)*:
 ```powershell
-# Nếu chưa từng clone Space về máy:
-git clone https://huggingface.co/spaces/longrcb05/drivelinker-ai "D:\Capstone 1\hf-drivelinker-ai"
-
-# Đồng bộ các file chuẩn từ DriverLinkerAI sang thư mục Space (bỏ qua .env, bang_chung, dataset, logs):
-robocopy "D:\Capstone 1\drivelinker\DriverLinkerAI" "D:\Capstone 1\hf-drivelinker-ai" /E /XD .git __pycache__ bang_chung "Drowsiness Detectin Using Yolov8.v1i.yolov8" docx tests dl_cloud_sessions venv .venv /XF .env .env.* *.log *.jsonl *.csv canh_bao_log.* canh_bao_buon_ngu.mp3
-
-# Push lên Hugging Face Spaces để Space tự rebuild Docker:
 cd "D:\Capstone 1\hf-drivelinker-ai"
-git lfs track "*.pt" "*.task"
+git reset --hard origin/main
+
+robocopy "D:\Capstone 1\drivelinker\DriverLinkerAI" "D:\Capstone 1\hf-drivelinker-ai" /E /XD .git __pycache__ bang_chung "Drowsiness Detectin Using Yolov8.v1i.yolov8" docx tests dl_cloud_sessions venv .venv /XF .env .env.* *.log *.jsonl *.csv *.png canh_bao_log.* canh_bao_buon_ngu.mp3 README.md last.pt requirements.txt
+
+Copy-Item -Force "D:\Capstone 1\drivelinker\DriverLinkerAI\requirements-hf.txt" "D:\Capstone 1\hf-drivelinker-ai\requirements.txt"
+
 git add .
-git commit -m "sync: 100% parity with localhost DriverLinker Edge AI"
+git commit -m "sync: 100% parity with localhost DriverLinker Edge AI (app.py + api_server.py)"
 git push origin main
 ```
