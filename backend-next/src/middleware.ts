@@ -18,6 +18,9 @@ function isAllowedOrigin(origin: string | null): boolean {
   if (/^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)) {
     return true;
   }
+  if (/^https:\/\/[a-z0-9-]+\.hf\.space$/i.test(origin)) {
+    return true;
+  }
   return getAllowedOrigins().includes(origin);
 }
 
@@ -40,7 +43,7 @@ function buildCorsHeaders(origin: string | null): Record<string, string> {
     'Access-Control-Allow-Credentials': 'true',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, PATCH, OPTIONS',
     'Access-Control-Allow-Headers':
-      'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization, X-Tenant-ID, X-Device-Code, X-Device-Token',
+      'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization, X-Tenant-ID, X-Device-Code, X-Device-Token, x-api-key',
     'Access-Control-Max-Age': '86400',
   };
 }

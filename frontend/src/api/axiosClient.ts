@@ -33,9 +33,10 @@ export const hasRealCoreToken = (): boolean => {
   return Boolean(token && !isLocalFallbackToken(token));
 };
 
-export const isKnownDemoTenant = (tenantId?: string | null): boolean =>
-  Boolean(tenantId && ['COMPANY_A', 'COMPANY_B', 'COMPANY_C'].includes(tenantId));
-
+export const isKnownDemoTenant = (tenantId?: string | null): boolean => {
+  const normalized = String(tenantId || '').trim().toUpperCase();
+  return normalized === 'COMPANY_A' || normalized === 'COMPANY_B' || normalized === 'COMPANY_C';
+};
 const axiosClient = axios.create({
   baseURL,
   headers: {

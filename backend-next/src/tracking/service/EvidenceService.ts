@@ -21,6 +21,20 @@ function escapeHtml(val: unknown): string {
 }
 
 export class EvidenceService {
+  // Cache metadata của file ảnh bằng chứng đã quét trên đĩa (bất biến sau khi ghi xong)
+  // giúp giảm thời gian quét 200+ file từ ~400-800ms xuống ~1-3ms mỗi chu kỳ poll.
+  private static localFileMetaCache = new Map<
+    string,
+    {
+      occurredDate: Date;
+      displayTime: string;
+      displayDate: string;
+      timestamp: number;
+      mtimeMs: number;
+      sizeBytes: number;
+    }
+  >();
+
   /**
    * Lưu ảnh bằng chứng từ thiết bị IoT/AI:
    * - Lưu nhị phân vào bảng PostgreSQL `AiEvidenceImage` (hoạt động ổn định trên Vercel Serverless + Neon/Supabase).
@@ -75,14 +89,23 @@ export class EvidenceService {
         : `ev_${vehicleId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
 
     const rawFolder = (data.folder || '').trim();
-    const folder: 'CanhBaoVang' | 'CanhBaoCam' | 'CanhBaoDo' =
+    const rawFolderUpper = rawFolder.toUpperCase();
+    const folder: 'CanhBaoVang' | 'CanhBaoCam' | 'CanhBaoDo' | 'Unknown' =
       rawFolder === 'CanhBaoDo'
         ? 'CanhBaoDo'
         : rawFolder === 'CanhBaoCam'
           ? 'CanhBaoCam'
-          : 'CanhBaoVang';
-    const alertLevel: 'YELLOW' | 'ORANGE' | 'RED' =
-      folder === 'CanhBaoDo' ? 'RED' : folder === 'CanhBaoCam' ? 'ORANGE' : 'YELLOW';
+          : rawFolderUpper === 'UNKNOWN'
+            ? 'Unknown'
+            : 'CanhBaoVang';
+    const alertLevel: 'YELLOW' | 'ORANGE' | 'RED' | 'UNKNOWN' =
+      folder === 'CanhBaoDo'
+        ? 'RED'
+        : folder === 'CanhBaoCam'
+          ? 'ORANGE'
+          : folder === 'Unknown'
+            ? 'UNKNOWN'
+            : 'YELLOW';
 
     let evidenceUrl = '';
 
@@ -297,7 +320,7 @@ export class EvidenceService {
   static async getAiFolderEvidence(options?: {
     vehicleId?: number;
     licensePlate?: string;
-    folderFilter?: 'YELLOW' | 'ORANGE' | 'RED' | 'ALL';
+    folderFilter?: 'YELLOW' | 'ORANGE' | 'RED' | 'UNKNOWN' | 'ALL';
   }) {
     // Danh sách đường dẫn khả dĩ đến thư mục bang_chung của DriverLinkerAI
     const candidatePaths = [
@@ -334,12 +357,12 @@ export class EvidenceService {
       return {
         recent: null,
         items: [],
-        counts: { total: 0, yellow: 0, orange: 0, red: 0 },
+        counts: { total: 0, yellow: 0, orange: 0, red: 0, unknown: 0 },
         aiOnline: true
       };
     }
 
-    // Cấu hình metadata cho 3 thư mục cảnh báo gốc
+    // Cấu hình metadata cho 4 thư mục cảnh báo gốc (Vàng, Cam, Đỏ, Unknown)
     const folderConfigs = [
       {
         dirName: 'CanhBaoVang',
@@ -364,6 +387,14 @@ export class EvidenceService {
         severity: 'HIGH' as const,
         label: 'Cảnh báo Đỏ',
         defaultAction: 'Kích hoạt còi báo động khẩn cấp Cabin'
+      },
+      {
+        dirName: 'Unknown',
+        key: 'UNKNOWN',
+        alertLevel: 'UNKNOWN' as const,
+        severity: 'LOW' as const,
+        label: 'Unknown (Không thấy khuôn mặt)',
+        defaultAction: 'Hệ thống AI phát cảnh báo giọng nói: Camera không thấy khuôn mặt'
       }
     ];
 
@@ -394,7 +425,18 @@ export class EvidenceService {
       let typeCode = 'DROWSY';
       const upper = baseNameNoExt.toUpperCase();
 
-      if (upper.includes('CHOP_MAT')) {
+      if (
+        fConfig.key === 'UNKNOWN' ||
+        upper.includes('KHONG_THAY_KHUON_MAT') ||
+        upper.includes('NO_FACE') ||
+        upper.includes('MAT_MAT') ||
+        upper.includes('UNKNOWN')
+      ) {
+        typeName = durMatch
+          ? `Camera không thấy khuôn mặt (${duration})`
+          : 'Camera không thấy khuôn mặt';
+        typeCode = 'NO_FACE';
+      } else if (upper.includes('CHOP_MAT')) {
         typeName = `Chớp mắt chậm (${duration}) - Mắt lờ đờ`;
         typeCode = 'SLOW_BLINK';
       } else if (upper.includes('NGAP_SAU') || upper.includes('NGAP')) {
@@ -422,7 +464,12 @@ export class EvidenceService {
       let evMar = 0.05;
       let evScore = 0;
 
-      if (typeCode === 'SLOW_BLINK') {
+      if (typeCode === 'NO_FACE') {
+        // Không phát hiện khuôn mặt trong khung hình camera
+        evEar = 0.0;
+        evMar = 0.0;
+        evScore = 0;
+      } else if (typeCode === 'SLOW_BLINK') {
         // Chớp mắt chậm: EAR giảm sâu (0.19 - 0.23), miệng bình thường (0.05)
         evEar = 0.20;
         evMar = 0.05;
@@ -494,6 +541,7 @@ export class EvidenceService {
     let yellowCount = 0;
     let orangeCount = 0;
     let redCount = 0;
+    let unknownCount = 0;
 
     for (const fConfig of folderConfigs) {
       const folderPath = path.join(aiBasePath, fConfig.dirName);
@@ -505,83 +553,104 @@ export class EvidenceService {
       }
 
       const isActiveFolder = activeFolders.some(af => af.key === fConfig.key);
+      const imageFiles = files.filter(f => /\.(jpg|jpeg|png)$/i.test(f));
 
-      // Quét toàn bộ file ảnh hợp lệ trong từng thư mục để đếm và luôn xác định ảnh mới nhất toàn cục
-      for (const fileName of files) {
-        if (!/\.(jpg|jpeg|png)$/i.test(fileName)) continue;
-        const filePath = path.join(folderPath, fileName);
-        try {
-          const st = await fs.stat(filePath);
-          // Lọc bỏ file rỗng hoặc file đang ghi chưa hoàn tất (dưới 10KB)
-          if (st.size < 10240) continue;
-
-          if (fConfig.key === 'YELLOW') yellowCount++;
-          else if (fConfig.key === 'ORANGE') orangeCount++;
-          else if (fConfig.key === 'RED') redCount++;
-
-          // Phân tích tên file: VD: VANG_CHOP_MAT_CHAM_0.35s_20261127_191037.jpg
-          const baseNameNoExt = fileName.replace(/\.[^/.]+$/, '');
-          const tsMatch = baseNameNoExt.match(/_(\d{8})_(\d{6})$/);
-
-          let occurredDate = st.mtime;
-          let displayTime = st.mtime.toLocaleTimeString('vi-VN');
-          let displayDate = st.mtime.toLocaleDateString('vi-VN');
-
-          if (tsMatch) {
-            const y = tsMatch[1].slice(0, 4);
-            const m = tsMatch[1].slice(4, 6);
-            const d = tsMatch[1].slice(6, 8);
-            const hh = tsMatch[2].slice(0, 2);
-            const mm = tsMatch[2].slice(2, 4);
-            const ss = tsMatch[2].slice(4, 6);
-            const parsedDate = new Date(`${y}-${m}-${d}T${hh}:${mm}:${ss}`);
-            if (!isNaN(parsedDate.getTime())) {
-              occurredDate = parsedDate;
-              displayTime = `${hh}:${mm}:${ss}`;
-              displayDate = `${d}/${m}/${y}`;
-            }
+      // Đọc stat song song CHỈ cho file mới chưa có trong cache (file cũ bất biến đọc thẳng từ RAM)
+      const resolvedEntries = await Promise.all(
+        imageFiles.map(async (fileName) => {
+          const cacheKey = `${fConfig.dirName}/${fileName}`;
+          const cached = EvidenceService.localFileMetaCache.get(cacheKey);
+          if (cached) {
+            return { fileName, ...cached };
           }
+          const filePath = path.join(folderPath, fileName);
+          try {
+            const st = await fs.stat(filePath);
+            // Lọc bỏ file rỗng hoặc file đang ghi chưa hoàn tất (dưới 5KB)
+            if (st.size < 5120) return null;
 
-          const tsMs = occurredDate.getTime();
-          if (
-            !latestOverall ||
-            tsMs > latestOverall.timestamp ||
-            (tsMs === latestOverall.timestamp && st.mtimeMs > latestOverall.mtimeMs)
-          ) {
-            latestOverall = {
-              fConfig,
-              fileName,
+            const baseNameNoExt = fileName.replace(/\.[^/.]+$/, '');
+            const tsMatch = baseNameNoExt.match(/_(\d{8})_(\d{6})$/);
+
+            let occurredDate = st.mtime;
+            let displayTime = st.mtime.toLocaleTimeString('vi-VN');
+            let displayDate = st.mtime.toLocaleDateString('vi-VN');
+
+            if (tsMatch) {
+              const y = tsMatch[1].slice(0, 4);
+              const m = tsMatch[1].slice(4, 6);
+              const d = tsMatch[1].slice(6, 8);
+              const hh = tsMatch[2].slice(0, 2);
+              const mm = tsMatch[2].slice(2, 4);
+              const ss = tsMatch[2].slice(4, 6);
+              const parsedDate = new Date(`${y}-${m}-${d}T${hh}:${mm}:${ss}`);
+              if (!isNaN(parsedDate.getTime())) {
+                occurredDate = parsedDate;
+                displayTime = `${hh}:${mm}:${ss}`;
+                displayDate = `${d}/${m}/${y}`;
+              }
+            }
+
+            const entry = {
               occurredDate,
               displayTime,
               displayDate,
-              timestamp: tsMs,
+              timestamp: occurredDate.getTime(),
               mtimeMs: st.mtimeMs,
-              sizeBytes: st.size
+              sizeBytes: st.size,
             };
+            EvidenceService.localFileMetaCache.set(cacheKey, entry);
+            return { fileName, ...entry };
+          } catch {
+            return null;
           }
+        })
+      );
 
-          // Chỉ bổ sung vào danh sách items nếu thư mục này nằm trong bộ lọc activeFolders
-          if (isActiveFolder) {
-            allItems.push(
-              buildEvidenceItem(
-                fConfig,
-                fileName,
-                occurredDate,
-                displayTime,
-                displayDate,
-                st.mtimeMs,
-                st.size
-              )
-            );
-          }
-        } catch (fileErr) {
-          // Bỏ qua nếu có lỗi đọc stat của file riêng lẻ
+      for (const entry of resolvedEntries) {
+        if (!entry) continue;
+        if (fConfig.key === 'YELLOW') yellowCount++;
+        else if (fConfig.key === 'ORANGE') orangeCount++;
+        else if (fConfig.key === 'RED') redCount++;
+        else if (fConfig.key === 'UNKNOWN') unknownCount++;
+
+        if (
+          !latestOverall ||
+          entry.timestamp > latestOverall.timestamp ||
+          (entry.timestamp === latestOverall.timestamp && entry.mtimeMs > latestOverall.mtimeMs)
+        ) {
+          latestOverall = {
+            fConfig,
+            fileName: entry.fileName,
+            occurredDate: entry.occurredDate,
+            displayTime: entry.displayTime,
+            displayDate: entry.displayDate,
+            timestamp: entry.timestamp,
+            mtimeMs: entry.mtimeMs,
+            sizeBytes: entry.sizeBytes,
+          };
+        }
+
+        if (isActiveFolder) {
+          allItems.push(
+            buildEvidenceItem(
+              fConfig,
+              entry.fileName,
+              entry.occurredDate,
+              entry.displayTime,
+              entry.displayDate,
+              entry.mtimeMs,
+              entry.sizeBytes
+            )
+          );
         }
       }
     }
 
     // Sắp xếp giảm dần theo thời gian (mới nhất lên đầu, cùng giây xét theo mtimeMs)
+    // và giới hạn 80 ảnh mới nhất cho payload nhẹ, render tức thì (counts vẫn đếm đủ toàn bộ)
     allItems.sort((a, b) => (b.timestamp - a.timestamp) || ((b.mtimeMs || 0) - (a.mtimeMs || 0)));
+    const slicedItems = allItems.slice(0, 80);
 
     // Luôn trả về ảnh mới nhất trên toàn bộ 3 thư mục để khung chính tự động đẩy cảnh báo mới nhất lên ngay lập tức
     // ngay cả khi người giám sát đang mở xem một thư mục lọc khác (VD: đang xem Vàng mà có Đỏ mới về)
@@ -599,12 +668,13 @@ export class EvidenceService {
 
     return {
       recent,
-      items: allItems,
+      items: slicedItems,
       counts: {
-        total: yellowCount + orangeCount + redCount,
+        total: yellowCount + orangeCount + redCount + unknownCount,
         yellow: yellowCount,
         orange: orangeCount,
-        red: redCount
+        red: redCount,
+        unknown: unknownCount
       },
       aiOnline: true
     };
@@ -616,7 +686,7 @@ export class EvidenceService {
   static async getCloudDbEvidence(options?: {
     vehicleId?: number;
     licensePlate?: string;
-    folderFilter?: 'YELLOW' | 'ORANGE' | 'RED' | 'ALL';
+    folderFilter?: 'YELLOW' | 'ORANGE' | 'RED' | 'UNKNOWN' | 'ALL';
   }) {
     const normalizedTargetPlate = (options?.licensePlate || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const isMonitoredVehicle =
@@ -629,7 +699,7 @@ export class EvidenceService {
       return {
         recent: null,
         items: [],
-        counts: { total: 0, yellow: 0, orange: 0, red: 0 },
+        counts: { total: 0, yellow: 0, orange: 0, red: 0, unknown: 0 },
         aiOnline: AiLiveStateManager.isTelemetryFresh(),
       };
     }
@@ -651,49 +721,64 @@ export class EvidenceService {
           capturedAt: true,
         },
         orderBy: { capturedAt: 'desc' },
-        take: 120,
+        take: 60,
       });
 
       let yellowCount = 0;
       let orangeCount = 0;
       let redCount = 0;
+      let unknownCount = 0;
 
       const mapRow = (row: (typeof rows)[number]) => {
         const levelUpper = (row.alertLevel || 'YELLOW').toUpperCase();
-        const alertLevel = (levelUpper === 'RED' ? 'RED' : levelUpper === 'ORANGE' ? 'ORANGE' : 'YELLOW') as
-          | 'YELLOW'
-          | 'ORANGE'
-          | 'RED';
+        const isUnknown =
+          levelUpper === 'UNKNOWN' ||
+          (row.folder || '').toLowerCase() === 'unknown' ||
+          (row.fileName || '').toUpperCase().includes('KHONG_THAY_KHUON_MAT') ||
+          (row.reason || '').toUpperCase().includes('KHÔNG THẤY KHUÔN MẶT');
+        const alertLevel = (
+          isUnknown
+            ? 'UNKNOWN'
+            : levelUpper === 'RED'
+              ? 'RED'
+              : levelUpper === 'ORANGE'
+                ? 'ORANGE'
+                : 'YELLOW'
+        ) as 'YELLOW' | 'ORANGE' | 'RED' | 'UNKNOWN';
         const severity = (alertLevel === 'RED' ? 'HIGH' : alertLevel === 'ORANGE' ? 'MEDIUM' : 'LOW') as
           | 'LOW'
           | 'MEDIUM'
           | 'HIGH';
         const defaultAction =
-          alertLevel === 'RED'
-            ? 'Kích hoạt còi báo động khẩn cấp Cabin'
-            : alertLevel === 'ORANGE'
-              ? 'Hệ thống AI phát giọng nói nhắc nhở tài xế tập trung'
-              : 'Hiển thị đèn cảnh báo Taplo Cabin';
+          alertLevel === 'UNKNOWN'
+            ? 'Hệ thống AI phát cảnh báo giọng nói: Camera không thấy khuôn mặt'
+            : alertLevel === 'RED'
+              ? 'Kích hoạt còi báo động khẩn cấp Cabin'
+              : alertLevel === 'ORANGE'
+                ? 'Hệ thống AI phát giọng nói nhắc nhở tài xế tập trung'
+                : 'Hiển thị đèn cảnh báo Taplo Cabin';
 
         const dt = row.capturedAt;
         const vnDate = new Date(dt.getTime() + 7 * 60 * 60 * 1000);
         const displayTime = `${String(vnDate.getUTCHours()).padStart(2, '0')}:${String(vnDate.getUTCMinutes()).padStart(2, '0')}:${String(vnDate.getUTCSeconds()).padStart(2, '0')}`;
         const displayDate = `${String(vnDate.getUTCDate()).padStart(2, '0')}/${String(vnDate.getUTCMonth() + 1).padStart(2, '0')}/${vnDate.getUTCFullYear()}`;
         const upperFile = (row.fileName || '').toUpperCase();
-        const typeCode = upperFile.includes('CHOP_MAT')
-          ? 'SLOW_BLINK'
-          : upperFile.includes('NGAP')
-            ? 'YAWN'
-            : upperFile.includes('GUC_DAU')
-              ? 'HEAD_DROP'
-              : upperFile.includes('5_LAN_VANG')
-                ? 'REPEATED_WARNING'
-                : 'DROWSY';
+        const typeCode = isUnknown
+          ? 'NO_FACE'
+          : upperFile.includes('CHOP_MAT')
+            ? 'SLOW_BLINK'
+            : upperFile.includes('NGAP')
+              ? 'YAWN'
+              : upperFile.includes('GUC_DAU')
+                ? 'HEAD_DROP'
+                : upperFile.includes('5_LAN_VANG')
+                  ? 'REPEATED_WARNING'
+                  : 'DROWSY';
 
         return {
           id: `CLOUD-EV-${row.id.toString()}`,
           folder: alertLevel,
-          folderName: row.folder || 'CanhBaoVang',
+          folderName: row.folder || (isUnknown ? 'Unknown' : 'CanhBaoVang'),
           fileName: row.fileName,
           image: `/api/tracking/ai-evidence/file?id=${row.id.toString()}`,
           time: displayTime,
@@ -702,13 +787,13 @@ export class EvidenceService {
           timestamp: dt.getTime(),
           mtimeMs: dt.getTime(),
           type: typeCode,
-          typeName: row.reason || 'Phát hiện mệt mỏi / Mất tập trung',
+          typeName: row.reason || (isUnknown ? 'Camera không thấy khuôn mặt' : 'Phát hiện mệt mỏi / Mất tập trung'),
           severity,
           alertLevel,
           duration: row.duration || '1.0s',
-          ear: row.ear ?? (alertLevel === 'RED' ? 0.14 : 0.22),
-          mar: row.mar ?? 0.08,
-          score: row.drowsinessScore ?? (alertLevel === 'RED' ? 100 : alertLevel === 'ORANGE' ? 80 : 60),
+          ear: isUnknown ? 0 : (row.ear ?? (alertLevel === 'RED' ? 0.14 : 0.22)),
+          mar: isUnknown ? 0 : (row.mar ?? 0.08),
+          score: isUnknown ? 0 : (row.drowsinessScore ?? (alertLevel === 'RED' ? 100 : alertLevel === 'ORANGE' ? 80 : 60)),
           speed: '52 km/h',
           location: 'Tọa độ GPS Trạm Giám Sát',
           licensePlate: options?.licensePlate || row.vehiclePlate || '43A-112.22',
@@ -721,6 +806,7 @@ export class EvidenceService {
       for (const item of mapped) {
         if (item.alertLevel === 'RED') redCount++;
         else if (item.alertLevel === 'ORANGE') orangeCount++;
+        else if (item.alertLevel === 'UNKNOWN') unknownCount++;
         else yellowCount++;
       }
 
@@ -733,10 +819,11 @@ export class EvidenceService {
         recent: mapped[0] || null,
         items: filteredItems,
         counts: {
-          total: yellowCount + orangeCount + redCount,
+          total: yellowCount + orangeCount + redCount + unknownCount,
           yellow: yellowCount,
           orange: orangeCount,
           red: redCount,
+          unknown: unknownCount,
         },
         aiOnline: AiLiveStateManager.isTelemetryFresh() || mapped.length > 0,
       };
@@ -745,7 +832,7 @@ export class EvidenceService {
       return {
         recent: null,
         items: [],
-        counts: { total: 0, yellow: 0, orange: 0, red: 0 },
+        counts: { total: 0, yellow: 0, orange: 0, red: 0, unknown: 0 },
         aiOnline: false,
       };
     }
@@ -778,8 +865,8 @@ export class EvidenceService {
    * @param fileName - Tên file ảnh cần tải
    */
   static async streamEvidenceFile(folderName: string, fileName: string) {
-    // 1. Kiểm tra an toàn: Chỉ cho phép truy cập đúng 3 thư mục bằng chứng gốc
-    const allowedFolders = ['CanhBaoVang', 'CanhBaoCam', 'CanhBaoDo'];
+    // 1. Kiểm tra an toàn: Chỉ cho phép truy cập đúng 4 thư mục bằng chứng gốc
+    const allowedFolders = ['CanhBaoVang', 'CanhBaoCam', 'CanhBaoDo', 'Unknown'];
     if (!allowedFolders.includes(folderName)) {
       throw new Error('Thư mục bằng chứng không hợp lệ.');
     }

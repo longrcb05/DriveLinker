@@ -188,6 +188,7 @@ class Config:
     TOC_DO        = "0 km/h"         # Tốc độ hiện tại (cập nhật từ OBD hoặc GPS nếu có)
 
     # Thư mục con lưu ảnh phân loại theo mức cảnh báo
-    EVIDENCE_DIR_VANG = "bang_chung/CanhBaoVang"
-    EVIDENCE_DIR_CAM  = "bang_chung/CanhBaoCam"
-    EVIDENCE_DIR_DO   = "bang_chung/CanhBaoDo"
+    EVIDENCE_DIR_VANG    = "bang_chung/CanhBaoVang"
+    EVIDENCE_DIR_CAM     = "bang_chung/CanhBaoCam"
+    EVIDENCE_DIR_DO      = "bang_chung/CanhBaoDo"
+    EVIDENCE_DIR_UNKNOWN = "bang_chung/Unknown"

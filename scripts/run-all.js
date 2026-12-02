@@ -1,16 +1,13 @@
 /**
  * scripts/run-all.js
  * 
- * Bộ điều phối khởi chạy song song 3 chương trình độc lập:
+ * Bộ điều phối khởi chạy song song hệ thống web DriveLinker:
  *   1. DriveLinker Backend (Next.js - Port 3000)
  *   2. DriveLinker Frontend (React Vite - Port 5173)
- *   3. DriverLinkerAI (Edge AI Python - Nhận diện camera & xử lý buồn ngủ)
  * 
- * NGUYÊN TẮC THIẾT KẾ:
- * - AI chạy dưới dạng tiến trình độc lập, không tích hợp nội bộ vào backend/frontend.
- * - Kiểm tra trùng lặp tiến trình: Nếu DriverLinkerAI đã đang chạy thì không spawn thêm để tránh tranh chấp camera.
- * - Cô lập lỗi: Nếu AI dừng hoặc không bật được camera, Backend và Frontend vẫn hoạt động bình thường.
- * - Đóng an toàn: Bắt tín hiệu SIGINT (Ctrl + C) để giải phóng camera và tắt các tiến trình con sạch sẽ.
+ * Camera (DriverLinkerAI) được giữ ở chế độ bật/tắt theo yêu cầu thông qua nút
+ * "Bật Camera / Tắt Camera" trên giao diện Theo dõi (/tracking).
+ * Khi nhấn Ctrl + C sẽ tự động dọn dẹp sạch cả Backend, Frontend và Camera nếu đang mở.
  */
 
 const { spawn, execSync } = require('child_process');
@@ -60,7 +57,7 @@ const activeChildren = [];
 function checkExistingAiProcess() {
   try {
     if (os.platform() === 'win32') {
-      const psCommand = `powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"name = 'python.exe'\\" | Select-Object ProcessId, CommandLine | ConvertTo-Json"`;
+      const psCommand = `powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name = 'python.exe' OR Name = 'pythonw.exe'\\" | Select-Object ProcessId, CommandLine | ConvertTo-Json"`;
       const output = execSync(psCommand, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }).trim();
       if (!output) return null;
 
@@ -68,7 +65,7 @@ function checkExistingAiProcess() {
       const list = Array.isArray(processes) ? processes : [processes];
       for (const proc of list) {
         const cmd = (proc.CommandLine || '').toLowerCase();
-        if (cmd.includes('driverlinkerai') || (cmd.includes('main.py') && cmd.includes('driverlinker'))) {
+        if (cmd.includes('driverlinkerai') || cmd.includes('main.py')) {
           return proc.ProcessId;
         }
       }
@@ -80,7 +77,7 @@ function checkExistingAiProcess() {
       }
     }
   } catch (err) {
-    // Nếu có lỗi khi kiểm tra (ví dụ quyền hạn hoặc không có process), mặc định trả về null để khởi chạy bình thường
+    // Nếu có lỗi khi kiểm tra, mặc định trả về null
   }
   return null;
 }
@@ -143,7 +140,7 @@ function startService(name, command, args, cwd, colorCode) {
  * Dọn dẹp và dừng an toàn tất cả các tiến trình con khi nhận tín hiệu kết thúc từ người dùng.
  */
 function cleanupAllProcesses() {
-  console.log('\n\x1b[33m[System] Đang đóng tất cả các tiến trình DriveLinker và DriverLinkerAI\x1b[0m');
+  console.log('\n\x1b[33m[System] Đang đóng Backend, Frontend và Camera (nếu đang mở)...\x1b[0m');
   activeChildren.forEach(({ name, process: child }) => {
     try {
       if (child && !child.killed) {
@@ -159,6 +156,21 @@ function cleanupAllProcesses() {
       // Bỏ qua lỗi nếu tiến trình đã tự kết thúc trước đó
     }
   });
+
+  // Đóng thêm tiến trình Camera nếu người dùng đã bấm nút Bật Camera trên web trong lúc chạy
+  const runningCamPid = checkExistingAiProcess();
+  if (runningCamPid) {
+    try {
+      if (os.platform() === 'win32') {
+        execSync(`taskkill /pid ${runningCamPid} /T /F`, { stdio: 'ignore' });
+      } else {
+        process.kill(runningCamPid, 'SIGTERM');
+      }
+      console.log(`\x1b[32m[System] Đã đóng tiến trình Camera (PID: ${runningCamPid}) an toàn.\x1b[0m`);
+    } catch (e) {
+      // Bỏ qua nếu đã thoát
+    }
+  }
   process.exit(0);
 }
 
@@ -232,17 +244,11 @@ async function main() {
   // 2. Khởi động DriveLinker Frontend
   startService('Frontend', 'npm', ['run', 'dev'], FRONTEND_DIR, '\x1b[32m');
 
-  // 3. Kiểm tra tiến trình DriverLinkerAI trước khi spawn
-  const existingAiPid = checkExistingAiProcess();
-  if (existingAiPid) {
-    console.log(`\x1b[33m[AI] Phát hiện DriverLinkerAI đã đang chạy với PID: ${existingAiPid}.\x1b[0m`);
-    console.log(`\x1b[33m[AI] Giữ nguyên tiến trình hiện tại, không spawn trùng lặp để tránh xung đột camera.\x1b[0m`);
-  } else {
-    console.log(`\x1b[35m[AI] Chưa có tiến trình AI nào đang chạy. Tiến hành khởi chạy DriverLinkerAI\x1b[0m`);
-    startService('AI', 'python', ['main.py'], AI_DIR, '\x1b[35m');
-  }
+  // 3. Không tự động bật Camera khi chạy song song — điều khiển trực tiếp qua nút Bật/Tắt Camera trên giao diện
+  console.log('\x1b[33m[Camera] Chế độ bật/tắt theo yêu cầu: Camera chưa tự động khởi chạy.\x1b[0m');
+  console.log('\x1b[33m[Camera] Nhấn nút "Bật Camera / Tắt Camera" trên trang Theo dõi (/tracking) khi cần demo.\x1b[0m');
 
-  console.log('\x1b[36m[System] Cả 3 hệ thống đang hoạt động song song. Bấm Ctrl + C để dừng tất cả an toàn.\x1b[0m\n');
+  console.log('\x1b[36m[System] Backend (3000) + Frontend (5173) đang chạy song song. Bấm Ctrl + C để dừng toàn bộ an toàn.\x1b[0m\n');
 }
 
 module.exports = {

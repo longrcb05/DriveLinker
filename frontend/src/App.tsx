@@ -6,6 +6,7 @@ import Login from './render/Login';
 import Overview from './render/Overview';
 import Settings from './render/Settings';
 import LiveTracking from './render/LiveTracking';
+import DriverCamera from './render/DriverCamera';
 import Analytics from './render/Analytics';
 import ContractManagement from './render/ContractManagement';
 import CreateContract from './render/CreateContract';
@@ -37,6 +38,12 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Navigate to="/portal/login" replace />} />
           <Route path="/portal/login" element={<Login />} />
+
+          {/* =========================================================
+              KHU VỰC 0: CAMERA CABIN AI ĐỘC LẬP (KHÔNG SIDEBAR, KHÔNG CẦN LOGIN WEB)
+              Mở riêng tab/cửa sổ hoặc trên điện thoại/tablet gắn cabin xe
+              ========================================================= */}
+          <Route path="/camera" element={<DriverCamera />} />
 
           {/* =========================================================
               KHU VỰC 1: CORE ADMIN LÕI (BẢO MẬT & ĐỘC LẬP HOÀN TOÀN)

@@ -8,6 +8,13 @@
 import cv2
 import time
 import os
+import sys
+
+# Khi chạy ngầm bằng pythonw.exe (không mở cửa sổ terminal), đảm bảo stdout/stderr không bị None
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
 # pyrefly: ignore[missing-import]
 from ultralytics import YOLO
 # pyrefly: ignore[missing-import]
@@ -45,14 +52,15 @@ except Exception:
 _last_iot_ai_sync = 0.0
 
 # ============================================================
-# Thiết lập 3 thư mục phân loại bằng chứng theo mức cảnh báo
+# Thiết lập 4 thư mục phân loại bằng chứng theo mức cảnh báo
 # ============================================================
 EVIDENCE_DIR = "bang_chung"
-EVIDENCE_DIR_VANG = getattr(Config, 'EVIDENCE_DIR_VANG', "bang_chung/CanhBaoVang")
-EVIDENCE_DIR_CAM  = getattr(Config, 'EVIDENCE_DIR_CAM',  "bang_chung/CanhBaoCam")
-EVIDENCE_DIR_DO   = getattr(Config, 'EVIDENCE_DIR_DO',   "bang_chung/CanhBaoDo")
+EVIDENCE_DIR_VANG    = getattr(Config, 'EVIDENCE_DIR_VANG',    "bang_chung/CanhBaoVang")
+EVIDENCE_DIR_CAM     = getattr(Config, 'EVIDENCE_DIR_CAM',     "bang_chung/CanhBaoCam")
+EVIDENCE_DIR_DO      = getattr(Config, 'EVIDENCE_DIR_DO',      "bang_chung/CanhBaoDo")
+EVIDENCE_DIR_UNKNOWN = getattr(Config, 'EVIDENCE_DIR_UNKNOWN', "bang_chung/Unknown")
 
-for _d in [EVIDENCE_DIR, EVIDENCE_DIR_VANG, EVIDENCE_DIR_CAM, EVIDENCE_DIR_DO]:
+for _d in [EVIDENCE_DIR, EVIDENCE_DIR_VANG, EVIDENCE_DIR_CAM, EVIDENCE_DIR_DO, EVIDENCE_DIR_UNKNOWN]:
     if not os.path.exists(_d):
         os.makedirs(_d)
         print(f"Đã tạo thư mục: {_d}")
@@ -206,6 +214,10 @@ def _chup_anh_bang_chung(frame, reason_text, warning_level, timestamp_str, displ
         save_dir  = EVIDENCE_DIR_CAM
         level_lbl = "CAM"
         lbl_color = (0, 165, 255)   # Cam
+    elif warning_level == "Unknown":
+        save_dir  = EVIDENCE_DIR_UNKNOWN
+        level_lbl = "UNKNOWN"
+        lbl_color = (220, 140, 255) # Tím nhạt (Không thấy khuôn mặt)
     else:                            # Danger hoặc mặc định
         save_dir  = EVIDENCE_DIR_DO
         level_lbl = "DO"
@@ -245,10 +257,10 @@ def _chup_anh_bang_chung(frame, reason_text, warning_level, timestamp_str, displ
         color = lbl_color if i == 0 else (255, 255, 255)
         cv2.putText(evidence_frame, line, (8, y), font, font_scale, color, thickness, cv2.LINE_AA)
 
-    # 6. Lưu file
+    # 6. Lưu file (chất lượng JPEG 82 giảm ~2.5x dung lượng để trả ảnh cực nhanh vẫn sắc nét)
     safe_name = reason_text.replace(" ", "_").replace("/", "_").replace("(", "").replace(")", "").replace("|", "_")
     img_path  = os.path.join(save_dir, f"{level_lbl}_{safe_name}_{timestamp_str}.jpg")
-    cv2.imwrite(img_path, evidence_frame)
+    cv2.imwrite(img_path, evidence_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
     return img_path
 
 
@@ -315,6 +327,7 @@ if __name__ == "__main__":
     last_face_seen_time = time.time()
     is_face_missing_alerting = False
     last_face_missing_sound_time = 0
+    last_face_missing_evidence_time = 0
     face_was_lost = False
     face_box_smoother = SmoothBox(alpha=getattr(Config, 'YOLO_SMOOTH_ALPHA', 0.35))
 
@@ -571,6 +584,32 @@ if __name__ == "__main__":
                                 is_face_missing_alerting = True
                                 last_face_missing_sound_time = current_loop_time
                                 print("📢 CẢNH BÁO GIỌNG NÓI (1.5x): Camera không thấy khuôn mặt!")
+
+                        # Chụp ảnh bằng chứng lưu vào thư mục Unknown (cooldown 5s để chống spam ảnh)
+                        if current_loop_time - last_face_missing_evidence_time >= 5.0:
+                            last_face_missing_evidence_time = current_loop_time
+                            ts_missing = time.strftime("%Y%m%d_%H%M%S")
+                            disp_missing = time.strftime("%d/%m/%Y %H:%M:%S")
+                            missing_reason = f"KHONG_THAY_KHUON_MAT_{missing_duration:.1f}s"
+                            img_unknown = _chup_anh_bang_chung(
+                                frame         = display_frame,
+                                reason_text   = missing_reason,
+                                warning_level = "Unknown",
+                                timestamp_str = ts_missing,
+                                display_time  = disp_missing,
+                                face_box      = None,
+                                box_label     = None,
+                            )
+                            print(f"📸 [UNKNOWN] ĐÃ CHỤP ẢNH KHÔNG THẤY KHUÔN MAT ({missing_duration:.1f}s): {img_unknown}")
+                            if _iot_client and img_unknown:
+                                _iot_client.enqueue_evidence_file(
+                                    img_unknown,
+                                    folder="Unknown",
+                                    reason=f"Camera không thấy khuôn mặt ({missing_duration:.1f}s)",
+                                    drowsiness_score=0,
+                                    ear=0.0,
+                                    mar=0.0,
+                                )
 
             # Làm mịn tọa độ bounding box bằng EMA filter chống rung giật
             smoothed_face_box = face_box_smoother.update(raw_face_box)

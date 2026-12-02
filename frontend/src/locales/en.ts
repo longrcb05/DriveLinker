@@ -511,6 +511,7 @@ export const en = {
     "folderYellow": "Yellow Alert",
     "folderOrange": "Orange Alert",
     "folderRed": "Red Alert",
+    "folderUnknown": "Unknown",
     "folderAll": "All",
     "emptyFolderTitle": "No evidence photos recorded",
     "emptyFolderDesc": "Vehicle is operating safely under this level, no violation photos recorded.",

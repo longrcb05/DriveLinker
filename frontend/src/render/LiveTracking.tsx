@@ -36,7 +36,7 @@ import {
   AlertTriangle, Clock, X,
   ZoomIn, Download, Truck, User,
   History, MapPin, Phone, BellRing,
-  Flame, ShieldCheck, Siren
+  Flame, ShieldCheck, Siren, Power, Loader2
 } from 'lucide-react';
 
 // === KIỂU DỮ LIỆU BẰNG CHỨNG AI DMS ===
@@ -45,10 +45,10 @@ export interface AiEvidenceItem {
   image: string;
   time: string;
   date: string;
-  type: 'DROWSY' | 'YAWN' | 'HEAD_DROP' | 'SLOW_BLINK' | 'REPEATED_WARNING' | 'DISTRACTION' | string;
+  type: 'DROWSY' | 'YAWN' | 'HEAD_DROP' | 'SLOW_BLINK' | 'REPEATED_WARNING' | 'DISTRACTION' | 'NO_FACE' | string;
   typeName: string;
   severity: 'HIGH' | 'MEDIUM' | 'LOW';
-  alertLevel?: 'RED' | 'ORANGE' | 'YELLOW' | 'SAFE';
+  alertLevel?: 'RED' | 'ORANGE' | 'YELLOW' | 'UNKNOWN' | 'SAFE';
   folder?: string;
   folderName?: string;
   fileName?: string;
@@ -915,14 +915,14 @@ export default function LiveTracking() {
     };
   }, [tenantId]);
 
-  // Lọc lịch sử ảnh theo 3 Folder: VÀNG, CAM, ĐỎ (hoặc TẤT CẢ)
-  const [evidenceFolder, setEvidenceFolder] = useState<'YELLOW' | 'ORANGE' | 'RED' | 'ALL'>('ALL');
+  // Lọc lịch sử ảnh theo 4 Folder: VÀNG, CAM, ĐỎ, UNKNOWN (hoặc TẤT CẢ)
+  const [evidenceFolder, setEvidenceFolder] = useState<'YELLOW' | 'ORANGE' | 'RED' | 'UNKNOWN' | 'ALL'>('ALL');
 
-  // Dữ liệu hình ảnh bằng chứng quét trực tiếp từ 3 thư mục gốc của DriverLinkerAI
+  // Dữ liệu hình ảnh bằng chứng quét trực tiếp từ 4 thư mục gốc của DriverLinkerAI
   const [realAiEvidence, setRealAiEvidence] = useState<{
     recent: AiEvidenceItem | null;
     items: AiEvidenceItem[];
-    counts: { total: number; yellow: number; orange: number; red: number };
+    counts: { total: number; yellow: number; orange: number; red: number; unknown?: number };
     aiOnline: boolean;
   } | null>(null);
 
@@ -976,6 +976,9 @@ export default function LiveTracking() {
   // Trạng thái báo động còi cabin khẩn cấp
   const [cabinAlarmAlert, setCabinAlarmAlert] = useState<string | null>(null);
 
+  // Trạng thái đang xử lý nút Bật / Tắt Camera phục vụ demo
+  const [isTogglingCamera, setIsTogglingCamera] = useState<boolean>(false);
+
   // Tự động chọn xe khi có query param từ trang Tổng quan
   useEffect(() => {
     if (plateParam) {
@@ -1014,7 +1017,7 @@ export default function LiveTracking() {
     const normalizePlateKey = (plate: string) => plate.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
     const mapAlertLevelToVehicleStatus = (
-      level?: 'RED' | 'ORANGE' | 'YELLOW' | 'SAFE'
+      level?: 'RED' | 'ORANGE' | 'YELLOW' | 'UNKNOWN' | 'SAFE'
     ): LiveVehicle['status'] => {
       if (level === 'RED') return 'ALERT_RED';
       if (level === 'ORANGE') return 'ALERT_ORANGE';
@@ -1119,96 +1122,125 @@ export default function LiveTracking() {
       }
     };
 
+    let isSyncing = false;
+    let lastEvidenceFingerprint = '';
+    let latestMonitoredPlate = '43A-112.22';
+    let latestMonitoredHasLiveTelemetry = false;
+
     const syncAiData = async () => {
       if (!currentPlate) {
         setRealAiEvidence(null);
         return;
       }
+      if (isSyncing) return;
+      isSyncing = true;
       try {
-        const [statusRes, evRes] = await Promise.allSettled([
-          trackingService.getAiStatus(),
-          trackingService.getAiEvidence({
+        // Tách luồng 2 API để ảnh bằng chứng trả về hiển thị NGAY LẬP TỨC, không bị chờ getAiStatus()
+        const statusPromise = trackingService
+          .getAiStatus()
+          .then((res) => {
+            if (!isMounted || !res?.data) return;
+            const statusData = res.data;
+            setAiServiceStatus(statusData);
+            if (statusData.vehiclePlate) {
+              latestMonitoredPlate = statusData.vehiclePlate;
+            }
+
+            // Đồng bộ thời gian thực 4 trạng thái (An toàn / Cảnh báo vàng / Cảnh báo cam / Cảnh báo đỏ)
+            const monitoredKey = normalizePlateKey(latestMonitoredPlate);
+            const hasFreshTelemetry =
+              Boolean(statusData.online) &&
+              (Boolean(statusData.latestTelemetry) || Boolean(statusData.liveAlertLevel));
+
+            latestMonitoredHasLiveTelemetry = Boolean(hasFreshTelemetry && monitoredKey);
+
+            if (hasFreshTelemetry && monitoredKey) {
+              const liveLevel: 'SAFE' | 'YELLOW' | 'ORANGE' | 'RED' =
+                statusData.liveAlertLevel ||
+                statusData.latestTelemetry?.alertLevel ||
+                'SAFE';
+              const liveVehicleStatus = mapAlertLevelToVehicleStatus(liveLevel);
+              const liveEar = statusData.latestTelemetry?.ear;
+              const liveMar = statusData.latestTelemetry?.mar;
+              const now = Date.now();
+
+              setVehicles(prevList =>
+                prevList.map(v => {
+                  if (normalizePlateKey(v.plate) !== monitoredKey) return v;
+                  const statusChanged = v.status !== liveVehicleStatus;
+                  if (
+                    !statusChanged &&
+                    (typeof liveEar !== 'number' || v.currentEar === liveEar) &&
+                    (typeof liveMar !== 'number' || v.currentMar === liveMar)
+                  ) {
+                    return v;
+                  }
+                  return {
+                    ...v,
+                    status: liveVehicleStatus,
+                    currentEar: typeof liveEar === 'number' ? liveEar : v.currentEar,
+                    currentMar: typeof liveMar === 'number' ? liveMar : v.currentMar,
+                    lastUpdatedAt: statusChanged ? now : v.lastUpdatedAt,
+                    justUpdatedUntil: statusChanged ? now + 8000 : v.justUpdatedUntil,
+                  };
+                })
+              );
+            }
+          })
+          .catch(() => {
+            // Giữ trạng thái hiện tại nếu gói status tạm thời lỗi
+          });
+
+        const evidencePromise = trackingService
+          .getAiEvidence({
             plate: currentPlate,
             folder: evidenceFolder
           })
-        ]);
+          .then((res) => {
+            if (!isMounted || !res?.data) return;
+            const evData = res.data;
+            const incomingRecent: AiEvidenceItem | null = evData.recent || null;
+            const isCurrentMonitored =
+              normalizePlateKey(currentPlate) === normalizePlateKey(latestMonitoredPlate);
 
-        let monitoredPlate = '43A-112.22';
-        let monitoredHasLiveTelemetry = false;
-
-        if (isMounted && statusRes.status === 'fulfilled' && statusRes.value?.data) {
-          const statusData = statusRes.value.data;
-          setAiServiceStatus(statusData);
-          if (statusData.vehiclePlate) {
-            monitoredPlate = statusData.vehiclePlate;
-          }
-
-          // Đồng bộ thời gian thực 4 trạng thái (An toàn / Cảnh báo vàng / Cảnh báo cam / Cảnh báo đỏ)
-          // từ luồng AI Telemetry trực tiếp lên thẻ xe trong danh sách bên trái
-          const monitoredKey = normalizePlateKey(monitoredPlate);
-          const hasFreshTelemetry =
-            Boolean(statusData.online) &&
-            (Boolean(statusData.latestTelemetry) || Boolean(statusData.liveAlertLevel));
-
-          if (hasFreshTelemetry && monitoredKey) {
-            monitoredHasLiveTelemetry = true;
-            const liveLevel: 'SAFE' | 'YELLOW' | 'ORANGE' | 'RED' =
-              statusData.liveAlertLevel ||
-              statusData.latestTelemetry?.alertLevel ||
-              'SAFE';
-            const liveVehicleStatus = mapAlertLevelToVehicleStatus(liveLevel);
-            const liveEar = statusData.latestTelemetry?.ear;
-            const liveMar = statusData.latestTelemetry?.mar;
-            const now = Date.now();
-
-            setVehicles(prevList =>
-              prevList.map(v => {
-                if (normalizePlateKey(v.plate) !== monitoredKey) return v;
-                const statusChanged = v.status !== liveVehicleStatus;
-                return {
-                  ...v,
-                  status: liveVehicleStatus,
-                  currentEar: typeof liveEar === 'number' ? liveEar : v.currentEar,
-                  currentMar: typeof liveMar === 'number' ? liveMar : v.currentMar,
-                  lastUpdatedAt: statusChanged ? now : v.lastUpdatedAt,
-                  justUpdatedUntil: statusChanged ? now + 8000 : v.justUpdatedUntil,
-                };
-              })
+            syncVehicleCardWithEvidence(
+              currentPlate,
+              incomingRecent,
+              true,
+              isCurrentMonitored && latestMonitoredHasLiveTelemetry
             );
-          }
-        }
 
-        if (isMounted && evRes.status === 'fulfilled' && evRes.value?.data) {
-          const evData = evRes.value.data;
-          const incomingRecent: AiEvidenceItem | null = evData.recent || null;
-          const isCurrentMonitored =
-            normalizePlateKey(currentPlate) === normalizePlateKey(monitoredPlate);
-          syncVehicleCardWithEvidence(
-            currentPlate,
-            incomingRecent,
-            true,
-            isCurrentMonitored && monitoredHasLiveTelemetry
-          );
-          setRealAiEvidence(evData);
-        }
+            // Chống re-render thừa toàn bộ gallery mỗi 500ms nếu danh sách & ảnh mới nhất chưa đổi
+            const counts = evData.counts || { total: 0, yellow: 0, orange: 0, red: 0, unknown: 0 };
+            const fingerprint = `${evidenceFolder}|${incomingRecent?.id || ''}|${incomingRecent?.mtimeMs || 0}|${counts.total}|${counts.yellow}|${counts.orange}|${counts.red}|${counts.unknown ?? 0}|${evData.items?.length || 0}`;
+            if (fingerprint !== lastEvidenceFingerprint) {
+              lastEvidenceFingerprint = fingerprint;
+              setRealAiEvidence(evData);
+            }
+          })
+          .catch(() => {
+            // Bỏ qua nếu tạm mất kết nối
+          });
+
+        await Promise.allSettled([statusPromise, evidencePromise]);
 
         // Nếu đang xem xe khác, vẫn đồng bộ ngầm xe gắn Cam AI (VD: 43A-112.22) để nhảy trạng thái "Vừa xong" báo hiệu ngay
         if (
           isMounted &&
-          monitoredPlate &&
-          normalizePlateKey(monitoredPlate) !== normalizePlateKey(currentPlate)
+          latestMonitoredPlate &&
+          normalizePlateKey(latestMonitoredPlate) !== normalizePlateKey(currentPlate)
         ) {
           try {
             const bgRes = await trackingService.getAiEvidence({
-              plate: monitoredPlate,
+              plate: latestMonitoredPlate,
               folder: 'ALL'
             });
             if (isMounted && bgRes?.data) {
               syncVehicleCardWithEvidence(
-                monitoredPlate,
+                latestMonitoredPlate,
                 bgRes.data.recent || null,
                 false,
-                monitoredHasLiveTelemetry
+                latestMonitoredHasLiveTelemetry
               );
             }
           } catch {
@@ -1217,11 +1249,13 @@ export default function LiveTracking() {
         }
       } catch (err) {
         console.warn('[AI LiveTracking Sync] Lỗi cập nhật dữ liệu:', err);
+      } finally {
+        isSyncing = false;
       }
     };
 
     syncAiData();
-    const interval = setInterval(syncAiData, 1500);
+    const interval = setInterval(syncAiData, 500);
 
     return () => {
       isMounted = false;
@@ -1275,8 +1309,8 @@ export default function LiveTracking() {
     return t('tracking.statusSafeNormal');
   }, [activeVehicleLiveAlertLevel, t]);
 
-  // 4 Tình trạng tự động gắn với ảnh vi phạm đang hiển thị trong Cockpit (Đỏ, Cam, Vàng, An toàn)
-  const currentAlertLevel: 'RED' | 'ORANGE' | 'YELLOW' | 'SAFE' = useMemo(() => {
+  // Tình trạng tự động gắn với ảnh vi phạm đang hiển thị trong Cockpit (Đỏ, Cam, Vàng, Unknown, An toàn)
+  const currentAlertLevel: 'RED' | 'ORANGE' | 'YELLOW' | 'UNKNOWN' | 'SAFE' = useMemo(() => {
     if (!activeVehicle) return 'SAFE';
     if (previewEvidence?.alertLevel) return previewEvidence.alertLevel;
     if (currentEvidence?.alertLevel) return currentEvidence.alertLevel;
@@ -1388,30 +1422,49 @@ export default function LiveTracking() {
       : [];
   }, [realAiEvidence, activeVehicle]);
 
-  // Thống kê số lượng ảnh trong từng Folder (Vàng, Cam, Đỏ) đồng bộ trực tiếp từ AI
+  const isUnknownEvidence = (e: AiEvidenceItem) => {
+    const typeUpper = ((e.type || '') + ' ' + (e.typeName || '') + ' ' + (e.fileName || '')).toUpperCase();
+    return (
+      e.alertLevel === 'UNKNOWN' ||
+      e.folder === 'UNKNOWN' ||
+      (e.folderName || '').toLowerCase() === 'unknown' ||
+      e.type === 'NO_FACE' ||
+      typeUpper.includes('KHONG_THAY_KHUON_MAT') ||
+      typeUpper.includes('KHÔNG THẤY KHUÔN MẶT')
+    );
+  };
+
+  // Thống kê số lượng ảnh trong từng Folder (Vàng, Cam, Đỏ, Unknown) đồng bộ trực tiếp từ AI
   const historyCounts = useMemo(() => {
     if (realAiEvidence?.counts) {
-      return realAiEvidence.counts;
+      return {
+        ...realAiEvidence.counts,
+        unknown: realAiEvidence.counts.unknown ?? 0,
+      };
     }
     return {
-      yellow: historyList.filter(e => e.alertLevel === 'YELLOW' || e.folder === 'YELLOW' || e.severity === 'LOW' || e.type === 'SLOW_BLINK').length,
-      orange: historyList.filter(e => e.alertLevel === 'ORANGE' || e.folder === 'ORANGE' || (e.mar && e.mar >= 0.85) || e.typeName.includes('Ngáp sâu')).length,
-      red: historyList.filter(e => e.alertLevel === 'RED' || e.folder === 'RED' || e.severity === 'HIGH' || e.type === 'DROWSY' || e.type === 'HEAD_DROP').length,
+      yellow: historyList.filter(e => !isUnknownEvidence(e) && (e.alertLevel === 'YELLOW' || e.folder === 'YELLOW' || e.severity === 'LOW' || e.type === 'SLOW_BLINK')).length,
+      orange: historyList.filter(e => !isUnknownEvidence(e) && (e.alertLevel === 'ORANGE' || e.folder === 'ORANGE' || (e.mar && e.mar >= 0.85) || e.typeName.includes('Ngáp sâu'))).length,
+      red: historyList.filter(e => !isUnknownEvidence(e) && (e.alertLevel === 'RED' || e.folder === 'RED' || e.severity === 'HIGH' || e.type === 'DROWSY' || e.type === 'HEAD_DROP')).length,
+      unknown: historyList.filter(isUnknownEvidence).length,
       total: historyList.length
     };
   }, [realAiEvidence, historyList]);
 
-  // Lọc danh sách ảnh theo Folder được chọn (Đảm bảo phân loại độc lập đúng 3 thư mục gốc)
+  // Lọc danh sách ảnh theo Folder được chọn (Đảm bảo phân loại độc lập đúng 4 thư mục gốc)
   const folderFilteredHistory = useMemo(() => {
     if (evidenceFolder === 'ALL') return historyList;
+    if (evidenceFolder === 'UNKNOWN') {
+      return historyList.filter(isUnknownEvidence);
+    }
     if (evidenceFolder === 'YELLOW') {
-      return historyList.filter(e => e.alertLevel === 'YELLOW' || e.folder === 'YELLOW' || e.severity === 'LOW' || e.type === 'SLOW_BLINK');
+      return historyList.filter(e => !isUnknownEvidence(e) && (e.alertLevel === 'YELLOW' || e.folder === 'YELLOW' || e.severity === 'LOW' || e.type === 'SLOW_BLINK'));
     }
     if (evidenceFolder === 'ORANGE') {
-      return historyList.filter(e => e.alertLevel === 'ORANGE' || e.folder === 'ORANGE' || (e.mar && e.mar >= 0.85) || e.typeName.includes('Ngáp sâu'));
+      return historyList.filter(e => !isUnknownEvidence(e) && (e.alertLevel === 'ORANGE' || e.folder === 'ORANGE' || (e.mar && e.mar >= 0.85) || e.typeName.includes('Ngáp sâu')));
     }
     if (evidenceFolder === 'RED') {
-      return historyList.filter(e => e.alertLevel === 'RED' || e.folder === 'RED' || e.severity === 'HIGH' || e.type === 'DROWSY' || e.type === 'HEAD_DROP');
+      return historyList.filter(e => !isUnknownEvidence(e) && (e.alertLevel === 'RED' || e.folder === 'RED' || e.severity === 'HIGH' || e.type === 'DROWSY' || e.type === 'HEAD_DROP'));
     }
     return historyList;
   }, [historyList, evidenceFolder]);
@@ -1470,6 +1523,42 @@ export default function LiveTracking() {
     }, 4500);
   };
 
+  // Bật / tắt nhanh Camera (DriverLinkerAI local hoặc mở tab /camera trên Cloud) để tiện demo
+  const handleToggleCamera = async () => {
+    if (isTogglingCamera) return;
+    const isCurrentlyOnline = Boolean(aiServiceStatus?.online);
+    const nextAction: 'start' | 'stop' = isCurrentlyOnline ? 'stop' : 'start';
+    setIsTogglingCamera(true);
+    try {
+      const res = await trackingService.controlAiCamera(nextAction);
+      const data = res?.data;
+      if (data?.mode === 'cloud') {
+        if (nextAction === 'start') {
+          window.open(
+            `/camera?plate=${encodeURIComponent(activeVehicle?.plate || '43A-112.22')}`,
+            '_blank',
+            'noopener,noreferrer'
+          );
+        } else {
+          setCabinAlarmAlert(data?.message || 'Vui lòng đóng tab Camera độc lập đang mở để tắt Camera.');
+          setTimeout(() => setCabinAlarmAlert(null), 4000);
+        }
+      } else {
+        setAiServiceStatus(prev => ({
+          ...(prev || { online: nextAction === 'start' }),
+          online: nextAction === 'start',
+          pid: data?.pid ?? null,
+        }));
+      }
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || 'Không thể điều khiển Camera. Hãy kiểm tra Backend đã chạy.';
+      setCabinAlarmAlert(msg);
+      setTimeout(() => setCabinAlarmAlert(null), 4500);
+    } finally {
+      setIsTogglingCamera(false);
+    }
+  };
+
   // Đóng Lightbox bằng phím Escape
   useEffect(() => {
     if (!lightboxImage) return;
@@ -1493,10 +1582,39 @@ export default function LiveTracking() {
           <span className="text-sky-600 truncate">{t('nav.tracking')}</span>
         </div>
 
-        {/* Trạng thái tổng quan Cam AI ngay trên thanh tiêu đề */}
-        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200/80 text-[11px] font-mono text-slate-700 shrink-0">
-          <span className={`w-2 h-2 rounded-full ${aiServiceStatus?.online ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-          <span>{aiServiceStatus?.online ? 'CAM AI ONLINE' : 'CAM AI OFFLINE'}</span>
+        {/* Trạng thái tổng quan Camera + Nút bật/tắt nhanh ngay trên thanh tiêu đề */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200/80 text-[11px] font-mono text-slate-700">
+            <span className={`w-2 h-2 rounded-full ${aiServiceStatus?.online ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+            <span>{aiServiceStatus?.online ? 'CAMERA ONLINE' : 'CAMERA OFFLINE'}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleCamera}
+            disabled={isTogglingCamera}
+            title={aiServiceStatus?.online ? 'Tắt Camera đang chạy' : 'Bật Camera giám sát'}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+              aiServiceStatus?.online
+                ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
+                : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-700'
+            }`}
+          >
+            {isTogglingCamera ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : (
+              <Power className="w-3 h-3" />
+            )}
+            <span>
+              {isTogglingCamera
+                ? aiServiceStatus?.online
+                  ? 'Đang tắt...'
+                  : 'Đang bật...'
+                : aiServiceStatus?.online
+                  ? 'Tắt Camera'
+                  : 'Bật Camera'}
+            </span>
+          </button>
         </div>
       </div>
 
@@ -1822,6 +1940,8 @@ export default function LiveTracking() {
                       <img
                         src={resolveImageUrl(currentEvidence.image)}
                         alt={formatEvidenceTypeName(currentEvidence.typeName)}
+                        fetchPriority="high"
+                        decoding="sync"
                         className="w-full h-full max-h-[360px] object-contain bg-black cursor-pointer"
                         onClick={() => setLightboxImage(resolveImageUrl(currentEvidence.image))}
                         onError={(e) => {
@@ -1871,7 +1991,9 @@ export default function LiveTracking() {
                             ? 'bg-orange-50/40 border-l-orange-500'
                             : currentAlertLevel === 'YELLOW'
                               ? 'bg-amber-50/40 border-l-amber-500'
-                              : 'bg-slate-50/60 border-l-emerald-500'
+                              : currentAlertLevel === 'UNKNOWN'
+                                ? 'bg-slate-100/70 border-l-slate-500'
+                                : 'bg-slate-50/60 border-l-emerald-500'
                       }`}
                     >
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
@@ -1981,7 +2103,9 @@ export default function LiveTracking() {
                             ? 'AI phát giọng nói nhắc nhở qua loa Cabin · Cảnh báo tập trung lái xe'
                             : currentAlertLevel === 'YELLOW'
                               ? 'AI hiển thị cảnh báo đèn vàng trên màn hình taplo Cabin'
-                              : (formatActionTaken(currentEvidence?.actionTaken || '') || t('tracking.actionSafe'))}
+                              : currentAlertLevel === 'UNKNOWN'
+                                ? 'AI phát cảnh báo giọng nói: Camera không thấy khuôn mặt tài xế'
+                                : (formatActionTaken(currentEvidence?.actionTaken || '') || t('tracking.actionSafe'))}
                       </p>
                     </div>
                   </div>
@@ -2097,6 +2221,20 @@ export default function LiveTracking() {
                     <span>{t('tracking.folderRed')}</span>
                     <span className="font-mono text-[11px] text-slate-500 tabular-nums">{historyCounts.red}</span>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setEvidenceFolder('UNKNOWN')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition cursor-pointer whitespace-nowrap ${
+                      evidenceFolder === 'UNKNOWN'
+                        ? 'bg-slate-100 border-slate-500 text-slate-900'
+                        : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <span className="w-2 h-2 rounded-full bg-slate-500 shrink-0" />
+                    <span>{t('tracking.folderUnknown')}</span>
+                    <span className="font-mono text-[11px] text-slate-500 tabular-nums">{historyCounts.unknown ?? 0}</span>
+                  </button>
                 </div>
               </div>
 
@@ -2110,8 +2248,9 @@ export default function LiveTracking() {
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
                   {folderFilteredHistory.map((item, idx) => {
-                    const isRed = item.alertLevel === 'RED' || item.severity === 'HIGH';
-                    const isOrange = item.alertLevel === 'ORANGE' || (item.mar && item.mar >= 0.85);
+                    const isUnknown = isUnknownEvidence(item);
+                    const isRed = !isUnknown && (item.alertLevel === 'RED' || item.severity === 'HIGH');
+                    const isOrange = !isUnknown && !isRed && (item.alertLevel === 'ORANGE' || (item.mar && item.mar >= 0.85));
                     const isActivePreview = previewEvidence?.id === item.id;
 
                     return (
@@ -2145,14 +2284,16 @@ export default function LiveTracking() {
                           {/* Nhãn mức độ nhỏ gọn */}
                           <span
                             className={`absolute top-2 left-2 text-[10px] font-semibold px-2 py-0.5 rounded-md ${
-                              isRed
-                                ? 'bg-rose-600/90 text-white'
-                                : isOrange
-                                  ? 'bg-orange-500/90 text-white'
-                                  : 'bg-amber-500/90 text-white'
+                              isUnknown
+                                ? 'bg-slate-600/90 text-white'
+                                : isRed
+                                  ? 'bg-rose-600/90 text-white'
+                                  : isOrange
+                                    ? 'bg-orange-500/90 text-white'
+                                    : 'bg-amber-500/90 text-white'
                             }`}
                           >
-                            {isRed ? 'Đỏ' : isOrange ? 'Cam' : 'Vàng'}
+                            {isUnknown ? 'Unknown' : isRed ? 'Đỏ' : isOrange ? 'Cam' : 'Vàng'}
                           </span>
 
                           {/* Nút phóng to khi hover */}
@@ -2181,12 +2322,18 @@ export default function LiveTracking() {
                             <span>{item.duration || '—'}</span>
                           </div>
                           <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
-                            <span>
-                              EAR <strong className={item.ear && item.ear < 0.25 ? 'text-rose-600' : 'text-slate-700'}>{item.ear?.toFixed(2) || '0.28'}</strong>
-                            </span>
-                            <span>
-                              MAR <strong className={item.mar && item.mar >= 0.85 ? 'text-orange-600' : 'text-slate-700'}>{item.mar?.toFixed(2) || '0.18'}</strong>
-                            </span>
+                            {isUnknown ? (
+                              <span className="text-slate-500">Không phát hiện khuôn mặt</span>
+                            ) : (
+                              <>
+                                <span>
+                                  EAR <strong className={item.ear && item.ear < 0.25 ? 'text-rose-600' : 'text-slate-700'}>{item.ear?.toFixed(2) || '0.28'}</strong>
+                                </span>
+                                <span>
+                                  MAR <strong className={item.mar && item.mar >= 0.85 ? 'text-orange-600' : 'text-slate-700'}>{item.mar?.toFixed(2) || '0.18'}</strong>
+                                </span>
+                              </>
+                            )}
                           </div>
                         </div>
                       </div>

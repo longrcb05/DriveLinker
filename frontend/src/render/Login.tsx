@@ -233,22 +233,35 @@ export default function Login() {
 
       // Kiểm tra xem tài khoản/công ty có thuộc danh sách cục bộ (DEMO_DB / sys_tenants / sys_accounts) không
       const demoUser = DEMO_DB.users.find(u => u.username === userInput || (u.username === 'owner.an' && (userInput === 'adminan' || userInput === 'admin.an')));
+      const targetMatchedTenant = getMatchedTenant();
+      const demoHasAccessToTarget = Boolean(
+        demoUser &&
+          targetMatchedTenant &&
+          demoUser.access[targetMatchedTenant.id as keyof typeof demoUser.access]
+      );
       const storedLocalTenants = JSON.parse(localStorage.getItem('sys_tenants') || '[]');
       const storedLocalAccounts = JSON.parse(localStorage.getItem('sys_accounts') || '[]');
       const hasLocalTenant = storedLocalTenants.some((st: any) => String(st.code || '').toUpperCase() === codeInput);
-      const hasLocalAccount = storedLocalAccounts.some(
+      const hasLocalAccountForTarget = storedLocalAccounts.some(
         (a: any) =>
-          String(a.username || '').toLowerCase() === userInput ||
-          String(a.email || '').toLowerCase() === userInput
+          (String(a.username || '').toLowerCase() === userInput ||
+            String(a.email || '').toLowerCase() === userInput) &&
+          (!targetMatchedTenant || a.tenantId === targetMatchedTenant.id)
       );
 
-      // Nếu cơ sở dữ liệu PostgreSQL chưa chạy (offline), tài khoản demo đa doanh nghiệp,
-      // hoặc doanh nghiệp/tài khoản mới tạo bởi Core Admin / Admin doanh nghiệp trên localStorage,
-      // tự động chuyển tiếp sang xác thực nội bộ mượt mà
-      if (isDbConnectionError || (demoUser && isTenantMismatchError) || hasLocalTenant || hasLocalAccount) {
-        console.warn('[Login Gateway] Chuyển sang xác thực cục bộ (DB offline hoặc tài khoản/doanh nghiệp mới tạo).');
+      // Nếu backend đã từ chối do không có quyền truy cập vào doanh nghiệp này và tài khoản cũng không được cấp quyền cục bộ -> báo lỗi ngay
+      if (isTenantMismatchError && !demoHasAccessToTarget && !hasLocalAccountForTarget) {
+        setError(errorMsg || (language === 'vi' ? 'Tài khoản không có quyền truy cập vào doanh nghiệp này.' : 'Account is not authorized for this enterprise.'));
+        setIsLoading(false);
+        return;
+      }
+
+      // Nếu cơ sở dữ liệu PostgreSQL chưa chạy (offline), tài khoản demo hợp lệ cho doanh nghiệp đích,
+      // hoặc doanh nghiệp/tài khoản mới tạo trên localStorage, tự động chuyển tiếp sang xác thực nội bộ
+      if (isDbConnectionError || (demoHasAccessToTarget && isTenantMismatchError) || (!apiErr.response && (hasLocalTenant || hasLocalAccountForTarget))) {
+        console.warn('[Login Gateway] Chuyển sang xác thực cục bộ (DB offline hoặc tài khoản/doanh nghiệp cục bộ).');
       } else if (apiErr.response && apiErr.response.data && apiErr.response.data.message) {
-        // Hiển thị lỗi nghiệp vụ rõ ràng (mật khẩu không đúng, tài khoản bị khóa, mã cty không tồn tại)
+        // Hiển thị lỗi nghiệp vụ rõ ràng (mật khẩu không đúng, tài khoản bị khóa, sai doanh nghiệp)
         setError(apiErr.response.data.message);
         setIsLoading(false);
         return;
