@@ -21,6 +21,7 @@ export class AiResultService {
       mar: request.mar,
       fps: request.fps,
       alertLevel: request.alertLevel ?? undefined,
+      vehiclePlate: (request as any).vehiclePlate ? String((request as any).vehiclePlate) : undefined,
       occurredAt: request.occurredAt ? new Date(request.occurredAt).toISOString() : undefined,
     });
     if (process.env.VERCEL || process.env.RENDER) {
@@ -49,6 +50,9 @@ export class AiResultService {
       }
 
       const vehicle = device.vehicle;
+      if (!(request as any).vehiclePlate && vehicle.licensePlate) {
+        AiLiveStateManager.setVehiclePlate(vehicle.licensePlate);
+      }
 
       const activeSession = await resolveOrCreateMonitoringSession(
         vehicle.id,

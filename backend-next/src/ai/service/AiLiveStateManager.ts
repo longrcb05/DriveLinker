@@ -68,6 +68,17 @@ class AiLiveStateManagerClass {
   private lastUpdateTime: number = Date.now();
   private isHydrated: boolean = false;
 
+  public setVehiclePlate(plate?: string | null): void {
+    const cleaned = String(plate || '').trim();
+    if (cleaned) {
+      this.vehiclePlate = cleaned.slice(0, 30);
+    }
+  }
+
+  public getVehiclePlate(): string {
+    return this.vehiclePlate;
+  }
+
   /**
    * Cập nhật thông số đo đạc thời gian thực (Telemetry) nhận từ DriverLinkerAI qua /api/iot/ai-results.
    * 
@@ -81,8 +92,12 @@ class AiLiveStateManagerClass {
     mar?: number;
     fps?: number;
     alertLevel?: string;
+    vehiclePlate?: string;
     occurredAt?: string;
   }): void {
+    if (payload.vehiclePlate) {
+      this.setVehiclePlate(payload.vehiclePlate);
+    }
     const score = Math.max(0, Math.min(100, Math.round(payload.drowsinessScore ?? 0)));
     const eye = (payload.eyeStatus || '').toUpperCase() === 'CLOSED' ? 'CLOSED' : 'OPEN';
     const head = (payload.headPoseStatus || '').toUpperCase() === 'DROPPED' ? 'DROPPED' : 'NORMAL';
