@@ -14,7 +14,7 @@
  *      (Đỏ: Nguy hiểm, Vàng: Cảnh báo, Xanh: An toàn) và hiệu ứng xung nhịp `animate-pulse` khi có rủi ro.
  * 
  * 3. Phân quyền Hiển thị Dữ liệu Tài chính (RBAC Financial Data Masking):
- *    - Quản lý (`TENANT_ADMIN`, `SYS_ADMIN`): Xem chi tiết doanh thu, cơ cấu cho thuê/dịch vụ, tỷ lệ hoàn thành chỉ tiêu.
+ *    - Quản lý (`TENANT_ADMIN`, `SUPER_ADMIN_VIEW`): Xem chi tiết doanh thu, cơ cấu cho thuê/dịch vụ, tỷ lệ hoàn thành chỉ tiêu.
  *    - Nhân viên (`TENANT_STAFF`): Tự động che thông tin doanh thu dưới dạng `***` kèm huy hiệu khóa bảo mật.
  * 
  * 4. Ngăn trượt Chi tiết Phụ trợ (Sliding Right Drawer):
@@ -23,7 +23,7 @@
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useLanguage } from '../context/LanguageContext';
+import { useLanguage } from '../context/languageStore';
 import { isManagerRole } from '../utils/roleUtils';
 import { vehicleService } from '../services/vehicleService';
 import { dashboardService, alertService } from '../api/dashboardService';
@@ -32,7 +32,7 @@ import { hasRealTenantToken } from '../api/axiosClient';
 import {
   ChevronRight, ChevronLeft, Truck, AlertTriangle,
   MapPin, CheckCircle2, RefreshCw,
-  Clock, Wallet, TrendingUp, ShieldAlert, BellRing, Wrench, X, Search, Lock,
+  Clock, Wallet, TrendingUp, BellRing, Wrench, X, Search, Lock,
   ArrowUpRight, Navigation, Eye, Radio, Calendar, FileText, Target
 } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
@@ -183,6 +183,49 @@ const isValidGpsCoord = (lat?: number | null, lng?: number | null): boolean =>
   lng >= -180 &&
   lng <= 180;
 
+interface OverviewContractItem {
+  tenantId?: string;
+  status?: string;
+  startTime?: string;
+  rentStartDate?: string;
+  createdAt?: string;
+  date?: string;
+  totalRentalAmount?: number | string;
+  price?: number | string;
+}
+
+interface BackendDashboardSummary {
+  totalVehicles?: number;
+  rentedVehicles?: number;
+  availableVehicles?: number;
+  maintenanceVehicles?: number;
+  activeAlerts?: number;
+}
+
+interface RawBackendAlert {
+  id?: number | string;
+  eventId?: string;
+  vehiclePlate?: string;
+  vehicle?: { licensePlate?: string };
+  severityLevel?: string;
+  alertType?: string;
+  occurredAt?: string;
+  message?: string;
+  alertMessage?: string;
+  description?: string;
+}
+
+interface StatCardProps {
+  title: string;
+  value: number | string;
+  icon: React.ComponentType<{ className?: string }>;
+  color: string;
+  onClick?: () => void;
+  active?: boolean;
+  desc?: string;
+  badge?: string;
+}
+
 export default function Overview() {
   const navigate = useNavigate();
   const { language, t } = useLanguage();
@@ -232,9 +275,9 @@ export default function Overview() {
   const [mapZoom, setMapZoom] = useState<number>(isStrictEmptyTenant ? 6 : 13);
   const [vehicles, setVehicles] = useState<OverviewVehicle[]>(isStrictEmptyTenant ? [] : defaultTenantData.vehicles);
   const [alerts, setAlerts] = useState<OverviewAlert[]>(isStrictEmptyTenant ? [] : defaultTenantData.alerts);
-  const [backendContracts, setBackendContracts] = useState<any[] | null>(null);
+  const [backendContracts, setBackendContracts] = useState<OverviewContractItem[] | null>(null);
   const [mapType, setMapType] = useState<'m' | 'y'>('m');
-  const [backendSummary, setBackendSummary] = useState<any>(null);
+  const [backendSummary, setBackendSummary] = useState<BackendDashboardSummary | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [refreshToast, setRefreshToast] = useState<{ show: boolean; msg: string; type: 'success' | 'error' } | null>(null);
@@ -279,7 +322,7 @@ export default function Overview() {
             ? (alertsRes.value.data || alertsRes.value)
             : [];
         if (Array.isArray(rawAlerts)) {
-          const mappedAlerts: OverviewAlert[] = rawAlerts.map((a: any) => {
+          const mappedAlerts: OverviewAlert[] = (rawAlerts as RawBackendAlert[]).map((a) => {
             const plate = a.vehiclePlate || a.vehicle?.licensePlate || 'Xe hệ thống';
             const sev = String(a.severityLevel || '').toUpperCase();
             const rank = alertRankMap[sev] || 1;
@@ -330,8 +373,8 @@ export default function Overview() {
           const isMaint = v.status === 'MAINTENANCE' || v.status === 'PENDING_INSPECTION';
 
           const realAlert = alertSeverityByPlate.get(normalizePlate(v.plate || v.id));
-          let safetyStatus = realAlert ? realAlert.safetyStatus : 'GREEN';
-          let safetyLabel = realAlert
+          const safetyStatus = realAlert ? realAlert.safetyStatus : 'GREEN';
+          const safetyLabel = realAlert
             ? realAlert.safetyLabel
             : isMaint
               ? 'Đang bảo dưỡng định kỳ'
@@ -404,7 +447,9 @@ export default function Overview() {
 
   // Tải dữ liệu ban đầu và lắng nghe sự kiện đồng bộ
   useEffect(() => {
-    void fetchDashboardData(false);
+    const initialTimer = window.setTimeout(() => {
+      void fetchDashboardData(false);
+    }, 0);
 
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     const handleDataUpdate = () => {
@@ -417,6 +462,7 @@ export default function Overview() {
     window.addEventListener('dl_vehicles_updated', handleDataUpdate);
     window.addEventListener('drivelinker:platform-sync', handleDataUpdate);
     return () => {
+      window.clearTimeout(initialTimer);
       if (debounceTimer) clearTimeout(debounceTimer);
       window.removeEventListener('dl_vehicles_updated', handleDataUpdate);
       window.removeEventListener('drivelinker:platform-sync', handleDataUpdate);
@@ -461,22 +507,22 @@ export default function Overview() {
     let monthCollectedTotal = 0;
     let prevMonthContractsTotal = 0;
 
-    const sourceContracts: any[] =
+    const sourceContracts: OverviewContractItem[] =
       backendContracts !== null
         ? backendContracts
         : (() => {
             try {
               const raw = localStorage.getItem('sys_e_contracts');
-              const parsed = raw ? JSON.parse(raw) : [];
+              const parsed: unknown = raw ? JSON.parse(raw) : [];
               return Array.isArray(parsed)
-                ? parsed.filter((c: any) => !c.tenantId || c.tenantId === tenantId)
+                ? (parsed as OverviewContractItem[]).filter((c) => !c.tenantId || c.tenantId === tenantId)
                 : [];
             } catch {
               return [];
             }
           })();
 
-    sourceContracts.forEach((c: any) => {
+    sourceContracts.forEach((c) => {
       if (c.status === 'CANCELLED') return;
       const dateRaw = c.startTime || c.rentStartDate || c.createdAt || c.date;
       const cDate = dateRaw ? new Date(dateRaw) : null;
@@ -1295,7 +1341,7 @@ export default function Overview() {
 /**
  * Component Tái sử dụng: Thẻ Thống Kê KPI với Icon chuyển động tinh tế khi Hover
  */
-const StatCard = ({ title, value, icon: Icon, color, onClick, active, desc, badge }: any) => {
+const StatCard = ({ title, value, icon: Icon, color, onClick, active, desc, badge }: StatCardProps) => {
   const colorMap: Record<string, { border: string; bg: string; text: string; iconBg: string; activeRing: string }> = {
     sky: { border: 'border-sky-500', bg: 'bg-sky-50/80', text: 'text-sky-700', iconBg: 'bg-sky-100 text-sky-600', activeRing: 'ring-sky-200' },
     emerald: { border: 'border-emerald-500', bg: 'bg-emerald-50/80', text: 'text-emerald-700', iconBg: 'bg-emerald-100 text-emerald-600', activeRing: 'ring-emerald-200' },

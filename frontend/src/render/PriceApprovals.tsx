@@ -22,10 +22,11 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useLanguage } from '../context/LanguageContext';
+import { useLanguage } from '../context/languageStore';
 import { isManagerRole } from '../utils/roleUtils';
 import priceService from '../api/priceService';
 import { hasRealTenantToken } from '../api/axiosClient';
+import { getErrorMessage } from '../utils/errorUtils';
 import {
     ChevronRight,
     Edit3,
@@ -53,15 +54,35 @@ interface PriceRequest {
     approvedPrice?: number;
     reviewedAt?: string;
     processedAt?: string;
+    createdAt?: string;
 }
 
 interface EContract {
     id: string;
+    tenantId?: string;
     price: number;
     rentPrice?: string;
     value?: string;
+    rentalDays?: number;
+    totalRentalAmount?: number;
+    updatedAt?: string;
     hasPendingRequest?: boolean;
     [key: string]: unknown;
+}
+
+interface RawBackendPriceRequest {
+    id: number | string;
+    contractId: number | string;
+    staffName?: string;
+    requestedByStaff?: { fullName?: string };
+    requester?: { fullName?: string; username?: string };
+    reason?: string;
+    proposedPrice?: number | string;
+    currentPrice?: number;
+    status?: string;
+    managerNote?: string;
+    reviewedAt?: string;
+    processedAt?: string;
 }
 
 interface ProcessingRequest extends PriceRequest {
@@ -104,7 +125,7 @@ export default function PriceApprovals() {
     });
     const [contracts, setContracts] = useState<EContract[]>(() => {
         const all = safeParseStorage<EContract[]>('sys_e_contracts', []);
-        return all.filter(c => (c as any).tenantId === tenantId);
+        return all.filter(c => c.tenantId === tenantId);
     });
     const [activeTab, setActiveTab] = useState<'PENDING' | 'HISTORY'>('PENDING');
 
@@ -158,14 +179,14 @@ export default function PriceApprovals() {
                     priceService.getRequests('APPROVED'),
                     priceService.getRequests('REJECTED'),
                 ]);
-                const mergedBe: any[] = [];
+                const mergedBe: RawBackendPriceRequest[] = [];
                 for (const r of [pendingRes, approvedRes, rejectedRes]) {
                     if (r.status === 'fulfilled') {
                         const list = r.value?.data || r.value;
-                        if (Array.isArray(list)) mergedBe.push(...list);
+                        if (Array.isArray(list)) mergedBe.push(...(list as RawBackendPriceRequest[]));
                     }
                 }
-                const syncedForTenant: PriceRequest[] = mergedBe.map((beReq: any) => {
+                const syncedForTenant: PriceRequest[] = mergedBe.map((beReq) => {
                     const beIdStr = String(beReq.id);
                     const cIdStr = `HD-${beReq.contractId}`;
                     const reviewedTs = beReq.reviewedAt || beReq.processedAt || undefined;
@@ -200,7 +221,7 @@ export default function PriceApprovals() {
         }
 
         const filteredReqs = allRequests.filter(r => r.tenantId === tenantId);
-        const filteredContracts = safeParseStorage<EContract[]>('sys_e_contracts', []).filter(c => (c as any).tenantId === tenantId);
+        const filteredContracts = safeParseStorage<EContract[]>('sys_e_contracts', []).filter(c => c.tenantId === tenantId);
         setRequests(filteredReqs);
         setContracts(filteredContracts);
     }, [tenantId]);
@@ -248,7 +269,7 @@ export default function PriceApprovals() {
         (req: PriceRequest) => {
             const contract = contractMap.get(req.contractId);
             const updatedAtMs = contract?.updatedAt ? new Date(String(contract.updatedAt)).getTime() : 0;
-            const createdAtMs = (req as any)?.createdAt ? new Date(String((req as any).createdAt)).getTime() : 0;
+            const createdAtMs = req.createdAt ? new Date(String(req.createdAt)).getTime() : 0;
             const wasEditedAfterRequest = updatedAtMs > 0 && updatedAtMs >= createdAtMs && Number(contract?.price) > 0;
             const initialPrice = wasEditedAfterRequest
                 ? String(contract?.price)
@@ -310,11 +331,8 @@ export default function PriceApprovals() {
                                 : await priceService.reject(cleanId, managerNote.trim() || 'Từ chối');
                         const beData = beRes?.data || beRes;
                         reviewedAtFromBe = beData?.reviewedAt || undefined;
-                    } catch (beErr: any) {
-                        const errMsg =
-                            beErr?.response?.data?.message ||
-                            beErr?.message ||
-                            'Lỗi đồng bộ phê duyệt lên máy chủ.';
+                    } catch (beErr: unknown) {
+                        const errMsg = getErrorMessage(beErr, 'Lỗi đồng bộ phê duyệt lên máy chủ.');
                         setFormError(errMsg);
                         showToast('error', errMsg);
                         return;
@@ -343,7 +361,7 @@ export default function PriceApprovals() {
             const applyContractUpdate = (c: EContract): EContract => {
                 if (c.id !== processingReq.contractId) return c;
                 if (action === 'APPROVED') {
-                    const days = Number((c as any).rentalDays) || 0;
+                    const days = Number(c.rentalDays) || 0;
                     const prevContractData =
                         c.contractData && typeof c.contractData === 'object'
                             ? (c.contractData as Record<string, unknown>)
@@ -354,7 +372,7 @@ export default function PriceApprovals() {
                         value: `${numericNewPrice.toLocaleString('vi-VN')} VNĐ`,
                         rentPrice: String(numericNewPrice),
                         price: numericNewPrice,
-                        totalRentalAmount: days > 0 ? days * numericNewPrice : (c as any).totalRentalAmount,
+                        totalRentalAmount: days > 0 ? days * numericNewPrice : c.totalRentalAmount,
                         contractData: prevContractData
                             ? { ...prevContractData, rentPrice: String(numericNewPrice) }
                             : c.contractData,
@@ -430,7 +448,7 @@ export default function PriceApprovals() {
                         Chức năng Phê duyệt đơn giá chỉ dành riêng cho tài khoản Quản lý (Manager / Admin). Nhân viên (Staff) không có quyền truy cập khu vực này.
                     </p>
                     <button
-                        onClick={() => window.location.href = '/overview'}
+                        onClick={() => navigate('/overview')}
                         className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition cursor-pointer"
                     >
                         Quay về Trang Tổng quan

@@ -42,15 +42,15 @@ const translateFromViEn = (
     key: string,
     params?: Record<string, string | number>
 ): string => {
-    const dict: any = lang === 'en' ? en : vi;
+    const dict: unknown = lang === 'en' ? en : vi;
     const parts = key.split('.');
-    let cur = dict;
+    let cur: unknown = dict;
     for (const p of parts) {
         if (!cur || typeof cur !== 'object') {
             cur = undefined;
             break;
         }
-        cur = cur[p];
+        cur = (cur as Record<string, unknown>)[p];
     }
     let text = typeof cur === 'string' ? cur : key;
     if (params) {
@@ -286,16 +286,25 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                 const parsedDevices: unknown = JSON.parse(rawDevices);
                 setDevices(
                     Array.isArray(parsedDevices)
-                        ? parsedDevices.map((d: any) => ({
-                            ...d,
-                            type:
-                                d.type === 'AI Camera'
-                                    ? 'Camera'
-                                    : d.type === 'GPS Tracker' || d.type === 'DL GPS'
-                                        ? 'Định vị GPS'
-                                        : d.type,
-                            status: d.status === 'Trong kho' ? 'Tồn kho' : d.status,
-                        }))
+                        ? (parsedDevices as Array<Record<string, unknown>>).map((d) => {
+                            const rawType = String(d.type ?? 'Camera');
+                            const rawStatus = String(d.status ?? 'Tồn kho');
+                            return {
+                                id: String(d.id ?? ''),
+                                imei: String(d.imei ?? ''),
+                                serial: String(d.serial ?? ''),
+                                type:
+                                    rawType === 'AI Camera'
+                                        ? 'Camera'
+                                        : rawType === 'GPS Tracker' || rawType === 'DL GPS'
+                                            ? 'Định vị GPS'
+                                            : rawType,
+                                received: String(d.received ?? ''),
+                                status: rawStatus === 'Trong kho' ? 'Tồn kho' : rawStatus,
+                                tenantId: String(d.tenantId ?? ''),
+                                vehicle: String(d.vehicle ?? ''),
+                            };
+                        })
                         : []
                 );
             }
@@ -306,11 +315,11 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                     coreAdminService.getDevices(),
                 ]).then(([tenantsRes, devicesRes]) => {
                     if (tenantsRes.status === 'fulfilled') {
-                        const beOrgs = Array.isArray(tenantsRes.value?.data)
+                        const beOrgs: Array<Record<string, unknown>> = Array.isArray(tenantsRes.value?.data)
                             ? tenantsRes.value.data
                             : [];
-                        const byCode = new Map<string, any>();
-                        beOrgs.forEach((o: any) => {
+                        const byCode = new Map<string, Record<string, unknown>>();
+                        beOrgs.forEach((o) => {
                             if (o.companyCode) {
                                 byCode.set(String(o.companyCode).toUpperCase(), o);
                             }
@@ -341,7 +350,7 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                             }
                         });
 
-                        beOrgs.forEach((o: any) => {
+                        beOrgs.forEach((o) => {
                             const codeU = String(o.companyCode || '').toUpperCase();
                             if (!codeU || codeU === 'ORG_1') return;
                             const hasMatch =
@@ -350,9 +359,9 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                                 (codeU === 'CTB2026' && seenCodes.has('CTYB26')) ||
                                 (codeU === 'CTC2026' && seenCodes.has('CTYC26'));
                             if (!hasMatch) {
-                                const genId = `ORG_${o.id}`;
+                                const genId = `ORG_${String(o.id ?? '')}`;
                                 nextCounts[genId] = Number(o.totalVehicles || 0);
-                                const mappedTier =
+                                const mappedTier: TenantRecord['tier'] =
                                     o.plan === 'ENTERPRISE'
                                         ? 'ENTERPRISE'
                                         : o.plan === 'PRO'
@@ -366,14 +375,14 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                                     : createdDate;
                                 nextTenantList.push({
                                     id: genId,
-                                    name: o.name,
+                                    name: String(o.name ?? ''),
                                     code: codeU,
                                     ownerName: 'Chưa khởi tạo',
-                                    phone: o.contactPhone || '',
-                                    email: o.contactEmail || '',
-                                    address: o.address || '',
+                                    phone: String(o.contactPhone || ''),
+                                    email: String(o.contactEmail || ''),
+                                    address: String(o.address || ''),
                                     status: o.status === 'ACTIVE' ? 'ACTIVE' : 'SUSPENDED',
-                                    tier: mappedTier as any,
+                                    tier: mappedTier,
                                     plan: 'PKG_6M',
                                     packagePrice: 0,
                                     monthlyFee: 0,
@@ -381,7 +390,7 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                                     remainingAmount: 0,
                                     activatedAt: createdDate,
                                     expiresAt: expDate,
-                                    updatedAt: o.createdAt || new Date().toISOString(),
+                                    updatedAt: String(o.createdAt || new Date().toISOString()),
                                 } as TenantRecord);
                             }
                         });
@@ -391,25 +400,29 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                     }
 
                     if (devicesRes.status === 'fulfilled') {
-                        const beDevs = Array.isArray(devicesRes.value?.data)
+                        const beDevs: Array<Record<string, unknown>> = Array.isArray(devicesRes.value?.data)
                             ? devicesRes.value.data
                             : [];
                         setDevices(
-                            beDevs.map((d: any) => ({
-                                id: String(d.id),
-                                imei: d.imei || d.deviceCode || '',
-                                serial: d.serialNumber || d.deviceCode || '',
-                                type: d.deviceType || 'Camera',
-                                received: d.createdAt ? String(d.createdAt).slice(0, 10) : '',
-                                status:
-                                    d.inventoryStatus === 'IN_USE'
-                                        ? 'Đang sử dụng'
-                                        : d.inventoryStatus === 'WARRANTY'
-                                            ? 'Bảo hành'
-                                            : 'Tồn kho',
-                                tenantId: d.organization?.companyCode || '',
-                                vehicle: d.vehicle?.licensePlate || '',
-                            }))
+                            beDevs.map((d) => {
+                                const org = d.organization as Record<string, unknown> | undefined;
+                                const veh = d.vehicle as Record<string, unknown> | undefined;
+                                return {
+                                    id: String(d.id ?? ''),
+                                    imei: String(d.imei || d.deviceCode || ''),
+                                    serial: String(d.serialNumber || d.deviceCode || ''),
+                                    type: String(d.deviceType || 'Camera'),
+                                    received: d.createdAt ? String(d.createdAt).slice(0, 10) : '',
+                                    status:
+                                        d.inventoryStatus === 'IN_USE'
+                                            ? 'Đang sử dụng'
+                                            : d.inventoryStatus === 'WARRANTY'
+                                                ? 'Bảo hành'
+                                                : 'Tồn kho',
+                                    tenantId: String(org?.companyCode || ''),
+                                    vehicle: String(veh?.licensePlate || ''),
+                                };
+                            })
                         );
                     }
                 });
@@ -420,11 +433,14 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
     };
 
     useEffect(() => {
-        loadDashboardData();
+        const timer = window.setTimeout(() => {
+            loadDashboardData();
+        }, 0);
         const onSync = () => loadDashboardData();
         window.addEventListener(PLATFORM_SYNC_EVENT, onSync);
         window.addEventListener('storage', onSync);
         return () => {
+            window.clearTimeout(timer);
             window.removeEventListener(PLATFORM_SYNC_EVENT, onSync);
             window.removeEventListener('storage', onSync);
         };
@@ -446,7 +462,7 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
 
     const stats = useMemo(() => {
         const base = computeUnifiedPlatformMetrics(
-            tenants as any,
+            tenants as unknown as Parameters<typeof computeUnifiedPlatformMetrics>[0],
             invoices,
             vehicleCountMap,
             devices

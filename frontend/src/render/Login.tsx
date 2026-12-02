@@ -22,7 +22,7 @@
  *    - Dữ liệu này được các Interceptor của Axios (`axiosClient.ts`) tự động trích xuất gắn vào header trong mọi request.
  */
 
-import { useLanguage } from '../context/LanguageContext';
+import { useLanguage } from '../context/languageStore';
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import authService from '../api/authService';

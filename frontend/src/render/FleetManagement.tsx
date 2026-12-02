@@ -12,7 +12,7 @@ import {
   ChevronRight, Car, Cpu, Radio, Camera, Calendar, Hash, MapPin
 } from 'lucide-react';
 import { vehicleService, matchesPlate, type Vehicle, type VehicleStatus } from '../services/vehicleService';
-import { useLanguage } from '../context/LanguageContext';
+import { useLanguage } from '../context/languageStore';
 import coreAdminService from '../api/coreAdminService';
 import axiosClient, { hasRealCoreToken, hasRealTenantToken } from '../api/axiosClient';
 import { isManagerRole } from '../utils/roleUtils';

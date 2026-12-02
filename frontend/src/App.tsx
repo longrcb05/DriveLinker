@@ -14,6 +14,7 @@ import PriceApprovals from './render/PriceApprovals';
 import FleetManagement from './render/FleetManagement';
 
 import AdminLogin from './render/admin/AdminLogin';
+import AdminDashboard from './render/admin/AdminDashboard';
 import AdminTenantList from './render/admin/AdminTenantList';
 import AdminAccountList from './render/admin/AdminAccountList';
 import AdminDevices from './render/admin/AdminDevices';
@@ -58,6 +59,7 @@ export default function App() {
               ========================================================= */}
           <Route path="/overview/admin/login" element={<AdminLogin />} />
           <Route path="/admin/login" element={<Navigate to="/overview/admin/login" replace />} />
+          <Route path="/overview/admin/dashboard" element={<RequireAdminAuth><AdminDashboard /></RequireAdminAuth>} />
           <Route path="/overview/admin/accounts" element={<RequireAdminAuth><AdminAccountList /></RequireAdminAuth>} />
           <Route path="/overview/admin/devices" element={<RequireAdminAuth><AdminDevices /></RequireAdminAuth>} />
           <Route

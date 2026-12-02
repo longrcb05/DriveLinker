@@ -6,14 +6,15 @@
  * Giai đoạn 3: Nghiệm thu kỹ thuật & Quyết toán tài chính (COMPLETED)
  */
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import {
   RotateCcw, X, AlertTriangle, CheckCircle2,
   DollarSign, FileText, ShieldAlert
 } from 'lucide-react';
 import { vehicleService } from '../services/vehicleService';
-import { useLanguage } from '../context/LanguageContext';
+import { useLanguage } from '../context/languageStore';
 import axiosClient, { hasRealTenantToken } from '../api/axiosClient';
+import { getErrorMessage } from '../utils/errorUtils';
 
 export interface VehicleRecallRecord {
   id: string;
@@ -38,41 +39,69 @@ export interface VehicleRecallRecord {
   completedAt?: string;
 }
 
+interface RecallContractInput {
+  id: string;
+  backendId?: number;
+  status?: string;
+  recallStatus?: string;
+  carPlate?: string;
+  partnerName?: string;
+  vehicle?: { licensePlate?: string; plate?: string };
+  partyB?: { name?: string };
+  contractData?: { carPlate?: string; renterName?: string };
+  [key: string]: unknown;
+}
+
 interface VehicleRecallModalProps {
-  contract: any;
+  contract: RecallContractInput;
   onClose: () => void;
   onSuccess: () => void;
 }
 
 const RECALL_STORAGE_KEY = 'sys_vehicle_recalls';
 
+function readInitialRecall(contractId: string, tenantId: string): VehicleRecallRecord | null {
+  try {
+    const allRecalls: VehicleRecallRecord[] = JSON.parse(localStorage.getItem(RECALL_STORAGE_KEY) || '[]');
+    return allRecalls.find((r) => r.contractId === contractId && r.tenantId === tenantId) || null;
+  } catch {
+    return null;
+  }
+}
+
 export default function VehicleRecallModal({ contract, onClose, onSuccess }: VehicleRecallModalProps) {
   const { t, language } = useLanguage();
   const tenantId = localStorage.getItem('tenantId') || 'COMPANY_A';
   const currentUser = localStorage.getItem('username') || 'Nhân viên';
+  const initialRecall = readInitialRecall(contract.id, tenantId);
+  const initialEffectiveRecall = String(contract.recallStatus || initialRecall?.status || 'NONE').toUpperCase();
 
-  const [activeStage, setActiveStage] = useState<1 | 2 | 3>(1);
-  const [existingRecord, setExistingRecord] = useState<VehicleRecallRecord | null>(null);
+  const [activeStage, setActiveStage] = useState<1 | 2 | 3>(() => {
+    if (initialEffectiveRecall === 'PENDING_RECALL') return 2;
+    if (initialEffectiveRecall === 'RECEIVED' || initialEffectiveRecall === 'COMPLETED' || initialEffectiveRecall === 'RECALLED') return 3;
+    return 1;
+  });
+  const [existingRecord, setExistingRecord] = useState<VehicleRecallRecord | null>(initialRecall);
 
   // Form states
-  const [recallType, setRecallType] = useState<'EXPIRED' | 'EARLY_TERMINATION'>('EXPIRED');
-  const [reason, setReason] = useState<string>('');
-  const [requestedBy, setRequestedBy] = useState<string>(currentUser);
-  const [requestDate, setRequestDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [recallType, setRecallType] = useState<'EXPIRED' | 'EARLY_TERMINATION'>(initialRecall?.recallType || 'EXPIRED');
+  const [reason, setReason] = useState<string>(initialRecall?.reason || '');
+  const [requestedBy, setRequestedBy] = useState<string>(initialRecall?.requestedBy || currentUser);
+  const [requestDate, setRequestDate] = useState<string>(initialRecall?.requestDate || new Date().toISOString().split('T')[0]);
 
   // Stage 2 fields
-  const [receivedBy, setReceivedBy] = useState<string>(currentUser);
-  const [handoverDate, setHandoverDate] = useState<string>(new Date().toISOString().split('T')[0]);
-  const [mileage, setMileage] = useState<string>('');
-  const [fuelLevel, setFuelLevel] = useState<string>('80%');
-  const [exteriorNotes, setExteriorNotes] = useState<string>('Thân vỏ bình thường, không trầy xước.');
-  const [damageFee, setDamageFee] = useState<number>(0);
-  const [depositRefund, setDepositRefund] = useState<number>(1000000);
-  const [outstandingDebt, setOutstandingDebt] = useState<number>(0);
-  const [isSettled, setIsSettled] = useState<boolean>(false);
+  const [receivedBy, setReceivedBy] = useState<string>(initialRecall?.receivedBy || currentUser);
+  const [handoverDate, setHandoverDate] = useState<string>(initialRecall?.handoverDate || new Date().toISOString().split('T')[0]);
+  const [mileage, setMileage] = useState<string>(initialRecall?.mileage || '');
+  const [fuelLevel, setFuelLevel] = useState<string>(initialRecall?.fuelLevel || '80%');
+  const [exteriorNotes, setExteriorNotes] = useState<string>(initialRecall?.exteriorNotes || 'Thân vỏ bình thường, không trầy xước.');
+  const [damageFee, setDamageFee] = useState<number>(initialRecall?.damageFee ?? 0);
+  const [depositRefund, setDepositRefund] = useState<number>(initialRecall?.depositRefund ?? 1000000);
+  const [outstandingDebt, setOutstandingDebt] = useState<number>(initialRecall?.outstandingDebt ?? 0);
+  const [isSettled, setIsSettled] = useState<boolean>(Boolean(initialRecall?.isSettled));
 
   // Stage 3 fields
-  const [inspectionResult, setInspectionResult] = useState<'PASS' | 'FAIL'>('PASS');
+  const [inspectionResult, setInspectionResult] = useState<'PASS' | 'FAIL'>(initialRecall?.inspectionResult || 'PASS');
   const [errorMsg, setErrorMsg] = useState<string>('');
 
   const carPlate = contract.carPlate || contract.vehicle?.licensePlate || contract.vehicle?.plate || contract.contractData?.carPlate || '';
@@ -84,34 +113,6 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
       : /^\d+$/.test(String(contract.id || ''))
         ? Number(contract.id)
         : 0);
-
-  // Tải hồ sơ thu hồi hiện tại đồng bộ từ cả Backend recallStatus và LocalStorage
-  useEffect(() => {
-    const allRecalls: VehicleRecallRecord[] = JSON.parse(localStorage.getItem(RECALL_STORAGE_KEY) || '[]');
-    const current = allRecalls.find(r => r.contractId === contract.id && r.tenantId === tenantId);
-    if (current) {
-      setExistingRecord(current);
-      setRecallType(current.recallType);
-      setReason(current.reason);
-      setRequestedBy(current.requestedBy);
-      setRequestDate(current.requestDate);
-      if (current.receivedBy) setReceivedBy(current.receivedBy);
-      if (current.handoverDate) setHandoverDate(current.handoverDate);
-      if (current.mileage) setMileage(current.mileage);
-      if (current.fuelLevel) setFuelLevel(current.fuelLevel);
-      if (current.exteriorNotes) setExteriorNotes(current.exteriorNotes);
-      if (current.damageFee !== undefined) setDamageFee(current.damageFee);
-      if (current.depositRefund !== undefined) setDepositRefund(current.depositRefund);
-      if (current.outstandingDebt !== undefined) setOutstandingDebt(current.outstandingDebt);
-      setIsSettled(!!current.isSettled);
-      if (current.inspectionResult) setInspectionResult(current.inspectionResult);
-    }
-
-    const effectiveRecall = String(contract.recallStatus || current?.status || 'NONE').toUpperCase();
-    if (effectiveRecall === 'PENDING_RECALL') setActiveStage(2);
-    else if (effectiveRecall === 'RECEIVED' || effectiveRecall === 'COMPLETED' || effectiveRecall === 'RECALLED') setActiveStage(3);
-    else setActiveStage(1);
-  }, [contract.id, contract.recallStatus, tenantId]);
 
   // Lưu record vào LocalStorage
   const saveRecallRecord = (record: VehicleRecallRecord) => {
@@ -127,8 +128,8 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
 
   // Cập nhật trạng thái hợp đồng trong `sys_e_contracts`
   const updateContractStatus = (newStatus: string, recallStatus: string) => {
-    const allContracts = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
-    const updated = allContracts.map((c: any) => {
+    const allContracts: Array<Record<string, unknown>> = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
+    const updated = allContracts.map((c) => {
       if (c.id === contract.id) {
         return {
           ...c,
@@ -154,12 +155,8 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
     if (hasRealTenantToken() && backendContractId) {
       try {
         await axiosClient.post(`/contracts/${backendContractId}/recall`, { note: reason.trim() });
-      } catch (beErr: any) {
-        setErrorMsg(
-          beErr?.response?.data?.message ||
-            beErr?.message ||
-            'Không thể yêu cầu thu hồi hợp đồng trên hệ thống.'
-        );
+      } catch (beErr: unknown) {
+        setErrorMsg(getErrorMessage(beErr, 'Không thể yêu cầu thu hồi hợp đồng trên hệ thống.'));
         return;
       }
     }
@@ -195,12 +192,8 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
     if (hasRealTenantToken() && backendContractId) {
       try {
         await axiosClient.post(`/contracts/${backendContractId}/recall-receive`);
-      } catch (beErr: any) {
-        setErrorMsg(
-          beErr?.response?.data?.message ||
-            beErr?.message ||
-            'Không thể xác nhận tiếp nhận xe thu hồi trên hệ thống.'
-        );
+      } catch (beErr: unknown) {
+        setErrorMsg(getErrorMessage(beErr, 'Không thể xác nhận tiếp nhận xe thu hồi trên hệ thống.'));
         return;
       }
     }
@@ -266,12 +259,8 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
     if (hasRealTenantToken() && backendContractId) {
       try {
         await axiosClient.post(`/contracts/${backendContractId}/recall-complete`);
-      } catch (beErr: any) {
-        setErrorMsg(
-          beErr?.response?.data?.message ||
-            beErr?.message ||
-            'Không thể hoàn tất quy trình thu hồi trên hệ thống.'
-        );
+      } catch (beErr: unknown) {
+        setErrorMsg(getErrorMessage(beErr, 'Không thể hoàn tất quy trình thu hồi trên hệ thống.'));
         return;
       }
     }
@@ -312,7 +301,7 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
           targetVehicleStatus,
           `Hoàn tất thu hồi HĐ ${contract.id}. Kết quả kiểm tra: ${inspectionResult === 'PASS' ? 'ĐẠT - Sẵn sàng cho thuê' : 'HỎNG - Chuyển bảo dưỡng'}`
         );
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.warn('Lỗi cập nhật trạng thái nghiệm thu xe:', err);
       }
     }

@@ -3,9 +3,10 @@ import type { FormEvent } from 'react';
 import { CircleAlert, MapPin, Package, Search, Plus, History, Warehouse, Wrench, X, Link2, ArrowLeft, Globe } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { recordAdminAction } from './adminAudit';
-import { useLanguage } from '../../context/LanguageContext';
+import { useLanguage } from '../../context/languageStore';
 import coreAdminService from '../../api/coreAdminService';
 import { hasRealCoreToken } from '../../api/axiosClient';
+import { getErrorMessage } from '../../utils/errorUtils';
 
 type DeviceType = 'Camera' | 'DL GPS';
 type Status = 'Tồn kho' | 'Đang lắp đặt' | 'Đang sử dụng' | 'Lỗi' | 'Bảo hành' | 'Lỗi/Bảo hành';
@@ -58,16 +59,18 @@ const LOCAL_TO_API_STATUS: Record<string, string> = {
     'Lỗi/Bảo hành': 'FAULTY',
 };
 
-function mapOrgToTenantId(raw: any): string {
+function mapOrgToTenantId(raw: Record<string, unknown>): string {
     if (typeof raw?.tenantId === 'string') return raw.tenantId;
     const code = String(raw?.organizationCode || '').toUpperCase();
     if (code === 'CTA2026') return 'COMPANY_A';
     if (code === 'CTB2026') return 'COMPANY_B';
     if (code === 'CTC2026') return 'COMPANY_C';
     try {
-        const stored = JSON.parse(localStorage.getItem('sys_tenants') || '[]');
+        const stored: unknown = JSON.parse(localStorage.getItem('sys_tenants') || '[]');
         if (Array.isArray(stored) && code) {
-            const matched = stored.find((t: any) => String(t.code || '').toUpperCase() === code);
+            const matched = (stored as Array<Record<string, unknown>>).find(
+                (t) => String(t.code || '').toUpperCase() === code
+            );
             if (matched?.id) return String(matched.id);
         }
     } catch {
@@ -76,14 +79,15 @@ function mapOrgToTenantId(raw: any): string {
     return raw?.organizationId ? String(raw.organizationId) : '';
 }
 
-function normalizeDeviceRecord(raw: any): Device {
-    const rawType = String(raw?.type || raw?.deviceType || 'Camera');
+function normalizeDeviceRecord(rawInput: unknown): Device {
+    const raw = (rawInput && typeof rawInput === 'object' ? rawInput : {}) as Record<string, unknown>;
+    const rawType = String(raw.type || raw.deviceType || 'Camera');
     const type: DeviceType =
         rawType === 'DL GPS' || rawType === 'GPS Tracker' || rawType.toUpperCase().includes('GPS')
             ? 'DL GPS'
             : 'Camera';
 
-    const rawInvStatus = String(raw?.inventoryStatus || raw?.status || 'Tồn kho');
+    const rawInvStatus = String(raw.inventoryStatus || raw.status || 'Tồn kho');
     const mappedStatus: Status =
         API_TO_LOCAL_STATUS[rawInvStatus] ||
         (statuses.includes(rawInvStatus as Status) || rawInvStatus === 'Lỗi/Bảo hành'
@@ -91,30 +95,30 @@ function normalizeDeviceRecord(raw: any): Device {
             : 'Tồn kho');
 
     const received =
-        typeof raw?.received === 'string' && raw.received.trim()
+        typeof raw.received === 'string' && raw.received.trim()
             ? raw.received.trim().slice(0, 10)
-            : typeof raw?.createdAt === 'string' && raw.createdAt.trim()
+            : typeof raw.createdAt === 'string' && raw.createdAt.trim()
               ? raw.createdAt.slice(0, 10)
               : '';
 
-    const history: Entry[] = Array.isArray(raw?.history)
-        ? raw.history
-        : Array.isArray(raw?.recentHistories)
-          ? raw.recentHistories.map((h: any) => ({
-                time: h?.createdAt || new Date().toISOString(),
-                detail: h?.note || h?.action || 'Cập nhật thiết bị',
+    const history: Entry[] = Array.isArray(raw.history)
+        ? (raw.history as Entry[])
+        : Array.isArray(raw.recentHistories)
+          ? (raw.recentHistories as Array<Record<string, unknown>>).map((h) => ({
+                time: String(h?.createdAt || new Date().toISOString()),
+                detail: String(h?.note || h?.action || 'Cập nhật thiết bị'),
             }))
           : [];
 
     return {
-        id: String(raw?.id ?? `device-${Date.now()}`),
-        imei: String(raw?.imei ?? ''),
-        serial: String(raw?.serial ?? raw?.serialNumber ?? raw?.deviceCode ?? ''),
+        id: String(raw.id ?? `device-${Date.now()}`),
+        imei: String(raw.imei ?? ''),
+        serial: String(raw.serial ?? raw.serialNumber ?? raw.deviceCode ?? ''),
         type,
         received,
         status: mappedStatus,
         tenantId: mapOrgToTenantId(raw),
-        vehicle: String(raw?.vehicle ?? raw?.licensePlate ?? ''),
+        vehicle: String(raw.vehicle ?? raw.licensePlate ?? ''),
         history,
     };
 }
@@ -182,8 +186,8 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
                     setDevices(normalized);
                     localStorage.setItem(key, JSON.stringify(normalized));
                 }
-            } catch (err: any) {
-                setError(err?.response?.data?.message || 'Không thể tải danh sách thiết bị từ máy chủ.');
+            } catch (err: unknown) {
+                setError(getErrorMessage(err, 'Không thể tải danh sách thiết bị từ máy chủ.'));
             }
         };
 
@@ -260,8 +264,8 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
                 if (createdData?.id) {
                     entry.id = String(createdData.id);
                 }
-            } catch (apiErr: any) {
-                setError(apiErr?.response?.data?.message || apiErr?.message || 'Không thể lưu thiết bị lên hệ thống.');
+            } catch (apiErr: unknown) {
+                setError(getErrorMessage(apiErr, 'Không thể lưu thiết bị lên hệ thống.'));
                 return;
             }
         }
@@ -280,8 +284,8 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
                 await coreAdminService.updateDevice(device.id, {
                     inventoryStatus: LOCAL_TO_API_STATUS[next] || 'IN_STOCK',
                 });
-            } catch (apiErr: any) {
-                setError(apiErr?.response?.data?.message || apiErr?.message || 'Không thể cập nhật trạng thái thiết bị trên hệ thống.');
+            } catch (apiErr: unknown) {
+                setError(getErrorMessage(apiErr, 'Không thể cập nhật trạng thái thiết bị trên hệ thống.'));
                 return;
             }
         }
@@ -319,8 +323,8 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
                     note: detail,
                 });
                 nextStatus = !linkTenant ? 'Tồn kho' : vehicle ? 'Đang sử dụng' : 'Đang lắp đặt';
-            } catch (apiErr: any) {
-                setError(apiErr?.response?.data?.message || apiErr?.message || 'Không thể đồng bộ liên kết thiết bị lên máy chủ.');
+            } catch (apiErr: unknown) {
+                setError(getErrorMessage(apiErr, 'Không thể đồng bộ liên kết thiết bị lên máy chủ.'));
                 return;
             }
         }
