@@ -12,7 +12,9 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { recordAdminAction } from '../render/admin/adminAudit';
-import { hasAllowedRole, isManagerRole } from '../utils/roleUtils';
+import { hasAllowedRole, isManagerRole, isActiveImpersonationSession } from '../utils/roleUtils';
+import authService, { clearTenantSession } from '../api/authService';
+import { hasRealTenantToken } from '../api/axiosClient';
 
 export default function DashboardLayout() {
   const { language, toggleLanguage, t } = useLanguage();
@@ -20,19 +22,20 @@ export default function DashboardLayout() {
   const location = useLocation();
 
   const [userRole, setUserRole] = useState(localStorage.getItem('userRole') || 'TENANT_STAFF');
-  const [tenantId, setTenantId] = useState(localStorage.getItem('tenantId') || 'COMPANY_A');
-  const [tenantCode, setTenantCode] = useState(localStorage.getItem('tenantCode') || 'CTA2026');
+  const [tenantId, setTenantId] = useState(localStorage.getItem('tenantId') || '');
+  const [tenantCode, setTenantCode] = useState(localStorage.getItem('tenantCode') || '');
   const [tenantName, setTenantName] = useState(localStorage.getItem('tenantName') || 'DriveLinker');
   const [isCompanyDropdownOpen, setIsCompanyDropdownOpen] = useState(false);
-  const isAdminImpersonating = localStorage.getItem('isAdminImpersonating') === 'true' && userRole === 'SUPER_ADMIN_VIEW';
+  const [isSwitchingTenant, setIsSwitchingTenant] = useState(false);
+  const isAdminImpersonating = isActiveImpersonationSession(userRole);
   const [syncState, setSyncState] = useState<'IDLE' | 'STAGED' | 'SYNCING'>('IDLE');
 
   /**
-   * Truy xuất danh sách các doanh nghiệp mà tài khoản hiện tại được cấp quyền truy cập.
-   * Nếu trong localStorage chưa có sẵn (ví dụ người dùng đã đăng nhập từ phiên cũ),
-   * hàm tự động nhận diện tài khoản quản trị đa doanh nghiệp (owner.an) để thiết lập danh sách mặc định.
+   * Truy xuất danh sách các doanh nghiệp mà tài khoản hiện tại được cấp quyền từ Backend (`accessibleTenants`).
+   * Khi đang nhập vai xem hộ (SUPER_ADMIN_VIEW) sẽ không hiển thị danh sách chuyển chi nhánh.
    */
   const getAccessibleTenants = (): Array<{ id: string; code: string; name: string; role: string; organizationId?: number }> => {
+    if (isAdminImpersonating) return [];
     try {
       const raw = localStorage.getItem('accessibleTenants');
       if (raw) {
@@ -42,16 +45,6 @@ export default function DashboardLayout() {
     } catch {
       // Bỏ qua lỗi parse
     }
-
-    const currentUsername = (localStorage.getItem('username') || '').toLowerCase();
-    if (currentUsername === 'owner.an' || currentUsername === 'adminan' || currentUsername === 'admin.an') {
-      const fallbackList = [
-        { id: 'COMPANY_A', code: 'CTA2026', name: 'Demo CTY A', role: 'TENANT_ADMIN' },
-        { id: 'COMPANY_B', code: 'CTB2026', name: 'Demo CTY B', role: 'TENANT_ADMIN' }
-      ];
-      localStorage.setItem('accessibleTenants', JSON.stringify(fallbackList));
-      return fallbackList;
-    }
     return [];
   };
 
@@ -59,8 +52,8 @@ export default function DashboardLayout() {
 
   useEffect(() => {
     setUserRole(localStorage.getItem('userRole') || 'TENANT_STAFF');
-    setTenantId(localStorage.getItem('tenantId') || 'COMPANY_A');
-    setTenantCode(localStorage.getItem('tenantCode') || 'CTA2026');
+    setTenantId(localStorage.getItem('tenantId') || '');
+    setTenantCode(localStorage.getItem('tenantCode') || '');
     setTenantName(localStorage.getItem('tenantName') || 'DriveLinker');
   }, [location.pathname]);
 
@@ -97,44 +90,83 @@ export default function DashboardLayout() {
    * 
    * @param {Object} targetTenant - Thông tin doanh nghiệp đích cần chuyển tới
    */
-  const handleSwitchCompany = (targetTenant: { id: string; code: string; name: string; role: string; organizationId?: number }) => {
+  const handleSwitchCompany = async (targetTenant: { id: string; code: string; name: string; role: string; organizationId?: number }) => {
     setIsCompanyDropdownOpen(false);
+    if (isSwitchingTenant || isAdminImpersonating) return;
     if (targetTenant.id === tenantId || targetTenant.code === tenantCode) {
       return;
+    }
+
+    // Nếu đang dùng phiên JWT thật -> bắt buộc gọi Backend cấp lại JWT mới gắn đúng organizationId đích
+    if (hasRealTenantToken()) {
+      setIsSwitchingTenant(true);
+      try {
+        const res = await authService.switchTenant({
+          companyCode: targetTenant.code,
+          organizationId: targetTenant.organizationId,
+        });
+        const data = res?.data || res;
+        if (!data?.token) {
+          throw new Error('Backend không trả về JWT mới khi chuyển doanh nghiệp.');
+        }
+
+        localStorage.setItem('token', data.token);
+        if (data.organizationId) {
+          localStorage.setItem('organizationId', String(data.organizationId));
+        }
+        if (data.username) {
+          localStorage.setItem('username', data.username);
+        }
+        if (data.role) {
+          localStorage.setItem('userRole', data.role);
+        }
+        if (Array.isArray(data.accessibleTenants) && data.accessibleTenants.length > 0) {
+          localStorage.setItem('accessibleTenants', JSON.stringify(data.accessibleTenants));
+        }
+      } catch (err: any) {
+        const msg =
+          err?.response?.data?.message ||
+          err?.message ||
+          'Không thể chuyển đổi doanh nghiệp. Vui lòng thử lại hoặc đăng nhập lại.';
+        alert(msg);
+        setIsSwitchingTenant(false);
+        return;
+      } finally {
+        setIsSwitchingTenant(false);
+      }
     }
 
     localStorage.setItem('tenantId', targetTenant.id);
     localStorage.setItem('tenantCode', targetTenant.code);
     localStorage.setItem('tenantName', targetTenant.name);
-    if (targetTenant.role) {
+    if (targetTenant.role && !hasRealTenantToken()) {
       localStorage.setItem('userRole', targetTenant.role);
     }
-    if (targetTenant.organizationId) {
+    if (targetTenant.organizationId && !localStorage.getItem('organizationId')) {
       localStorage.setItem('organizationId', String(targetTenant.organizationId));
     }
 
     setTenantId(targetTenant.id);
     setTenantCode(targetTenant.code);
     setTenantName(targetTenant.name);
-    setUserRole(targetTenant.role || userRole);
+    setUserRole(localStorage.getItem('userRole') || targetTenant.role || userRole);
 
     window.dispatchEvent(new Event('storage'));
     window.dispatchEvent(new CustomEvent('dl_tenant_changed', { detail: targetTenant }));
 
-    // Tải lại trang để làm mới toàn bộ luồng dữ liệu theo doanh nghiệp mới
+    // Tải lại trang để làm mới toàn bộ luồng dữ liệu theo JWT & doanh nghiệp mới
     window.location.reload();
   };
 
-  // Thoát nhập vai trở về admin; đăng xuất doanh nghiệp xóa toàn bộ phiên làm việc.
+  // Thoát nhập vai trở về admin (xóa sạch phiên tenant impersonate); đăng xuất doanh nghiệp xóa toàn bộ phiên làm việc.
   const handleLogout = () => {
     if (isAdminImpersonating) {
       recordAdminAction('TRUY CẬP', `Thoát chế độ truy cập doanh nghiệp ${tenantName}`);
-      localStorage.removeItem('isAdminImpersonating');
-      localStorage.removeItem('userRole');
-      navigate('/overview/admin');
+      clearTenantSession();
+      navigate('/overview/admin', { replace: true });
     } else {
-      ['token', 'userRole', 'username', 'tenantId', 'tenantCode', 'tenantName', 'organizationId', 'accessibleTenants', 'isAdminImpersonating'].forEach(key => localStorage.removeItem(key));
-      navigate('/portal/login');
+      clearTenantSession();
+      navigate('/portal/login', { replace: true });
     }
   };
 

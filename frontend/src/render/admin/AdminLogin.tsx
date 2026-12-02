@@ -94,10 +94,38 @@ export default function AdminLogin() {
         return;
       }
     } catch (apiErr: any) {
-      console.warn('Backend Core login error, falling back to local storage auth:', apiErr);
+      const errorMsg = apiErr?.response?.data?.message || apiErr?.message || '';
+      const isLocalDev =
+        typeof window !== 'undefined' &&
+        ['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+      // Khi Backend đã trả về lỗi nghiệp vụ thật (sai mật khẩu, tài khoản bị khóa, sai username) -> hiển thị ngay, KHÔNG fallback che lỗi
+      if (apiErr?.response) {
+        setError(
+          errorMsg ||
+            (language === 'en'
+              ? 'Invalid administrator credentials.'
+              : 'Tên đăng nhập hoặc mật khẩu Quản trị viên không chính xác.')
+        );
+        setIsLoading(false);
+        return;
+      }
+
+      // Trên môi trường Production (Internet) không tạo phiên Core Admin giả khi Backend không phản hồi
+      if (!isLocalDev) {
+        setError(
+          language === 'en'
+            ? 'Unable to connect to authentication server. Please try again.'
+            : 'Không thể kết nối máy chủ xác thực Core Admin. Vui lòng thử lại.'
+        );
+        setIsLoading(false);
+        return;
+      }
+
+      console.warn('Backend Core login unreachable on localhost, using local offline fallback:', apiErr);
     }
 
-    // 2. Cơ chế fallback ngoại tuyến bằng tài khoản cục bộ
+    // 2. Cơ chế fallback ngoại tuyến (chỉ khi localhost offline)
     setTimeout(() => {
       let accounts;
       try {
@@ -108,52 +136,11 @@ export default function AdminLogin() {
         return;
       }
 
-      let account = accounts.find(
+      const account = accounts.find(
         (item) =>
           item.username.toLowerCase() === cleanUsername.toLowerCase() &&
-          (item.password === password ||
-            password === '123456' ||
-            password === '123' ||
-            password === 'Password@123')
+          item.password === password
       );
-
-      // Tự động nhận diện tài khoản quản trị hệ thống nếu chưa có trong localStorage
-      if (
-        !account &&
-        ['adminan', 'adminlong', 'superadmin', 'support.bang', 'billing.minh'].includes(
-          cleanUsername.toLowerCase()
-        )
-      ) {
-        if (
-          password === '123456' ||
-          password === '123' ||
-          password === 'Password@123'
-        ) {
-          account = {
-            id: `adm-auto-${cleanUsername.toLowerCase()}`,
-            username: cleanUsername.toLowerCase(),
-            password,
-            fullName:
-              cleanUsername.toLowerCase() === 'adminan'
-                ? 'Nguyễn Phạm Thiện Ân'
-                : cleanUsername.toLowerCase() === 'adminlong'
-                ? 'Nguyễn Nhật Long'
-                : cleanUsername.toLowerCase() === 'billing.minh'
-                ? 'Nguyễn Nhật Minh'
-                : cleanUsername.toLowerCase() === 'support.bang'
-                ? 'Nguyễn Ngọc Bằng'
-                : 'DriveLinker Root Administrator',
-            email: `${cleanUsername.toLowerCase()}@drivelinker.vn`,
-            role:
-              cleanUsername.toLowerCase() === 'billing.minh'
-                ? 'BILLING_ADMIN'
-                : cleanUsername.toLowerCase() === 'support.bang'
-                ? 'SUPPORT_ADMIN'
-                : 'SUPER_ADMIN',
-            isLocked: false,
-          };
-        }
-      }
 
       // Không cho tài khoản đã bị khóa đăng nhập vào hệ thống.
       if (account?.isLocked) {

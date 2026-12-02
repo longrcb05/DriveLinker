@@ -457,6 +457,147 @@ export class AuthService {
       accessibleTenants
     );
   }
+
+  /**
+   * Chuyển đổi ngữ cảnh doanh nghiệp đa chi nhánh và cấp lại JWT mới gắn đúng organizationId đích.
+   * Xác minh chặt quyền truy cập thực tế của tài khoản trên doanh nghiệp đích, chặn leo thang quyền.
+   */
+  static async switchTenant(
+    currentUser: {
+      userId: number;
+      username: string;
+      role: string;
+      organizationId: number;
+      isImpersonating?: boolean;
+    },
+    target: { companyCode?: string; organizationId?: number }
+  ): Promise<AuthResponse> {
+    if (currentUser.role === 'SUPER_ADMIN_VIEW' || currentUser.isImpersonating) {
+      throw new Error('Phiên xem hộ (SUPER_ADMIN_VIEW) không thể chuyển công ty trực tiếp. Vui lòng quay về cổng Quản trị.');
+    }
+
+    const rawCode = String(target?.companyCode || '').trim().toUpperCase();
+    const aliasCode =
+      rawCode === 'CTYA26'
+        ? 'CTA2026'
+        : rawCode === 'CTYB26'
+          ? 'CTB2026'
+          : rawCode === 'CTYC26'
+            ? 'CTC2026'
+            : rawCode;
+    const targetOrgId =
+      typeof target?.organizationId === 'number' && Number.isInteger(target.organizationId) && target.organizationId > 0
+        ? target.organizationId
+        : undefined;
+
+    if (!aliasCode && !targetOrgId) {
+      throw new Error('Thiếu mã doanh nghiệp hoặc organizationId đích cần chuyển.');
+    }
+
+    const cleanUsername = String(currentUser.username || '').trim().toLowerCase();
+    const canonicalDemoUsername =
+      cleanUsername === 'adminan' || cleanUsername === 'admin.an' ? 'owner.an' : cleanUsername;
+    const demoAccessRule = DEMO_USER_ACCESS[canonicalDemoUsername];
+
+    if (aliasCode && demoAccessRule && DEMO_TENANT_META[aliasCode] && !demoAccessRule.codes.includes(aliasCode)) {
+      throw new Error(
+        `Tài khoản "${currentUser.username}" không có quyền truy cập vào doanh nghiệp "${DEMO_TENANT_META[aliasCode].name}".`
+      );
+    }
+
+    const targetOrg = await prisma.organization.findFirst({
+      where: targetOrgId
+        ? { id: targetOrgId }
+        : {
+            companyCode: {
+              equals: aliasCode,
+              mode: 'insensitive',
+            },
+          },
+    });
+
+    if (!targetOrg) {
+      throw new Error('Doanh nghiệp đích không tồn tại.');
+    }
+    if (targetOrg.status !== 'ACTIVE') {
+      throw new Error('Doanh nghiệp đích đang bị khóa hoặc ngừng hoạt động.');
+    }
+
+    const targetCodeUpper = String(targetOrg.companyCode || '').toUpperCase();
+    if (demoAccessRule && DEMO_TENANT_META[targetCodeUpper] && !demoAccessRule.codes.includes(targetCodeUpper)) {
+      throw new Error(
+        `Tài khoản "${currentUser.username}" không có quyền truy cập vào doanh nghiệp "${targetOrg.name}".`
+      );
+    }
+
+    const targetUser = await prisma.user.findFirst({
+      where: {
+        organizationId: targetOrg.id,
+        username: {
+          equals: currentUser.username,
+          mode: 'insensitive',
+        },
+        status: 'ACTIVE',
+      },
+      include: {
+        role: true,
+      },
+    });
+
+    if (!targetUser) {
+      throw new Error(`Tài khoản "${currentUser.username}" không có quyền truy cập vào doanh nghiệp "${targetOrg.name}".`);
+    }
+
+    const jwtToken = await JwtService.generateToken({
+      userId: targetUser.id,
+      username: targetUser.username,
+      role: targetUser.role.name,
+      organizationId: targetOrg.id,
+      companyCode: targetOrg.companyCode,
+    });
+
+    const accessibleUserRows = await prisma.user.findMany({
+      where: {
+        username: {
+          equals: targetUser.username,
+          mode: 'insensitive',
+        },
+        status: 'ACTIVE',
+        organization: {
+          status: 'ACTIVE',
+        },
+      },
+      include: {
+        organization: true,
+        role: true,
+      },
+    });
+
+    const accessibleTenants = accessibleUserRows
+      .filter((u) => {
+        const codeUpper = String(u.organization.companyCode || '').toUpperCase();
+        if (demoAccessRule && DEMO_TENANT_META[codeUpper]) {
+          return demoAccessRule.codes.includes(codeUpper);
+        }
+        return true;
+      })
+      .map((u) => ({
+        id:
+          u.organization.companyCode === 'CTA2026'
+            ? 'COMPANY_A'
+            : u.organization.companyCode === 'CTB2026'
+              ? 'COMPANY_B'
+              : u.organization.companyCode === 'CTC2026'
+                ? 'COMPANY_C'
+                : String(u.organization.id),
+        code: u.organization.companyCode,
+        name: u.organization.name,
+        role: u.role.name,
+        organizationId: u.organization.id,
+      }));
+
+    return new AuthResponse(jwtToken, targetUser.username, targetUser.role.name, targetOrg.id, accessibleTenants);
+  }
 }
 
 export default AuthService;

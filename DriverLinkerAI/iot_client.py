@@ -9,13 +9,44 @@ from typing import Any, Dict, Optional
 
 import requests
 
+try:
+    from dotenv import load_dotenv as _dotenv_load
+except ImportError:
+    _dotenv_load = None
+
 logger = logging.getLogger("DriverLinkerAI.IoTClient")
+
+_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def load_ai_env(env_path: Optional[str] = None) -> str:
+    """Nạp biến môi trường từ DriverLinkerAI/.env (ưu tiên python-dotenv, có fallback đọc trực tiếp)."""
+    target_path = env_path or os.path.join(_BASE_DIR, ".env")
+    if _dotenv_load is not None:
+        _dotenv_load(dotenv_path=target_path, override=False)
+        return target_path
+
+    if os.path.isfile(target_path):
+        try:
+            with open(target_path, "r", encoding="utf-8") as f:
+                for raw_line in f:
+                    line = raw_line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    key, val = line.split("=", 1)
+                    key = key.strip()
+                    val = val.strip().strip('"').strip("'")
+                    if key and key not in os.environ:
+                        os.environ[key] = val
+        except OSError as exc:
+            logger.warning("Không thể đọc file môi trường %s: %s", target_path, exc)
+    return target_path
 
 
 class IoTClient:
     """
     Client bất đồng bộ (non-blocking) đẩy kết quả AI, cảnh báo và ảnh bằng chứng
-    từ Edge AI về backend-next thông qua bounded Queue(maxsize=100) chống tràn RAM khi mất mạng.
+    từ Edge AI về backend-next thông qua bounded Queue chống tràn RAM khi mất mạng.
     """
 
     def __init__(
@@ -23,14 +54,52 @@ class IoTClient:
         backend_url: Optional[str] = None,
         device_code: Optional[str] = None,
         device_token: Optional[str] = None,
-        maxsize: int = 100,
+        maxsize: Optional[int] = None,
     ) -> None:
-        self.backend_url = (backend_url or os.getenv("BACKEND_URL", "http://localhost:3000")).rstrip("/")
-        self.device_code = device_code or os.getenv("DEVICE_CODE", "PI-001")
-        self.device_token = device_token or os.getenv("DEVICE_TOKEN", "123456")
-        self._queue: queue.Queue[Dict[str, Any]] = queue.Queue(maxsize=max(1, maxsize))
+        load_ai_env()
+
+        raw_backend = (backend_url if backend_url is not None else os.getenv("BACKEND_URL", "")).strip()
+        raw_device_code = (device_code if device_code is not None else os.getenv("DEVICE_CODE", "")).strip()
+        raw_device_token = (
+            device_token
+            if device_token is not None
+            else os.getenv("DEVICE_TOKEN", os.getenv("IOT_API_KEY", ""))
+        ).strip()
+
+        if maxsize is None:
+            raw_qsize = os.getenv("IOT_QUEUE_MAXSIZE", "100").strip()
+            try:
+                resolved_maxsize = max(1, int(raw_qsize))
+            except ValueError:
+                resolved_maxsize = 100
+        else:
+            resolved_maxsize = max(1, int(maxsize))
+
+        self.backend_url = raw_backend.rstrip("/")
+        self.device_code = raw_device_code
+        self.device_token = raw_device_token
+        self.maxsize = resolved_maxsize
+
+        missing = [
+            name
+            for name, val in (
+                ("BACKEND_URL", self.backend_url),
+                ("DEVICE_CODE", self.device_code),
+                ("DEVICE_TOKEN", self.device_token),
+            )
+            if not val
+        ]
+        self.is_configured = len(missing) == 0
+        if not self.is_configured:
+            logger.error(
+                "[IoTClient] Thiếu biến cấu hình bắt buộc (%s) trong DriverLinkerAI/.env. "
+                "Không sử dụng mật khẩu mặc định; đồng bộ IoT sẽ tạm ngưng cho đến khi cấu hình đầy đủ.",
+                ", ".join(missing),
+            )
+
+        self._queue: queue.Queue[Dict[str, Any]] = queue.Queue(maxsize=resolved_maxsize)
         # Hàng đợi ưu tiên riêng cho ảnh bằng chứng & cảnh báo để không bao giờ bị nghẽn sau nhịp tim ai-results
-        self._priority_queue: queue.Queue[Dict[str, Any]] = queue.Queue(maxsize=max(1, maxsize))
+        self._priority_queue: queue.Queue[Dict[str, Any]] = queue.Queue(maxsize=resolved_maxsize)
         self._stop_event = threading.Event()
         base_headers = {
             "Content-Type": "application/json",
@@ -45,6 +114,9 @@ class IoTClient:
         self._priority_worker: Optional[threading.Thread] = None
 
     def start(self) -> None:
+        if not self.is_configured:
+            logger.warning("[IoTClient] Bỏ qua start() vì chưa cấu hình đầy đủ BACKEND_URL/DEVICE_CODE/DEVICE_TOKEN.")
+            return
         self._stop_event.clear()
         if not (self._worker and self._worker.is_alive()):
             self._worker = threading.Thread(
@@ -69,6 +141,8 @@ class IoTClient:
             self._priority_worker.join(timeout=2.0)
 
     def _enqueue(self, endpoint: str, payload: Dict[str, Any], priority: bool = False) -> bool:
+        if not self.is_configured:
+            return False
         target_q = self._priority_queue if priority else self._queue
         item = {"endpoint": endpoint, "payload": payload}
         try:

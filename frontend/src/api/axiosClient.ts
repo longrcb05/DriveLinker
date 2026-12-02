@@ -132,8 +132,9 @@ axiosClient.interceptors.response.use(
         if (isLocalFallbackToken(coreToken)) {
           return Promise.reject(error);
         }
-        sessionStorage.removeItem('sys_core_token');
-        sessionStorage.removeItem('sys_core_role');
+        ['sys_core_token', 'sys_core_role', 'sys_core_admin_name', 'sys_core_username'].forEach((k) =>
+          sessionStorage.removeItem(k)
+        );
         if (typeof window !== 'undefined' && !window.location.pathname.includes('/overview/admin/login')) {
           console.warn('[HTTP 401] Phiên Core Admin hết hạn, điều hướng đăng nhập.');
           window.location.href = '/overview/admin/login';
@@ -143,7 +144,17 @@ axiosClient.interceptors.response.use(
         if (isLocalFallbackToken(token)) {
           return Promise.reject(error);
         }
-        localStorage.removeItem('token');
+        [
+          'token',
+          'userRole',
+          'username',
+          'tenantId',
+          'tenantCode',
+          'tenantName',
+          'organizationId',
+          'accessibleTenants',
+          'isAdminImpersonating',
+        ].forEach((k) => localStorage.removeItem(k));
         if (typeof window !== 'undefined' && !window.location.pathname.includes('/portal/login')) {
           console.warn('[HTTP 401] Phiên làm việc hết hạn, điều hướng đăng nhập.');
           window.location.href = '/portal/login';

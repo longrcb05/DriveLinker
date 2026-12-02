@@ -44,10 +44,17 @@ from fatigue_manager import FatigueManager
 from utils import calculate_ear, calculate_mar, calculate_head_pitch
 
 try:
-    from iot_client import IoTClient
-    _iot_client = IoTClient(maxsize=100)
-    _iot_client.start()
-except Exception:
+    from iot_client import IoTClient, load_ai_env
+    load_ai_env()
+    _iot_client = IoTClient()
+    if _iot_client.is_configured:
+        _iot_client.start()
+        print(f"🔗 [IoTClient] Đã nạp cấu hình từ .env: device={_iot_client.device_code} -> {_iot_client.backend_url}")
+    else:
+        print("⚠️ [IoTClient] Chưa cấu hình đủ BACKEND_URL / DEVICE_CODE / DEVICE_TOKEN trong DriverLinkerAI/.env")
+        _iot_client = None
+except Exception as _iot_init_err:
+    print(f"⚠️ [IoTClient] Không thể khởi tạo IoTClient: {_iot_init_err}")
     _iot_client = None
 _last_iot_ai_sync = 0.0
 

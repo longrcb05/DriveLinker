@@ -30,6 +30,7 @@ import {
   TrendingUp
 } from 'lucide-react';
 import coreAdminService from '../../api/coreAdminService';
+import { clearCoreAdminSession, clearTenantSession } from '../../api/authService';
 import { hasRealCoreToken } from '../../api/axiosClient';
 import {
   readAdminAuditLogs,
@@ -569,6 +570,64 @@ export default function AdminTenantList() {
   };
 
   const handleImpersonate = async (tenantId: string, tenantName: string) => {
+    const targetTenant = tenants.find((t) => t.id === tenantId);
+    const tenantCode = (targetTenant?.code || '').toUpperCase();
+    const mappedBackendId =
+      (tenantCode && backendTenantMap[tenantCode]?.id) ||
+      (/^\d+$/.test(tenantId) ? Number(tenantId) : 0);
+
+    // Dọn sạch mọi phiên doanh nghiệp cũ trước khi mở phiên xem hộ (tránh dính accessibleTenants / token cũ)
+    clearTenantSession();
+
+    const isLocalDev =
+      typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+    if (hasRealCoreToken()) {
+      if (!mappedBackendId) {
+        alert(
+          adminLang === 'en'
+            ? `Cannot impersonate "${tenantName}": missing Backend organization ID.`
+            : `Không thể vào chế độ xem hộ "${tenantName}": chưa đồng bộ ID doanh nghiệp từ Backend.`
+        );
+        return;
+      }
+      try {
+        const beRes = await coreAdminService.impersonate(mappedBackendId);
+        const data = beRes?.data || beRes;
+        if (!data?.token) {
+          throw new Error('Backend không trả về JWT xem hộ (SUPER_ADMIN_VIEW).');
+        }
+        localStorage.setItem('token', data.token);
+        localStorage.setItem('organizationId', String(data?.tenant?.id || mappedBackendId));
+        localStorage.setItem('tenantCode', data?.tenant?.companyCode || tenantCode);
+        localStorage.setItem(
+          'username',
+          sessionStorage.getItem('sys_core_username') || `superadmin_view_${tenantCode}`
+        );
+      } catch (err: any) {
+        const errMsg =
+          err?.response?.data?.message ||
+          err?.message ||
+          (adminLang === 'en'
+            ? 'Failed to start impersonation session from Backend.'
+            : 'Không thể khởi tạo phiên xem hộ từ Backend.');
+        alert(errMsg);
+        return;
+      }
+    } else if (isLocalDev) {
+      localStorage.setItem('token', `dl_impersonate_${tenantId}_${Date.now()}`);
+      if (tenantCode) localStorage.setItem('tenantCode', tenantCode);
+      localStorage.setItem('username', sessionStorage.getItem('sys_core_username') || 'superadmin');
+    } else {
+      alert(
+        adminLang === 'en'
+          ? 'Core Admin session is invalid. Please sign in again.'
+          : 'Phiên Core Admin không hợp lệ. Vui lòng đăng nhập lại.'
+      );
+      navigate('/overview/admin/login', { replace: true });
+      return;
+    }
+
     logAction(
       adminLang === 'en' ? 'ACCESS' : 'TRUY CẬP',
       adminLang === 'en'
@@ -576,34 +635,11 @@ export default function AdminTenantList() {
         : `Nhập vai quản trị vào hệ thống: ${tenantName}`
     );
 
-    const targetTenant = tenants.find((t) => t.id === tenantId);
-    const tenantCode = (targetTenant?.code || '').toUpperCase();
-    const mappedBackendId =
-      (tenantCode && backendTenantMap[tenantCode]?.id) ||
-      (tenantId === 'COMPANY_A' ? 2 : tenantId === 'COMPANY_B' ? 3 : parseInt(tenantId.replace(/\D/g, '') || '1', 10));
-
-    try {
-      const beRes = await coreAdminService.impersonate(mappedBackendId);
-      const data = beRes?.data || beRes;
-      if (data?.token) {
-        localStorage.setItem('token', data.token);
-      } else {
-        localStorage.setItem('token', `dl_impersonate_${tenantId}_${Date.now()}`);
-      }
-      if (data?.tenant?.id) {
-        localStorage.setItem('organizationId', String(data.tenant.id));
-      }
-      if (data?.tenant?.companyCode || tenantCode) {
-        localStorage.setItem('tenantCode', data?.tenant?.companyCode || tenantCode);
-      }
-    } catch {
-      localStorage.setItem('token', `dl_impersonate_${tenantId}_${Date.now()}`);
-    }
-
     localStorage.setItem('isAdminImpersonating', 'true');
     localStorage.setItem('tenantId', tenantId);
     localStorage.setItem('tenantName', tenantName);
     localStorage.setItem('userRole', 'SUPER_ADMIN_VIEW');
+    localStorage.setItem('accessibleTenants', JSON.stringify([]));
     broadcastPlatformSync();
     navigate('/overview');
   };
@@ -613,11 +649,11 @@ export default function AdminTenantList() {
       adminLang === 'en' ? 'LOGOUT' : 'ĐĂNG XUẤT',
       adminLang === 'en' ? 'Signed out of admin session' : 'Kết thúc phiên làm việc'
     );
-    sessionStorage.removeItem('sys_core_token');
-    sessionStorage.removeItem('sys_core_role');
-    sessionStorage.removeItem('sys_core_admin_name');
-    sessionStorage.removeItem('sys_core_username');
-    navigate('/overview/admin/login');
+    clearCoreAdminSession();
+    if (localStorage.getItem('isAdminImpersonating') === 'true') {
+      clearTenantSession();
+    }
+    navigate('/overview/admin/login', { replace: true });
   };
 
   const metrics = useMemo(() => {

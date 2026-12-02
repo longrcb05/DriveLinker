@@ -498,23 +498,6 @@ export default function Overview() {
     return data;
   }, [vehicles, activePanel, searchTerm]);
 
-  // --- LUỒNG HIỂN THỊ DÀNH CHO SYS_ADMIN ---
-  if (userRole === 'SYS_ADMIN') {
-    return (
-      <div className="flex-1 bg-slate-50 flex flex-col items-center justify-center p-6 text-center h-full">
-        <div className="bg-white p-10 rounded-2xl border border-slate-200/80 shadow-xl max-w-lg w-full">
-          <div className="w-20 h-20 bg-rose-50 text-rose-500 rounded-2xl flex items-center justify-center mx-auto mb-6 shadow-inner ring-1 ring-rose-200">
-            <ShieldAlert className="w-10 h-10 animate-bounce" />
-          </div>
-          <h2 className="text-2xl font-black text-slate-800 mb-2.5">{t('common.warning')}</h2>
-          <p className="text-slate-500 mb-6 text-sm leading-relaxed">
-            Trang Tổng quan chỉ chứa dữ liệu vận hành riêng của từng Doanh nghiệp. Vui lòng chuyển sang trang <b>Quản lý Doanh nghiệp</b> để phân quyền hoặc giám sát toàn hệ thống.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="flex-1 flex overflow-hidden bg-[#F8FAFC]">
       {/* CSS làm sạch viền trắng mặc định của Leaflet divIcon */}

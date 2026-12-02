@@ -40,10 +40,17 @@ export default function App() {
           <Route path="/portal/login" element={<Login />} />
 
           {/* =========================================================
-              KHU VỰC 0: CAMERA CABIN AI ĐỘC LẬP (KHÔNG SIDEBAR, KHÔNG CẦN LOGIN WEB)
-              Mở riêng tab/cửa sổ hoặc trên điện thoại/tablet gắn cabin xe
+              KHU VỰC 0: CAMERA CABIN AI ĐỘC LẬP (TOÀN MÀN HÌNH, KHÔNG SIDEBAR)
+              Bắt buộc đăng nhập qua ProtectedRoute để bảo vệ đúng tenant/thiết bị
               ========================================================= */}
-          <Route path="/camera" element={<DriverCamera />} />
+          <Route
+            path="/camera"
+            element={
+              <ProtectedRoute allowedRoles={['ADMIN', 'STAFF', 'TENANT_ADMIN', 'TENANT_STAFF', 'SUPER_ADMIN_VIEW']}>
+                <DriverCamera />
+              </ProtectedRoute>
+            }
+          />
 
           {/* =========================================================
               KHU VỰC 1: CORE ADMIN LÕI (BẢO MẬT & ĐỘC LẬP HOÀN TOÀN)
