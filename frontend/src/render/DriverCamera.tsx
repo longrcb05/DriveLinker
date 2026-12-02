@@ -4,6 +4,7 @@ import axiosClient, { hasRealTenantToken } from '../api/axiosClient';
 import { getErrorMessage } from '../utils/errorUtils';
 import {
   ArrowLeft,
+  Truck,
   Video,
   VideoOff,
   Volume2,
@@ -203,7 +204,8 @@ function drawSmartFaceBox(
 
 export default function DriverCamera() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialPlateRef = useRef((searchParams.get('plate') || '').trim().toUpperCase());
   const [plate, setPlate] = useState<string>(() => (searchParams.get('plate') || '').trim().toUpperCase());
   const [deviceCode, setDeviceCode] = useState<string>(() => (searchParams.get('deviceCode') || '').trim().toUpperCase());
   const [vehicleOptions, setVehicleOptions] = useState<TenantVehicleOption[]>([]);
@@ -486,16 +488,20 @@ export default function DriverCamera() {
         setVehicleOptions(options);
 
         if (options.length > 0) {
-          const qpPlate = (searchParams.get('plate') || '').trim().toUpperCase();
+          const qpPlate = initialPlateRef.current;
           const matched =
             (qpPlate && options.find((o) => o.plate === qpPlate)) ||
             options.find((o) => Boolean(o.deviceCode)) ||
             options[0];
           if (matched) {
-            setPlate((prev) => prev || matched.plate);
-            if (matched.deviceCode) {
-              setDeviceCode((prev) => prev || matched.deviceCode);
-            }
+            setPlate(matched.plate);
+            // Luôn ưu tiên mã thiết bị thật của chính chiếc xe được chọn thay vì giữ mã cũ từ URL
+            const resolvedDev = matched.deviceCode || '';
+            setDeviceCode(resolvedDev);
+            const nextParams = new URLSearchParams();
+            nextParams.set('plate', matched.plate);
+            if (resolvedDev) nextParams.set('deviceCode', resolvedDev);
+            setSearchParams(nextParams, { replace: true });
           }
         }
       })
@@ -506,7 +512,7 @@ export default function DriverCamera() {
     return () => {
       mounted = false;
     };
-  }, [searchParams]);
+  }, [setSearchParams]);
 
   // Vẽ HUD & khung mặt trên video giống bản localhost
   const drawOverlay = (result: CloudAiFrameResult) => {
@@ -868,52 +874,62 @@ export default function DriverCamera() {
   const yellowCount = behaviors?.yellowCount ?? 0;
   const yellowThreshold = behaviors?.yellowThreshold ?? 5;
   const yellowPercent = Math.min(100, Math.round((yellowCount / Math.max(1, yellowThreshold)) * 100));
+  const selectedVehicleOption = vehicleOptions.find((o) => o.plate === plate);
+  const isDeviceLockedToVehicle = Boolean(selectedVehicleOption?.deviceCode);
+
+  const handleSelectVehicle = (selectedPlate: string) => {
+    setPlate(selectedPlate);
+    const opt = vehicleOptions.find((o) => o.plate === selectedPlate);
+    const nextDev = opt?.deviceCode || '';
+    setDeviceCode(nextDev);
+    const nextParams = new URLSearchParams();
+    if (selectedPlate) nextParams.set('plate', selectedPlate);
+    if (nextDev) nextParams.set('deviceCode', nextDev);
+    setSearchParams(nextParams, { replace: true });
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans">
-      {/* Header gọn gàng, đồng bộ với toàn bộ ứng dụng DriveLinker */}
-      <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3">
-        <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={handleReturnTracking}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium cursor-pointer shrink-0 transition-colors"
-              title="Quay về trang Theo dõi & AI"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Theo dõi &amp; AI</span>
-            </button>
-
-            <div className="h-6 w-px bg-slate-200 hidden sm:block" />
-
+      {/* Header đồng bộ logo hệ thống bên trái + nút Quay lại & Âm thanh gọn gàng bên phải */}
+      <header className="bg-white border-b border-slate-200 px-4 sm:px-6 h-16 flex items-center">
+        <div className="max-w-6xl w-full mx-auto flex items-center justify-between gap-4">
+          <div
+            className="flex items-center gap-3 group cursor-pointer min-w-0"
+            onClick={handleReturnTracking}
+            title="Quay về Theo dõi & AI"
+          >
+            <div className="w-9 h-9 bg-gradient-to-tr from-[#0284C7] to-[#0EA5E9] rounded-xl flex items-center justify-center shadow-md shadow-sky-500/20 shrink-0 transition-transform duration-200 group-hover:scale-105">
+              <Truck className="w-5 h-5 text-white" />
+            </div>
             <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+              <h1 className="text-slate-900 font-bold text-base sm:text-lg leading-tight tracking-wide truncate">
                 DriveLinker AI - Giả lập
               </h1>
-              <p className="text-xs text-slate-500 truncate">Drive Safe - Arrive Alive</p>
+              <p className="text-[10px] text-slate-500 font-semibold tracking-widest uppercase truncate">
+                Drive Safe - Arrive Alive
+              </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             {wsConnected && (
               <button
                 type="button"
                 onClick={handleResetSession}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium cursor-pointer transition-colors"
                 title="Đặt lại bộ đếm phiên hiện tại"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>Đặt lại</span>
+                <span className="hidden sm:inline">Đặt lại</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={() => setSoundEnabled((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
                 soundEnabled
-                  ? 'border-slate-200 bg-white hover:bg-slate-100 text-slate-700'
+                  ? 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
                   : 'border-slate-200 bg-slate-100 text-slate-400'
               }`}
               title={soundEnabled ? 'Tắt âm thanh cảnh báo' : 'Bật âm thanh cảnh báo'}
@@ -924,6 +940,17 @@ export default function DriverCamera() {
                 <VolumeX className="w-4 h-4 text-slate-400" />
               )}
               <span className="hidden sm:inline">{soundEnabled ? 'Âm thanh' : 'Đã tắt tiếng'}</span>
+            </button>
+
+            <div className="h-5 w-px bg-slate-200 hidden sm:block" />
+
+            <button
+              type="button"
+              onClick={handleReturnTracking}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-900 hover:border-slate-900 hover:text-white text-slate-800 text-xs font-semibold cursor-pointer transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Quay lại Theo dõi &amp; AI</span>
             </button>
           </div>
         </div>
@@ -939,12 +966,7 @@ export default function DriverCamera() {
                 <span className="font-medium">Xe giám sát:</span>
                 <select
                   value={plate}
-                  onChange={(e) => {
-                    const selectedPlate = e.target.value;
-                    setPlate(selectedPlate);
-                    const opt = vehicleOptions.find((o) => o.plate === selectedPlate);
-                    if (opt?.deviceCode) setDeviceCode(opt.deviceCode);
-                  }}
+                  onChange={(e) => handleSelectVehicle(e.target.value)}
                   disabled={isRunning}
                   className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-900 text-xs font-medium focus:border-blue-500 outline-none disabled:bg-slate-100 disabled:text-slate-500"
                 >
@@ -979,8 +1001,18 @@ export default function DriverCamera() {
                 value={deviceCode}
                 onChange={(e) => setDeviceCode(e.target.value.toUpperCase())}
                 disabled={isRunning}
-                placeholder="Nhập mã thiết bị"
-                className="w-32 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-900 font-mono text-xs font-semibold focus:border-blue-500 outline-none disabled:bg-slate-100"
+                readOnly={isDeviceLockedToVehicle}
+                placeholder="Chưa gán thiết bị"
+                title={
+                  isDeviceLockedToVehicle
+                    ? 'Tự động khớp theo thiết bị đang gán cho xe giám sát'
+                    : 'Nhập mã thiết bị cho xe này'
+                }
+                className={`w-32 px-3 py-1.5 rounded-lg border text-slate-900 font-mono text-xs font-semibold outline-none ${
+                  isDeviceLockedToVehicle
+                    ? 'bg-slate-50 border-slate-200 text-slate-700 cursor-default'
+                    : 'bg-white border-slate-300 focus:border-blue-500 disabled:bg-slate-100'
+                }`}
               />
             </label>
           </div>
