@@ -43,6 +43,8 @@ const DEMO_DB = {
   users: [
     // dữ liệu công ty A, B - chung 1 chủ nhưng sẽ có phân luồng ra 
     { username: 'owner.an', password: '123456', access: { 'COMPANY_A': 'TENANT_ADMIN', 'COMPANY_B': 'TENANT_ADMIN' } },
+    // owner.binh chỉ được xem dữ liệu công ty B (khớp seed.ts)
+    { username: 'owner.binh', password: '123456', access: { 'COMPANY_B': 'TENANT_ADMIN' } },
     // owner.long chỉ được xem dữ liệu công ty A
     { username: 'owner.long', password: '123456', access: { 'COMPANY_A': 'TENANT_ADMIN' } },
     // staff công ty a
@@ -229,45 +231,35 @@ export default function Login() {
         errorMsg.includes('cơ sở dữ liệu') ||
         errorMsg.includes('database') ||
         errorMsg.includes('P1001');
-      const isTenantMismatchError = errorMsg.includes('không tồn tại trong doanh nghiệp') || errorMsg.includes('không có quyền');
+      const isLocalDev =
+        typeof window !== 'undefined' &&
+        ['localhost', '127.0.0.1'].includes(window.location.hostname);
 
-      // Kiểm tra xem tài khoản/công ty có thuộc danh sách cục bộ (DEMO_DB / sys_tenants / sys_accounts) không
-      const demoUser = DEMO_DB.users.find(u => u.username === userInput || (u.username === 'owner.an' && (userInput === 'adminan' || userInput === 'admin.an')));
-      const targetMatchedTenant = getMatchedTenant();
-      const demoHasAccessToTarget = Boolean(
-        demoUser &&
-          targetMatchedTenant &&
-          demoUser.access[targetMatchedTenant.id as keyof typeof demoUser.access]
-      );
-      const storedLocalTenants = JSON.parse(localStorage.getItem('sys_tenants') || '[]');
-      const storedLocalAccounts = JSON.parse(localStorage.getItem('sys_accounts') || '[]');
-      const hasLocalTenant = storedLocalTenants.some((st: any) => String(st.code || '').toUpperCase() === codeInput);
-      const hasLocalAccountForTarget = storedLocalAccounts.some(
-        (a: any) =>
-          (String(a.username || '').toLowerCase() === userInput ||
-            String(a.email || '').toLowerCase() === userInput) &&
-          (!targetMatchedTenant || a.tenantId === targetMatchedTenant.id)
-      );
-
-      // Nếu backend đã từ chối do không có quyền truy cập vào doanh nghiệp này và tài khoản cũng không được cấp quyền cục bộ -> báo lỗi ngay
-      if (isTenantMismatchError && !demoHasAccessToTarget && !hasLocalAccountForTarget) {
-        setError(errorMsg || (language === 'vi' ? 'Tài khoản không có quyền truy cập vào doanh nghiệp này.' : 'Account is not authorized for this enterprise.'));
+      // Khi Backend đã phản hồi lỗi nghiệp vụ thật (sai mật khẩu, sai mã công ty, khóa tài khoản, không có quyền):
+      // TUYỆT ĐỐI hiển thị lỗi thật từ Backend, không rơi xuống fallback giả lập để che lỗi.
+      if (apiErr.response && !isDbConnectionError) {
+        setError(
+          apiErr.response?.data?.message ||
+            (language === 'vi'
+              ? 'Đăng nhập thất bại. Vui lòng kiểm tra lại mã doanh nghiệp, tài khoản và mật khẩu.'
+              : 'Login failed. Please check your enterprise code, username, and password.')
+        );
         setIsLoading(false);
         return;
       }
 
-      // Nếu cơ sở dữ liệu PostgreSQL chưa chạy (offline), tài khoản demo hợp lệ cho doanh nghiệp đích,
-      // hoặc doanh nghiệp/tài khoản mới tạo trên localStorage, tự động chuyển tiếp sang xác thực nội bộ
-      if (isDbConnectionError || (demoHasAccessToTarget && isTenantMismatchError) || (!apiErr.response && (hasLocalTenant || hasLocalAccountForTarget))) {
-        console.warn('[Login Gateway] Chuyển sang xác thực cục bộ (DB offline hoặc tài khoản/doanh nghiệp cục bộ).');
-      } else if (apiErr.response && apiErr.response.data && apiErr.response.data.message) {
-        // Hiển thị lỗi nghiệp vụ rõ ràng (mật khẩu không đúng, tài khoản bị khóa, sai doanh nghiệp)
-        setError(apiErr.response.data.message);
+      // Trên môi trường Production (Vercel/Internet): không tạo phiên giả dl_token_ khi Backend/DB đang lỗi
+      if (!isLocalDev) {
+        setError(
+          language === 'vi'
+            ? 'Không thể kết nối tới máy chủ xác thực. Vui lòng thử lại sau vài giây.'
+            : 'Unable to reach authentication server. Please try again shortly.'
+        );
         setIsLoading(false);
         return;
-      } else {
-        console.warn('[Login Gateway] Backend API chưa phản hồi, tự động dùng xác thực cục bộ.');
       }
+
+      console.warn('[Login Gateway] Backend/DB cục bộ chưa chạy, chuyển sang xác thực cục bộ (local dev only).');
     }
 
     // 2. Fallback xử lý giả lập DEMO_DB & sys_accounts (đảm bảo không bao giờ bị gián đoạn khi offline/test)

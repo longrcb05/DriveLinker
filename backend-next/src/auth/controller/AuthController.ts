@@ -43,6 +43,24 @@ export class AuthController {
       return handleApiError(error, 'Lỗi xử lý yêu cầu.');
     }
   }
+
+  /**
+   * POST /api/auth/switch-tenant
+   * Chuyển đổi chi nhánh / doanh nghiệp và cấp lại JWT mới gắn đúng organizationId đích.
+   */
+  static async switchTenant(request: NextRequest) {
+    try {
+      const user = await RoleGuard.requireAuth(request);
+      const body = await request.json().catch(() => ({}));
+      const responseData = await AuthService.switchTenant(user, {
+        companyCode: body?.companyCode,
+        organizationId: body?.organizationId !== undefined ? Number(body.organizationId) : undefined,
+      });
+      return ApiResponse.success(responseData, 'Chuyển đổi doanh nghiệp thành công.');
+    } catch (error: unknown) {
+      return handleApiError(error, 'Không thể chuyển đổi doanh nghiệp.');
+    }
+  }
 }
 
 export default AuthController;

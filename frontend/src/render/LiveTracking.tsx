@@ -1534,8 +1534,15 @@ export default function LiveTracking() {
 
     if (isCloudBrowser) {
       if (nextAction === 'start') {
-        const targetPlate = activeVehicle?.plate || '51A-112.34';
-        const cameraUrl = `/camera?plate=${encodeURIComponent(targetPlate)}&deviceCode=PI-001`;
+        const params = new URLSearchParams();
+        if (activeVehicle?.plate) {
+          params.set('plate', activeVehicle.plate);
+        }
+        if (aiServiceStatus?.deviceCode) {
+          params.set('deviceCode', aiServiceStatus.deviceCode);
+        }
+        const queryStr = params.toString();
+        const cameraUrl = queryStr ? `/camera?${queryStr}` : '/camera';
         const popup = window.open(cameraUrl, '_blank', 'noopener,noreferrer');
         if (!popup) {
           // Fallback nếu trình duyệt chặn tab mới: điều hướng trực tiếp

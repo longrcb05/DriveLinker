@@ -23,7 +23,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useLanguage } from '../context/LanguageContext';
-import { isManagerRole, isStrictAdminRole, isTenantManagerRole } from '../utils/roleUtils';
+import { isManagerRole, isStrictAdminRole, isTenantManagerRole, isActiveImpersonationSession } from '../utils/roleUtils';
 import tenantService from '../api/tenantService';
 import axiosClient, { hasRealTenantToken, isKnownDemoTenant } from '../api/axiosClient';
 import { recordAdminAction } from './admin/adminAudit';
@@ -300,7 +300,7 @@ export default function Settings() {
   const [userRole] = useState(() => localStorage.getItem('userRole') || 'TENANT_STAFF');
   const [tenantId] = useState(() => localStorage.getItem('tenantId') || 'COMPANY_A');
   const currentUserEmail = localStorage.getItem('username') || 'admin@drivelinker.vn';
-  const isAdminImpersonating = localStorage.getItem('isAdminImpersonating') === 'true' && userRole === 'SUPER_ADMIN_VIEW';
+  const isAdminImpersonating = isActiveImpersonationSession(userRole);
   const isCurrentActorManager = !isAdminImpersonating && isTenantManagerRole(userRole);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('GENERAL');

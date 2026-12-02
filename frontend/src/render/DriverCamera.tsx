@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import axiosClient, { hasRealTenantToken } from '../api/axiosClient';
 import {
   Video,
   VideoOff,
@@ -48,17 +49,25 @@ function resolveWsEndpoint(plate: string, deviceCode: string, sessionId: string)
   }
 
   const params = new URLSearchParams({
-    plate: plate || '43A-112.22',
-    deviceCode: deviceCode || 'PI-001',
+    plate: plate.trim(),
+    deviceCode: deviceCode.trim(),
     sessionId,
   });
   return `${base}?${params.toString()}`;
 }
 
+interface TenantVehicleOption {
+  plate: string;
+  model: string;
+  deviceCode: string;
+}
+
 export default function DriverCamera() {
   const [searchParams] = useSearchParams();
-  const [plate, setPlate] = useState<string>(() => searchParams.get('plate') || '43A-112.22');
-  const [deviceCode, setDeviceCode] = useState<string>(() => searchParams.get('deviceCode') || 'PI-001');
+  const [plate, setPlate] = useState<string>(() => (searchParams.get('plate') || '').trim().toUpperCase());
+  const [deviceCode, setDeviceCode] = useState<string>(() => (searchParams.get('deviceCode') || '').trim().toUpperCase());
+  const [vehicleOptions, setVehicleOptions] = useState<TenantVehicleOption[]>([]);
+  const [isLoadingFleet, setIsLoadingFleet] = useState<boolean>(false);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
 
   const [isRunning, setIsRunning] = useState(false);
@@ -92,6 +101,81 @@ export default function DriverCamera() {
     }, 1000);
     return () => clearInterval(fpsTimer);
   }, []);
+
+  // Tải danh sách xe & thiết bị thật thuộc đúng doanh nghiệp đang đăng nhập (không hardcode biển số/mã thiết bị)
+  useEffect(() => {
+    if (!hasRealTenantToken()) return;
+    let mounted = true;
+    setIsLoadingFleet(true);
+
+    Promise.allSettled([
+      axiosClient.get('/vehicles'),
+      axiosClient.get('/tracking/positions'),
+    ])
+      .then(([vehRes, posRes]) => {
+        if (!mounted) return;
+        const mapByPlate = new Map<string, TenantVehicleOption>();
+
+        const posRaw = posRes.status === 'fulfilled' ? (posRes.value?.data?.data || posRes.value?.data) : [];
+        if (Array.isArray(posRaw)) {
+          for (const p of posRaw) {
+            const lp = String(p.plateNumber || p.licensePlate || '').trim().toUpperCase();
+            if (!lp) continue;
+            const devCode = String(p.device?.deviceCode || p.device?.serialNumber || '').trim().toUpperCase();
+            mapByPlate.set(lp, {
+              plate: lp,
+              model: [p.make, p.model].filter(Boolean).join(' '),
+              deviceCode: devCode,
+            });
+          }
+        }
+
+        const vehRaw = vehRes.status === 'fulfilled' ? (vehRes.value?.data?.data || vehRes.value?.data) : [];
+        if (Array.isArray(vehRaw)) {
+          for (const v of vehRaw) {
+            const lp = String(v.licensePlate || v.plateNumber || '').trim().toUpperCase();
+            if (!lp) continue;
+            const existing = mapByPlate.get(lp);
+            const firstDev = Array.isArray(v.devices) && v.devices.length > 0 ? v.devices[0] : v.device;
+            const devCode = String(
+              firstDev?.deviceCode || firstDev?.serialNumber || existing?.deviceCode || ''
+            )
+              .trim()
+              .toUpperCase();
+            mapByPlate.set(lp, {
+              plate: lp,
+              model: existing?.model || [v.brand, v.model].filter(Boolean).join(' '),
+              deviceCode: devCode,
+            });
+          }
+        }
+
+        const options = Array.from(mapByPlate.values());
+        setVehicleOptions(options);
+
+        // Tự khớp với query param hoặc chọn xe đầu tiên có gắn thiết bị
+        if (options.length > 0) {
+          const qpPlate = (searchParams.get('plate') || '').trim().toUpperCase();
+          const matched =
+            (qpPlate && options.find((o) => o.plate === qpPlate)) ||
+            options.find((o) => Boolean(o.deviceCode)) ||
+            options[0];
+          if (matched) {
+            setPlate((prev) => prev || matched.plate);
+            if (matched.deviceCode) {
+              setDeviceCode((prev) => prev || matched.deviceCode);
+            }
+          }
+        }
+      })
+      .finally(() => {
+        if (mounted) setIsLoadingFleet(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [searchParams]);
 
   const playAlertBeep = (level: 'ORANGE' | 'RED') => {
     if (!soundEnabledRef.current) return;
@@ -183,6 +267,13 @@ export default function DriverCamera() {
   };
 
   const startCamera = async (overrideFacing?: 'user' | 'environment') => {
+    const cleanPlate = plate.trim().toUpperCase();
+    const cleanDeviceCode = deviceCode.trim().toUpperCase();
+    if (!cleanPlate || !cleanDeviceCode) {
+      setErrorMsg('Vui lòng chọn hoặc nhập đầy đủ Biển số xe và Mã thiết bị thuộc doanh nghiệp trước khi bật Camera.');
+      return;
+    }
+
     stopCamera();
     setErrorMsg(null);
     setIsConnecting(true);
@@ -206,11 +297,7 @@ export default function DriverCamera() {
       }
 
       const sessionId = `cabin-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const wsUrl = resolveWsEndpoint(
-        plate.trim() || '43A-112.22',
-        deviceCode.trim() || 'PI-001',
-        sessionId
-      );
+      const wsUrl = resolveWsEndpoint(cleanPlate, cleanDeviceCode, sessionId);
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
@@ -369,18 +456,45 @@ export default function DriverCamera() {
         {/* Thanh cấu hình Biển số & Mã thiết bị */}
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 text-xs text-slate-400">
-              <Car className="w-4 h-4 text-sky-400" />
-              <span>Biển số xe:</span>
-              <input
-                type="text"
-                value={plate}
-                onChange={(e) => setPlate(e.target.value.toUpperCase())}
-                disabled={isRunning}
-                placeholder="43A-112.22"
-                className="w-32 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono text-xs font-bold focus:border-sky-500 outline-none disabled:opacity-60"
-              />
-            </label>
+            {vehicleOptions.length > 0 ? (
+              <label className="flex items-center gap-2 text-xs text-slate-400">
+                <Car className="w-4 h-4 text-sky-400" />
+                <span>Xe giám sát:</span>
+                <select
+                  value={plate}
+                  onChange={(e) => {
+                    const selectedPlate = e.target.value;
+                    setPlate(selectedPlate);
+                    const opt = vehicleOptions.find((o) => o.plate === selectedPlate);
+                    if (opt?.deviceCode) setDeviceCode(opt.deviceCode);
+                  }}
+                  disabled={isRunning}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono text-xs font-bold focus:border-sky-500 outline-none disabled:opacity-60"
+                >
+                  <option value="">-- Chọn xe --</option>
+                  {vehicleOptions.map((opt) => (
+                    <option key={opt.plate} value={opt.plate}>
+                      {opt.plate}
+                      {opt.model ? ` (${opt.model})` : ''}
+                      {opt.deviceCode ? ` · ${opt.deviceCode}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <label className="flex items-center gap-2 text-xs text-slate-400">
+                <Car className="w-4 h-4 text-sky-400" />
+                <span>Biển số xe:</span>
+                <input
+                  type="text"
+                  value={plate}
+                  onChange={(e) => setPlate(e.target.value.toUpperCase())}
+                  disabled={isRunning || isLoadingFleet}
+                  placeholder="Nhập biển số xe"
+                  className="w-36 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono text-xs font-bold focus:border-sky-500 outline-none disabled:opacity-60"
+                />
+              </label>
+            )}
 
             <label className="flex items-center gap-2 text-xs text-slate-400">
               <Cpu className="w-4 h-4 text-emerald-400" />
@@ -390,8 +504,8 @@ export default function DriverCamera() {
                 value={deviceCode}
                 onChange={(e) => setDeviceCode(e.target.value.toUpperCase())}
                 disabled={isRunning}
-                placeholder="PI-001"
-                className="w-28 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono text-xs font-bold focus:border-sky-500 outline-none disabled:opacity-60"
+                placeholder="Nhập mã thiết bị"
+                className="w-32 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono text-xs font-bold focus:border-sky-500 outline-none disabled:opacity-60"
               />
             </label>
           </div>
