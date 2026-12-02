@@ -6,6 +6,7 @@
  */
 
 import axiosClient, { hasRealTenantToken, isKnownDemoTenant } from '../api/axiosClient';
+import { getErrorMessage } from '../utils/errorUtils';
 
 export type VehicleStatus =
   | 'AVAILABLE'
@@ -423,9 +424,12 @@ class VehicleService {
         const contracts = JSON.parse(rawContracts);
         if (Array.isArray(contracts)) {
           const activeContractPlates = new Set(
-            contracts
-              .filter((c: any) => c.status === 'ACTIVE' && (!c.tenantId || c.tenantId === tenantId))
-              .map((c: any) => String(c.carPlate || c.contractData?.carPlate || '').trim().toUpperCase())
+            (contracts as Array<Record<string, unknown>>)
+              .filter((c) => c.status === 'ACTIVE' && (!c.tenantId || c.tenantId === tenantId))
+              .map((c) => {
+                const cData = c.contractData as Record<string, unknown> | undefined;
+                return String(c.carPlate || cData?.carPlate || '').trim().toUpperCase();
+              })
               .filter(Boolean)
           );
 
@@ -451,8 +455,7 @@ class VehicleService {
 
     // 2. Thử fetch từ backend API nếu có xác thực thực
     try {
-      const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
-      if (token && hasRealTenantToken()) {
+      if (hasRealTenantToken()) {
         const res = await axiosClient.get('/vehicles');
         const beData = res.data?.data || res.data;
         if (Array.isArray(beData)) {
@@ -462,8 +465,8 @@ class VehicleService {
             .forEach(v => prevByPlate.set(v.plate.trim().toUpperCase().replace(/\./g, ''), v));
 
           const syncedForTenant: Vehicle[] = [];
-          beData.forEach((beVehicle: any) => {
-            const plate = (beVehicle.licensePlate || beVehicle.plate || '').trim().toUpperCase();
+          (beData as Array<Record<string, unknown>>).forEach((beVehicle) => {
+            const plate = String(beVehicle.licensePlate || beVehicle.plate || '').trim().toUpperCase();
             if (!plate) return;
             const normalizedBePlate = plate.replace(/\./g, '');
             const existing = prevByPlate.get(normalizedBePlate);
@@ -473,22 +476,22 @@ class VehicleService {
               id: plate,
               backendId: beVehicle.id ? Number(beVehicle.id) : existing?.backendId,
               plate,
-              brand: beVehicle.brand || existing?.brand || 'VinFast',
-              model: beVehicle.model || existing?.model || 'Sedan',
+              brand: String(beVehicle.brand || existing?.brand || 'VinFast'),
+              model: String(beVehicle.model || existing?.model || 'Sedan'),
               year: Number(beVehicle.year) || existing?.year || new Date().getFullYear(),
               payload: beVehicle.seats
-                ? `${beVehicle.seats} Chỗ`
-                : (beVehicle.vehicleType || existing?.payload || '5 Chỗ'),
-              status: (beVehicle.status as VehicleStatus) || existing?.status || 'AVAILABLE',
-              driver: beVehicle.driver || existing?.driver || 'Chưa xếp tài',
-              driverPhone: beVehicle.driverPhone || existing?.driverPhone || '',
-              speed: beVehicle.lastSpeed !== undefined ? `${beVehicle.lastSpeed} km/h` : (existing?.speed || '0 km/h'),
-              lat: beVehicle.lastLatitude ?? existing?.lat,
-              lng: beVehicle.lastLongitude ?? existing?.lng,
+                ? `${String(beVehicle.seats)} Chỗ`
+                : String(beVehicle.vehicleType || existing?.payload || '5 Chỗ'),
+              status: (String(beVehicle.status || '') as VehicleStatus) || existing?.status || 'AVAILABLE',
+              driver: String(beVehicle.driver || existing?.driver || 'Chưa xếp tài'),
+              driverPhone: String(beVehicle.driverPhone || existing?.driverPhone || ''),
+              speed: beVehicle.lastSpeed !== undefined ? `${String(beVehicle.lastSpeed)} km/h` : (existing?.speed || '0 km/h'),
+              lat: typeof beVehicle.lastLatitude === 'number' ? beVehicle.lastLatitude : existing?.lat,
+              lng: typeof beVehicle.lastLongitude === 'number' ? beVehicle.lastLongitude : existing?.lng,
               gpsOnline: beVehicle.lastSeenAt ? true : (existing?.gpsOnline ?? false),
               cameraOnline: beVehicle.status === 'RENTED' ? true : (existing?.cameraOnline ?? false),
               tenantId,
-              createdAt: beVehicle.createdAt ? new Date(beVehicle.createdAt).getTime() : (existing?.createdAt || Date.now()),
+              createdAt: beVehicle.createdAt ? new Date(String(beVehicle.createdAt)).getTime() : (existing?.createdAt || Date.now()),
               updatedAt: Date.now()
             });
           });
@@ -511,10 +514,9 @@ class VehicleService {
    * Lấy danh sách phương tiện theo Doanh nghiệp (tenantId) kèm bộ lọc tìm kiếm & trạng thái.
    */
   async getFleetList(tenantId: string, filter?: VehicleFilter): Promise<Vehicle[]> {
-    // Tự động đồng bộ với backend nếu có token xác thực
+    // Tự động đồng bộ với backend nếu có token xác thực thật
     try {
-      const token = localStorage.getItem('token') || sessionStorage.getItem('sys_core_token');
-      if (token) {
+      if (hasRealTenantToken()) {
         await this.syncWithBackend(tenantId);
       }
     } catch {
@@ -659,12 +661,10 @@ class VehicleService {
           newVehicle.id = String(created.licensePlate);
           newVehicle.plate = String(created.licensePlate);
         }
-      } catch (apiErr: any) {
-        throw new Error(
-          apiErr?.response?.data?.message ||
-            apiErr?.message ||
-            'Không thể lưu phương tiện lên hệ thống.'
-        );
+      } catch (apiErr: unknown) {
+        throw new Error(getErrorMessage(apiErr, 'Không thể lưu phương tiện lên hệ thống.'), {
+          cause: apiErr,
+        });
       }
     }
 
@@ -713,12 +713,10 @@ class VehicleService {
           driverPhone: data.driverPhone !== undefined ? (data.driverPhone.trim() || null) : undefined,
           status: data.status,
         });
-      } catch (apiErr: any) {
-        throw new Error(
-          apiErr?.response?.data?.message ||
-            apiErr?.message ||
-            'Không thể cập nhật phương tiện trên hệ thống.'
-        );
+      } catch (apiErr: unknown) {
+        throw new Error(getErrorMessage(apiErr, 'Không thể cập nhật phương tiện trên hệ thống.'), {
+          cause: apiErr,
+        });
       }
     }
 
@@ -804,12 +802,10 @@ class VehicleService {
         await axiosClient.post(`/vehicles/${vehicle.backendId}/inspect`, {
           passed: targetStatus === 'AVAILABLE',
         });
-      } catch (apiErr: any) {
-        throw new Error(
-          apiErr?.response?.data?.message ||
-            apiErr?.message ||
-            'Nghiệm thu phương tiện trên hệ thống thất bại.'
-        );
+      } catch (apiErr: unknown) {
+        throw new Error(getErrorMessage(apiErr, 'Nghiệm thu phương tiện trên hệ thống thất bại.'), {
+          cause: apiErr,
+        });
       }
     }
 
@@ -838,8 +834,10 @@ class VehicleService {
     if (hasRealTenantToken() && target.backendId) {
       try {
         await axiosClient.delete(`/vehicles/${target.backendId}`);
-      } catch (apiErr: any) {
-        throw new Error(apiErr?.response?.data?.message || 'Không thể xóa phương tiện trên hệ thống.');
+      } catch (apiErr: unknown) {
+        throw new Error(getErrorMessage(apiErr, 'Không thể xóa phương tiện trên hệ thống.'), {
+          cause: apiErr,
+        });
       }
     }
 

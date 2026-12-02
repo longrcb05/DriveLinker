@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import axiosClient, { hasRealTenantToken } from '../api/axiosClient';
+import { getErrorMessage } from '../utils/errorUtils';
 import {
   Video,
   VideoOff,
@@ -34,9 +35,8 @@ const FRAME_HEIGHT = 360;
 const SEND_INTERVAL_MS = 160; // ~6 FPS ổn định qua Hugging Face WebSocket
 
 function resolveWsEndpoint(plate: string, deviceCode: string, sessionId: string): string {
-  const env = (import.meta as any).env || {};
-  const rawWs = (env.VITE_AI_WS_URL || '').trim();
-  const rawHttp = (env.VITE_AI_HTTP_URL || 'https://longrcb05-drivelinker-ai.hf.space').trim();
+  const rawWs = (import.meta.env.VITE_AI_WS_URL || '').trim();
+  const rawHttp = (import.meta.env.VITE_AI_HTTP_URL || 'https://longrcb05-drivelinker-ai.hf.space').trim();
 
   let base =
     rawWs ||
@@ -67,7 +67,7 @@ export default function DriverCamera() {
   const [plate, setPlate] = useState<string>(() => (searchParams.get('plate') || '').trim().toUpperCase());
   const [deviceCode, setDeviceCode] = useState<string>(() => (searchParams.get('deviceCode') || '').trim().toUpperCase());
   const [vehicleOptions, setVehicleOptions] = useState<TenantVehicleOption[]>([]);
-  const [isLoadingFleet, setIsLoadingFleet] = useState<boolean>(false);
+  const [isLoadingFleet, setIsLoadingFleet] = useState<boolean>(() => hasRealTenantToken());
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
 
   const [isRunning, setIsRunning] = useState(false);
@@ -106,7 +106,6 @@ export default function DriverCamera() {
   useEffect(() => {
     if (!hasRealTenantToken()) return;
     let mounted = true;
-    setIsLoadingFleet(true);
 
     Promise.allSettled([
       axiosClient.get('/vehicles'),
@@ -184,7 +183,10 @@ export default function DriverCamera() {
     lastBeepAtRef.current = now;
 
     try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
       if (!audioCtxRef.current) {
         audioCtxRef.current = new AudioCtx();
       }
@@ -367,9 +369,9 @@ export default function DriverCamera() {
           stopCamera();
         }
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
       stopCamera();
-      setErrorMsg(err?.message || 'Không thể mở Webcam (hãy cấp quyền truy cập Camera cho trình duyệt).');
+      setErrorMsg(getErrorMessage(err, 'Không thể mở Webcam (hãy cấp quyền truy cập Camera cho trình duyệt).'));
     }
   };
 

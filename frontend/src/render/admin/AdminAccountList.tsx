@@ -9,9 +9,10 @@ import { recordAdminAction } from './adminAudit';
 import type { AdminAccount, AdminRole } from './adminAccounts';
 import { ArrowLeft, Search, ShieldCheck, Users, Globe } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { useLanguage } from '../../context/LanguageContext';
+import { useLanguage } from '../../context/languageStore';
 import coreAdminService from '../../api/coreAdminService';
 import { hasRealCoreToken } from '../../api/axiosClient';
+import { getErrorMessage } from '../../utils/errorUtils';
 
 type ExtendedAdminAccount = AdminAccount & {
   phone?: string;
@@ -87,13 +88,22 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
         const res = await coreAdminService.getAccounts();
         const fetched = res?.data || res;
         if (Array.isArray(fetched) && fetched.length > 0) {
-          const normalized = fetched.map((a: any) => ({
-            ...a,
-            id: String(a.id),
-            password: a.password || '',
-            phone: a.phone || '',
-            isLocked: typeof a.isLocked === 'boolean' ? a.isLocked : a.status === 'LOCKED',
-          }));
+          const normalized = fetched.map((raw: Record<string, unknown>): ExtendedAdminAccount => {
+            const roleVal = String(raw.role || 'SUPPORT_ADMIN') as AdminRole;
+            const statusVal = String(raw.status || '').toUpperCase();
+            return {
+              id: String(raw.id ?? ''),
+              username: String(raw.username ?? ''),
+              fullName: String(raw.fullName ?? ''),
+              email: String(raw.email ?? ''),
+              role: roleVal,
+              lastLogin: String(raw.lastLogin ?? 'Chưa đăng nhập'),
+              password: String(raw.password ?? ''),
+              phone: String(raw.phone ?? ''),
+              status: statusVal === 'LOCKED' ? 'LOCKED' : 'ACTIVE',
+              isLocked: typeof raw.isLocked === 'boolean' ? raw.isLocked : statusVal === 'LOCKED',
+            };
+          });
           setAccounts(normalized);
           saveAdminAccounts(normalized as AdminAccount[]);
         }
@@ -194,8 +204,8 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
         if (createdData?.id) {
           account.id = String(createdData.id);
         }
-      } catch (apiErr: any) {
-        setError(apiErr?.response?.data?.message || apiErr?.message || 'Không thể tạo tài khoản trên hệ thống.');
+      } catch (apiErr: unknown) {
+        setError(getErrorMessage(apiErr, 'Không thể tạo tài khoản trên hệ thống.'));
         return;
       }
     }
@@ -229,8 +239,8 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
     if (hasRealCoreToken() && /^\d+$/.test(String(account.id))) {
       try {
         await coreAdminService.toggleAccountLock(account.id, nextLocked ? 'LOCKED' : 'ACTIVE');
-      } catch (apiErr: any) {
-        setError(apiErr?.response?.data?.message || apiErr?.message || 'Không thể cập nhật trạng thái tài khoản trên hệ thống.');
+      } catch (apiErr: unknown) {
+        setError(getErrorMessage(apiErr, 'Không thể cập nhật trạng thái tài khoản trên hệ thống.'));
         return;
       }
     }
@@ -284,8 +294,8 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
           currentPassword,
           newPassword,
         });
-      } catch (apiErr: any) {
-        setError(apiErr?.response?.data?.message || apiErr?.message || 'Không thể đổi mật khẩu trên máy chủ.');
+      } catch (apiErr: unknown) {
+        setError(getErrorMessage(apiErr, 'Không thể đổi mật khẩu trên máy chủ.'));
         return;
       }
       recordAdminAction('ĐỔI MẬT KHẨU', `Đổi mật khẩu tài khoản ${signedInUsername}`);

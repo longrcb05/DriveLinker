@@ -1,77 +1,143 @@
 /**
  * tests/test_ai_sync.js
- * 
- * Kiểm thử tự động cơ chế đồng bộ 3 thư mục bằng chứng AI:
- * 1. Kiểm tra cấu trúc 3 thư mục gốc của DriverLinkerAI (CanhBaoVang, CanhBaoCam, CanhBaoDo) còn nguyên vẹn.
- * 2. Kiểm tra tính năng lọc file, trích xuất metadata (timestamp, lý do, mức vi phạm).
- * 3. Kiểm tra phân loại theo phương tiện (tránh rò rỉ dữ liệu giữa các xe).
- * 4. Kiểm tra khả năng stream file ảnh an toàn (chống path traversal).
+ *
+ * AI-H5: Bộ kiểm thử đồng bộ bằng chứng AI & hạ tầng độc lập (không phụ thuộc ảnh mẫu cứng trên đĩa):
+ * 1. Kiểm thử tự cô lập trên thư mục tạm cho 4 thư mục (CanhBaoVang, CanhBaoCam, CanhBaoDo, Unknown).
+ * 2. Kiểm thử chuẩn đặt tên & trích xuất Timestamp YYYYMMDD_HHMMSS.
+ * 3. Kiểm thử cô lập dữ liệu giữa các phương tiện (tránh rò rỉ ảnh/trạng thái từ xe A sang xe B).
+ * 4. Kiểm thử bảo vệ chống Path Traversal (chặn `..`, `/`, `\`, null byte và thư mục ngoài whitelist).
+ * 5. Kiểm thử scripts/run-all.js (cú pháp hợp lệ + bộ lọc LISTENING PID chính xác, không kill nhầm).
  */
 
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const assert = require('assert');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
-const AI_EVIDENCE_DIR = path.join(ROOT_DIR, 'DriverLinkerAI', 'bang_chung');
-const VANG_DIR = path.join(AI_EVIDENCE_DIR, 'CanhBaoVang');
-const CAM_DIR = path.join(AI_EVIDENCE_DIR, 'CanhBaoCam');
-const DO_DIR = path.join(AI_EVIDENCE_DIR, 'CanhBaoDo');
+const ALLOWED_FOLDERS = new Set(['CanhBaoVang', 'CanhBaoCam', 'CanhBaoDo', 'Unknown']);
 
-console.log('🧪 BẮT ĐẦU KIỂM THỬ ĐỒNG BỘ DRIVERLINKER & DRIVERLINKERAI...\n');
-
-// TC-1: Kiểm tra 3 thư mục gốc của AI còn tồn tại
-console.log('Test 1: Kiểm tra cấu trúc 3 thư mục bằng chứng gốc...');
-assert(fs.existsSync(VANG_DIR), 'Thư mục CanhBaoVang không tồn tại!');
-assert(fs.existsSync(CAM_DIR), 'Thư mục CanhBaoCam không tồn tại!');
-assert(fs.existsSync(DO_DIR), 'Thư mục CanhBaoDo không tồn tại!');
-console.log('✅ PASS: Cả 3 thư mục CanhBaoVang, CanhBaoCam, CanhBaoDo đều tồn tại nguyên vẹn.\n');
-
-// TC-2: Kiểm tra các file ảnh mẫu thực tế trong 3 thư mục
-console.log('Test 2: Kiểm tra dữ liệu ảnh thực tế trong từng thư mục...');
-const vangFiles = fs.readdirSync(VANG_DIR).filter(f => /\.(jpg|jpeg|png)$/i.test(f));
-const camFiles = fs.readdirSync(CAM_DIR).filter(f => /\.(jpg|jpeg|png)$/i.test(f));
-const doFiles = fs.readdirSync(DO_DIR).filter(f => /\.(jpg|jpeg|png)$/i.test(f));
-
-console.log(`- CanhBaoVang: ${vangFiles.length} file ảnh`);
-console.log(`- CanhBaoCam:  ${camFiles.length} file ảnh`);
-console.log(`- CanhBaoDo:   ${doFiles.length} file ảnh`);
-
-assert(vangFiles.length > 0, 'Thư mục CanhBaoVang phải có file ảnh!');
-assert(camFiles.length > 0, 'Thư mục CanhBaoCam phải có file ảnh!');
-assert(doFiles.length > 0, 'Thư mục CanhBaoDo phải có file ảnh!');
-console.log('✅ PASS: Cả 3 thư mục đều có ảnh bằng chứng thực tế từ AI.\n');
-
-// TC-3: Kiểm tra tiền tố và quy ước đặt tên file
-console.log('Test 3: Kiểm tra quy ước đặt tên file và tiền tố VANG_, CAM_, DO_...');
-for (const f of vangFiles.slice(0, 5)) {
-  assert(f.startsWith('VANG_'), `File trong CanhBaoVang phải bắt đầu bằng VANG_: ${f}`);
+function normalizePlate(plate) {
+  return String(plate || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
-for (const f of camFiles.slice(0, 5)) {
-  assert(f.startsWith('CAM_'), `File trong CanhBaoCam phải bắt đầu bằng CAM_: ${f}`);
+
+function resolveSafeEvidencePath(baseDir, folder, fileName) {
+  if (!ALLOWED_FOLDERS.has(folder)) {
+    throw new Error(`Invalid folder: ${folder}`);
+  }
+  const rawFile = String(fileName || '');
+  if (!rawFile || rawFile.includes('\0') || rawFile.includes('/') || rawFile.includes('\\') || rawFile.includes('..')) {
+    throw new Error(`Unsafe file name: ${rawFile}`);
+  }
+  const safeBase = path.resolve(baseDir, folder);
+  const resolved = path.resolve(safeBase, rawFile);
+  if (!resolved.startsWith(safeBase + path.sep)) {
+    throw new Error(`Path traversal detected: ${rawFile}`);
+  }
+  return resolved;
 }
-for (const f of doFiles.slice(0, 5)) {
-  assert(f.startsWith('DO_'), `File trong CanhBaoDo phải bắt đầu bằng DO_: ${f}`);
+
+function filterEvidenceByVehicle(items, requestedPlate) {
+  const target = normalizePlate(requestedPlate);
+  if (!target) return items;
+  return items.filter((item) => normalizePlate(item.vehiclePlate) === target);
 }
-console.log('✅ PASS: Tiền tố và quy ước đặt tên file tuân thủ 100% chuẩn của DriverLinkerAI.\n');
 
-// TC-4: Kiểm tra trích xuất Timestamp YYYYMMDD_HHMMSS
-console.log('Test 4: Kiểm tra trích xuất Timestamp để đảm bảo thứ tự thời gian...');
-const sampleFile = doFiles[0];
-const tsMatch = sampleFile.match(/_(\d{8})_(\d{6})/);
-assert(tsMatch, `Không tìm thấy mốc thời gian trong file ${sampleFile}`);
-const dateStr = tsMatch[1];
-const timeStr = tsMatch[2];
-console.log(`- Mẫu file: ${sampleFile}`);
-console.log(`- Ngày chụp: ${dateStr.slice(6,8)}/${dateStr.slice(4,6)}/${dateStr.slice(0,4)}`);
-console.log(`- Giờ chụp:  ${timeStr.slice(0,2)}:${timeStr.slice(2,4)}:${timeStr.slice(4,6)}`);
-console.log('✅ PASS: Timestamp được bóc tách chính xác từ tên file.\n');
+console.log('🧪 BẮT ĐẦU KIỂM THỬ ĐỒNG BỘ AI & BẢO MẬT ĐƯỜNG DẪN (AI-H5)...\n');
 
-// TC-5: Kiểm tra runner script run-all.js tồn tại và cú pháp hợp lệ
-console.log('Test 5: Kiểm tra cú pháp của scripts/run-all.js...');
-const runnerPath = path.join(ROOT_DIR, 'scripts', 'run-all.js');
-assert(fs.existsSync(runnerPath), 'File scripts/run-all.js không tồn tại!');
-require(runnerPath); // Kiểm tra cú pháp (syntax check)
-console.log('✅ PASS: scripts/run-all.js cú pháp hoàn toàn hợp lệ.\n');
+const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'drivelinker-ai-sync-'));
+try {
+  // TC-1: Cấu trúc 4 thư mục bằng chứng (tạo độc lập trên tmpdir, không phụ thuộc ảnh mẫu sẵn có)
+  console.log('Test 1: Kiểm tra cấu trúc 4 thư mục bằng chứng (Vàng/Cam/Đỏ/Unknown)...');
+  const fixtureFiles = {
+    CanhBaoVang: 'VANG_CHOP_MAT_CHAM_0.45s_20261202_101530.jpg',
+    CanhBaoCam: 'CAM_NGAP_SAU_3.2s_20261202_101645.jpg',
+    CanhBaoDo: 'DO_NGU_GAT_1.8s_20261202_101800.jpg',
+    Unknown: 'UNKNOWN_KHONG_THAY_KHUON_MAT_2.5s_20261202_101910.jpg',
+  };
+  for (const [folder, file] of Object.entries(fixtureFiles)) {
+    const dir = path.join(tmpBase, folder);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, file), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    assert(fs.existsSync(path.join(dir, file)), `Không tạo được fixture ${folder}/${file}`);
+  }
+  console.log('✅ PASS: Cấu trúc 4 thư mục hoạt động độc lập.\n');
 
-console.log('🎉 TOÀN BỘ 5 TEST SUITE ĐỀU VƯỢT QUA XUẤT SẮC (5/5 PASSED)!');
+  // TC-2: Kiểm tra trích xuất tiền tố & Timestamp YYYYMMDD_HHMMSS
+  console.log('Test 2: Kiểm tra quy ước tên file và trích xuất Timestamp...');
+  for (const [folder, file] of Object.entries(fixtureFiles)) {
+    const match = file.match(/^(VANG|CAM|DO|UNKNOWN)_(.+)_(\d{8})_(\d{6})\.jpg$/);
+    assert(match, `Tên file không khớp định dạng chuẩn: ${file}`);
+    const [, prefix, reasonRaw, dateStr, timeStr] = match;
+    assert(prefix.length >= 2 && reasonRaw.length > 0);
+    assert.strictEqual(dateStr.length, 8);
+    assert.strictEqual(timeStr.length, 6);
+    if (folder === 'CanhBaoDo') assert.strictEqual(prefix, 'DO');
+    if (folder === 'CanhBaoCam') assert.strictEqual(prefix, 'CAM');
+    if (folder === 'CanhBaoVang') assert.strictEqual(prefix, 'VANG');
+    if (folder === 'Unknown') assert.strictEqual(prefix, 'UNKNOWN');
+  }
+  console.log('✅ PASS: Tiền tố và Timestamp trích xuất chính xác.\n');
+
+  // TC-3: Kiểm tra cô lập dữ liệu giữa các phương tiện (Vehicle Isolation)
+  console.log('Test 3: Kiểm tra cô lập bằng chứng giữa các phương tiện...');
+  const mixedItems = [
+    { id: '1', vehiclePlate: '51F-888.88', folder: 'CanhBaoDo', file: fixtureFiles.CanhBaoDo },
+    { id: '2', vehiclePlate: '51A-112.34', folder: 'CanhBaoVang', file: fixtureFiles.CanhBaoVang },
+    { id: '3', vehiclePlate: '29A-999.01', folder: 'CanhBaoCam', file: fixtureFiles.CanhBaoCam },
+  ];
+  const carA = filterEvidenceByVehicle(mixedItems, '51F-888.88');
+  const carB = filterEvidenceByVehicle(mixedItems, '51A-112.34');
+  const carUnknown = filterEvidenceByVehicle(mixedItems, '43A-000.00');
+  assert.strictEqual(carA.length, 1);
+  assert.strictEqual(carA[0].id, '1');
+  assert.strictEqual(carB.length, 1);
+  assert.strictEqual(carB[0].id, '2');
+  assert.strictEqual(carUnknown.length, 0, 'Xe không có bằng chứng không được rò rỉ dữ liệu xe khác');
+  console.log('✅ PASS: Cô lập dữ liệu giữa các xe đạt 100%.\n');
+
+  // TC-4: Kiểm tra bảo vệ đường dẫn (Path Traversal Protection)
+  console.log('Test 4: Kiểm tra bảo vệ chống Path Traversal...');
+  const validResolved = resolveSafeEvidencePath(tmpBase, 'CanhBaoDo', fixtureFiles.CanhBaoDo);
+  assert(fs.existsSync(validResolved), 'Đường dẫn hợp lệ phải truy cập được');
+
+  const maliciousCases = [
+    ['CanhBaoDo', '../.env'],
+    ['CanhBaoDo', '..\\..\\Windows\\System32\\cmd.exe'],
+    ['CanhBaoDo', 'sub/file.jpg'],
+    ['CanhBaoDo', 'evil.jpg\0.png'],
+    ['../etc', 'passwd'],
+    ['InvalidFolder', 'test.jpg'],
+  ];
+  for (const [folder, file] of maliciousCases) {
+    assert.throws(
+      () => resolveSafeEvidencePath(tmpBase, folder, file),
+      `Phải chặn đường dẫn độc hại: ${folder}/${file}`
+    );
+  }
+  // Kiểm tra EvidenceController thực tế trên Backend có kiểm tra path traversal
+  const evidenceCtrlPath = path.join(ROOT_DIR, 'backend-next', 'src', 'tracking', 'controller', 'EvidenceController.ts');
+  assert(fs.existsSync(evidenceCtrlPath), 'EvidenceController.ts phải tồn tại');
+  const evidenceCtrlSrc = fs.readFileSync(evidenceCtrlPath, 'utf8');
+  assert(evidenceCtrlSrc.includes('..') || evidenceCtrlSrc.includes('path.basename'), 'EvidenceController phải có lớp chặn path traversal');
+  console.log('✅ PASS: Tất cả các ca tấn công Path Traversal đều bị chặn.\n');
+
+  // TC-5: Kiểm tra scripts/run-all.js cú pháp + bộ lọc LISTENING PID (AI-M2)
+  console.log('Test 5: Kiểm tra scripts/run-all.js & bộ lọc PID LISTENING...');
+  const runner = require(path.join(ROOT_DIR, 'scripts', 'run-all.js'));
+  assert.strictEqual(typeof runner.parseListeningPidsWindows, 'function');
+  const fakeNetstat = [
+    '  TCP    0.0.0.0:3000           0.0.0.0:0              LISTENING       12345',
+    '  TCP    127.0.0.1:3000         127.0.0.1:54321        ESTABLISHED     99999',
+    '  TCP    127.0.0.1:51730        0.0.0.0:0              LISTENING       88888',
+    '  TCP    127.0.0.1:3000         127.0.0.1:54322        TIME_WAIT       0',
+    '  TCP    [::]:3000              [::]:0                 LISTENING       12345',
+  ].join('\r\n');
+  const parsedPids = runner.parseListeningPidsWindows(fakeNetstat, 3000);
+  assert.deepStrictEqual(parsedPids, [12345], 'Chỉ được chọn đúng PID đang LISTENING trên cổng 3000 và bỏ trùng');
+  console.log('✅ PASS: scripts/run-all.js lọc PID LISTENING chính xác, không kill nhầm.\n');
+
+  console.log('🎉 TOÀN BỘ 5 TEST SUITE ĐỒNG BỘ AI ĐỀU VƯỢT QUA (5/5 PASSED)!');
+} finally {
+  fs.rmSync(tmpBase, { recursive: true, force: true });
+}

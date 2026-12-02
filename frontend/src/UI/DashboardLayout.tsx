@@ -10,11 +10,12 @@ import {
   BarChart3, Settings, Handshake, LogOut, Settings2, RefreshCw, XCircle,
   ClipboardCheck, Globe, Building2, ChevronDown, Check
 } from 'lucide-react';
-import { useLanguage } from '../context/LanguageContext';
+import { useLanguage } from '../context/languageStore';
 import { recordAdminAction } from '../render/admin/adminAudit';
 import { hasAllowedRole, isManagerRole, isActiveImpersonationSession } from '../utils/roleUtils';
 import authService, { clearTenantSession } from '../api/authService';
 import { hasRealTenantToken } from '../api/axiosClient';
+import { getErrorMessage } from '../utils/errorUtils';
 
 export default function DashboardLayout() {
   const { language, toggleLanguage, t } = useLanguage();
@@ -51,10 +52,18 @@ export default function DashboardLayout() {
   const accessibleTenants = getAccessibleTenants();
 
   useEffect(() => {
-    setUserRole(localStorage.getItem('userRole') || 'TENANT_STAFF');
-    setTenantId(localStorage.getItem('tenantId') || '');
-    setTenantCode(localStorage.getItem('tenantCode') || '');
-    setTenantName(localStorage.getItem('tenantName') || 'DriveLinker');
+    const syncSessionState = () => {
+      setUserRole(localStorage.getItem('userRole') || 'TENANT_STAFF');
+      setTenantId(localStorage.getItem('tenantId') || '');
+      setTenantCode(localStorage.getItem('tenantCode') || '');
+      setTenantName(localStorage.getItem('tenantName') || 'DriveLinker');
+    };
+    window.addEventListener('storage', syncSessionState);
+    window.addEventListener('dl_tenant_changed', syncSessionState);
+    return () => {
+      window.removeEventListener('storage', syncSessionState);
+      window.removeEventListener('dl_tenant_changed', syncSessionState);
+    };
   }, [location.pathname]);
 
   const menuItems = [
@@ -123,11 +132,11 @@ export default function DashboardLayout() {
         if (Array.isArray(data.accessibleTenants) && data.accessibleTenants.length > 0) {
           localStorage.setItem('accessibleTenants', JSON.stringify(data.accessibleTenants));
         }
-      } catch (err: any) {
-        const msg =
-          err?.response?.data?.message ||
-          err?.message ||
-          'Không thể chuyển đổi doanh nghiệp. Vui lòng thử lại hoặc đăng nhập lại.';
+      } catch (err: unknown) {
+        const msg = getErrorMessage(
+          err,
+          'Không thể chuyển đổi doanh nghiệp. Vui lòng thử lại hoặc đăng nhập lại.'
+        );
         alert(msg);
         setIsSwitchingTenant(false);
         return;

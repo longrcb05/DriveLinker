@@ -22,11 +22,12 @@
  */
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { useLanguage } from '../context/LanguageContext';
+import { useLanguage } from '../context/languageStore';
 import { isManagerRole, isStrictAdminRole, isTenantManagerRole, isActiveImpersonationSession } from '../utils/roleUtils';
 import tenantService from '../api/tenantService';
 import axiosClient, { hasRealTenantToken, isKnownDemoTenant } from '../api/axiosClient';
 import { recordAdminAction } from './admin/adminAudit';
+import { asApiError, getErrorMessage } from '../utils/errorUtils';
 import {
   ChevronRight,
   Key,
@@ -373,56 +374,61 @@ export default function Settings() {
           tenantService.getAuditLogs(),
         ]);
 
-        const rawUsers = Array.isArray(usersRes.data?.data) ? usersRes.data.data : [];
+        const rawUsers: Array<Record<string, unknown>> = Array.isArray(usersRes.data?.data) ? usersRes.data.data : [];
         setAccountList(
-          rawUsers.map((u: any) => ({
-            id: String(u.id),
-            tenantId,
-            username: u.username,
-            fullName: u.fullName,
-            email: u.email || '',
-            role:
-              u.role === 'ADMIN' || u.role === 'TENANT_ADMIN'
-                ? 'TENANT_ADMIN'
-                : u.role === 'MANAGER' || u.role === 'TENANT_MANAGER' || u.role === 'MANAGE'
-                  ? 'TENANT_MANAGER'
-                  : 'TENANT_STAFF',
-            status: u.status,
-            createdAt: u.createdAt ? String(u.createdAt).slice(0, 10) : '',
-          }))
-        );
-
-        const rawDevices = Array.isArray(devicesRes?.data) ? devicesRes.data : [];
-        setDeviceList(
-          rawDevices.map((d: any) => {
-            const rawType = String(d.deviceType || '').toUpperCase();
-            const mappedType: 'Mobile' | 'Laptop' | 'Desktop' =
-              rawType === 'MOBILE' ? 'Mobile' : rawType === 'LAPTOP' ? 'Laptop' : 'Desktop';
+          rawUsers.map((u) => {
+            const roleStr = String(u.role || '');
             return {
-              id: String(d.id),
+              id: String(u.id ?? ''),
               tenantId,
-              name: d.deviceName || 'Web Browser',
-              type: mappedType,
-              os: d.os || 'Windows',
-              browser: d.browser || 'Chrome',
-              ip: d.ipAddress || '',
-              account: d.userName || 'Nhân viên',
-              lastLogin: d.lastLoginAt ? new Date(d.lastLoginAt).toLocaleString('vi-VN') : '',
-              status: (d.status as AccessDevice['status']) || 'PENDING',
+              username: String(u.username ?? ''),
+              fullName: String(u.fullName ?? ''),
+              email: String(u.email || ''),
+              role:
+                roleStr === 'ADMIN' || roleStr === 'TENANT_ADMIN'
+                  ? 'TENANT_ADMIN'
+                  : roleStr === 'MANAGER' || roleStr === 'TENANT_MANAGER' || roleStr === 'MANAGE'
+                    ? 'TENANT_MANAGER'
+                    : 'TENANT_STAFF',
+              status: String(u.status || 'ACTIVE') === 'LOCKED' ? 'LOCKED' : 'ACTIVE',
+              createdAt: u.createdAt ? String(u.createdAt).slice(0, 10) : '',
             };
           })
         );
 
-        const rawLogs = Array.isArray(logsRes?.data) ? logsRes.data : [];
-        setActivityLogs(
-          rawLogs.map((l: any) => {
-            const ts = l.createdAt ? new Date(l.createdAt).getTime() : Date.now();
+        const rawDevices: Array<Record<string, unknown>> = Array.isArray(devicesRes?.data) ? devicesRes.data : [];
+        setDeviceList(
+          rawDevices.map((d) => {
+            const rawType = String(d.deviceType || '').toUpperCase();
+            const mappedType: 'Mobile' | 'Laptop' | 'Desktop' =
+              rawType === 'MOBILE' ? 'Mobile' : rawType === 'LAPTOP' ? 'Laptop' : 'Desktop';
             return {
-              id: String(l.id),
+              id: String(d.id ?? ''),
               tenantId,
-              user: l.userId ? `User #${l.userId}` : 'Hệ thống',
-              action: l.action || '',
-              target: l.entityId ? `${l.entityType || ''} #${l.entityId}`.trim() : l.metadata || '',
+              name: String(d.deviceName || 'Web Browser'),
+              type: mappedType,
+              os: String(d.os || 'Windows'),
+              browser: String(d.browser || 'Chrome'),
+              ip: String(d.ipAddress || ''),
+              account: String(d.userName || 'Nhân viên'),
+              lastLogin: d.lastLoginAt ? new Date(String(d.lastLoginAt)).toLocaleString('vi-VN') : '',
+              status: (String(d.status || 'PENDING') as AccessDevice['status']),
+            };
+          })
+        );
+
+        const rawLogs: Array<Record<string, unknown>> = Array.isArray(logsRes?.data) ? logsRes.data : [];
+        setActivityLogs(
+          rawLogs.map((l) => {
+            const ts = l.createdAt ? new Date(String(l.createdAt)).getTime() : Date.now();
+            return {
+              id: String(l.id ?? ''),
+              tenantId,
+              user: l.userId ? `User #${String(l.userId)}` : 'Hệ thống',
+              action: String(l.action || ''),
+              target: l.entityId
+                ? `${String(l.entityType || '')} #${String(l.entityId)}`.trim()
+                : String(l.metadata || ''),
               result: 'Thành công',
               timestamp: ts,
               timeStr: new Date(ts).toLocaleString('vi-VN'),
@@ -460,7 +466,10 @@ export default function Settings() {
     if (!hasRealTenantToken() && isKnownDemoTenant(tenantId)) {
       ensureSeedData();
     }
-    void loadData();
+    const timer = window.setTimeout(() => {
+      void loadData();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [loadData, tenantId]);
 
   // Đóng nhanh modal bằng phím ESC
@@ -585,10 +594,10 @@ export default function Settings() {
     if (hasRealTenantToken()) {
       try {
         await tenantService.updateCompanyCode(normalizedCode);
-      } catch (err: any) {
+      } catch (err: unknown) {
         return setCodeMessage({
           type: 'error',
-          text: err?.response?.data?.message || 'Lỗi cập nhật mã doanh nghiệp trên hệ thống.',
+          text: getErrorMessage(err, 'Lỗi cập nhật mã doanh nghiệp trên hệ thống.'),
         });
       }
     }
@@ -635,8 +644,8 @@ export default function Settings() {
       try {
         const beStatus: 'APPROVED' | 'LOCKED' | 'PENDING' = action === 'REJECTED' ? 'LOCKED' : action;
         await tenantService.updateDeviceStatus(Number(id), beStatus);
-      } catch (err: any) {
-        showToast('error', err?.response?.data?.message || 'Lỗi cập nhật thiết bị trên hệ thống.');
+      } catch (err: unknown) {
+        showToast('error', getErrorMessage(err, 'Lỗi cập nhật thiết bị trên hệ thống.'));
         return;
       }
     }
@@ -744,10 +753,11 @@ export default function Settings() {
         await loadData();
         showToast('success', `Đã tạo tài khoản "${cleanUsername}" thành công.`);
         return;
-      } catch (err: any) {
-        const msg = err?.response?.data?.message || err?.message || '';
+      } catch (err: unknown) {
+        const parsedErr = asApiError(err);
+        const msg = getErrorMessage(err, '');
         const isDbOffline =
-          !err?.response ||
+          !parsedErr.response ||
           msg.includes("Can't reach database server") ||
           msg.includes('P1001') ||
           msg.includes('Prisma') ||
@@ -857,8 +867,8 @@ export default function Settings() {
             : `Đã mở khóa tài khoản ${account.username}.`
         );
         return;
-      } catch (err: any) {
-        const msg = err?.response?.data?.message || err?.message || '';
+      } catch (err: unknown) {
+        const msg = getErrorMessage(err, '');
         setConfirmAccountId(null);
         showToast('error', msg || 'Lỗi cập nhật trạng thái tài khoản trên máy chủ.');
         return;

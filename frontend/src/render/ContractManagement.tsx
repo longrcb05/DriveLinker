@@ -7,7 +7,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import RequestPriceChangeModal from '../components/RequestPriceChangeModal';
 import VehicleRecallModal from '../components/VehicleRecallModal';
-import { useLanguage } from '../context/LanguageContext';
+import { useLanguage } from '../context/languageStore';
 import { isManagerRole } from '../utils/roleUtils';
 import contractService from '../api/contractService';
 import priceService from '../api/priceService';

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { X, Send, AlertCircle } from 'lucide-react';
-import { useLanguage } from '../context/LanguageContext';
+import { useLanguage } from '../context/languageStore';
 
 interface Props {
     contractId: string;

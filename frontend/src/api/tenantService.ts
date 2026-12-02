@@ -22,7 +22,7 @@ export interface AuditLogItem {
   action: string;
   entityType?: string;
   entityId?: string;
-  metadata?: any;
+  metadata?: Record<string, unknown> | null;
   createdAt: string;
 }
 

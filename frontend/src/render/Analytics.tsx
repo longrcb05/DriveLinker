@@ -7,7 +7,7 @@
  */
 
 import { useState, useMemo, useEffect } from 'react';
-import { useLanguage } from '../context/LanguageContext';
+import { useLanguage } from '../context/languageStore';
 import { matchesPlate } from '../services/vehicleService';
 import { analyticsService } from '../api/analyticsService';
 import { alertService } from '../api/dashboardService';

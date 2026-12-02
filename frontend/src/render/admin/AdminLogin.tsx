@@ -8,7 +8,7 @@ import {
   Loader2,
   AlertCircle
 } from 'lucide-react';
-import { useLanguage } from '../../context/LanguageContext';
+import { useLanguage } from '../../context/languageStore';
 import {
   getAdminAccounts,
   saveAdminAccounts,
@@ -20,6 +20,7 @@ import {
   PLATFORM_SYNC_EVENT
 } from './AdminBillingManagement';
 import coreAdminService from '../../api/coreAdminService';
+import { asApiError, getErrorMessage } from '../../utils/errorUtils';
 
 // Danh sách ảnh ô tô cho thuê độ phân giải cao (tự động chuyển ảnh kế tiếp nếu lỗi mạng)
 const CAR_RENTAL_IMAGES = [
@@ -43,8 +44,6 @@ export default function AdminLogin() {
   const usernameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setUsername('');
-    setPassword('');
     usernameInputRef.current?.focus();
   }, []);
 
@@ -93,14 +92,15 @@ export default function AdminLogin() {
         navigate('/overview/admin');
         return;
       }
-    } catch (apiErr: any) {
-      const errorMsg = apiErr?.response?.data?.message || apiErr?.message || '';
+    } catch (apiErr: unknown) {
+      const parsedErr = asApiError(apiErr);
+      const errorMsg = getErrorMessage(apiErr, '');
       const isLocalDev =
         typeof window !== 'undefined' &&
         ['localhost', '127.0.0.1'].includes(window.location.hostname);
 
       // Khi Backend đã trả về lỗi nghiệp vụ thật (sai mật khẩu, tài khoản bị khóa, sai username) -> hiển thị ngay, KHÔNG fallback che lỗi
-      if (apiErr?.response) {
+      if (parsedErr.response) {
         setError(
           errorMsg ||
             (language === 'en'

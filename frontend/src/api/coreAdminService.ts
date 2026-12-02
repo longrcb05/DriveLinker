@@ -11,12 +11,12 @@ export const coreAdminService = {
     return res.data;
   },
 
-  createTenant: async (data: any) => {
+  createTenant: async (data: Record<string, unknown>) => {
     const res = await axiosClient.post('/core/tenants', data);
     return res.data;
   },
 
-  updateTenant: async (tenantId: number | string, data: any) => {
+  updateTenant: async (tenantId: number | string, data: Record<string, unknown>) => {
     const res = await axiosClient.patch(`/core/tenants/${tenantId}`, data);
     return res.data;
   },
@@ -36,7 +36,7 @@ export const coreAdminService = {
     return res.data;
   },
 
-  syncProduction: async (data: any) => {
+  syncProduction: async (data: Record<string, unknown>) => {
     const res = await axiosClient.post('/core/sync-production', data);
     return res.data;
   },
@@ -94,7 +94,7 @@ export const coreAdminService = {
     return res.data;
   },
 
-  updateDevice: async (id: number | string, data: any) => {
+  updateDevice: async (id: number | string, data: Record<string, unknown>) => {
     const res = await axiosClient.put(`/core/devices/${id}`, data);
     return res.data;
   },
