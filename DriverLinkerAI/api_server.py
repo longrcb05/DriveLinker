@@ -471,20 +471,29 @@ class CloudCameraSession:
 
             rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             with _model_lock:
-                # 1. YOLO detection
+                # 1. YOLO detection — ép device="cpu" để tương thích tuyệt đối với HF ZeroGPU (tránh lỗi CUDA in main process)
                 if _yolo_model is not None:
-                    results = _yolo_model(frame, conf=yolo_conf_thresh, max_det=1, verbose=False)
-                    max_w = fw * getattr(Config, "MAX_BOX_WIDTH_RATIO", 0.70)
-                    max_h = fh * getattr(Config, "MAX_BOX_HEIGHT_RATIO", 0.80)
-                    for r in results:
-                        if len(r.boxes) > 0:
-                            b = r.boxes[0]
-                            bx1, by1, bx2, by2 = map(int, b.xyxy[0])
-                            bw, bh = bx2 - bx1, by2 - by1
-                            if 30 < bw < max_w and 30 < bh < max_h:
-                                best_yolo_box = [bx1, by1, bx2, by2]
-                                best_yolo_label = _yolo_model.names[int(b.cls[0])]
-                                best_yolo_conf = float(b.conf[0])
+                    try:
+                        results = _yolo_model(
+                            frame,
+                            conf=yolo_conf_thresh,
+                            max_det=1,
+                            verbose=False,
+                            device="cpu",
+                        )
+                        max_w = fw * getattr(Config, "MAX_BOX_WIDTH_RATIO", 0.70)
+                        max_h = fh * getattr(Config, "MAX_BOX_HEIGHT_RATIO", 0.80)
+                        for r in results:
+                            if len(r.boxes) > 0:
+                                b = r.boxes[0]
+                                bx1, by1, bx2, by2 = map(int, b.xyxy[0])
+                                bw, bh = bx2 - bx1, by2 - by1
+                                if 30 < bw < max_w and 30 < bh < max_h:
+                                    best_yolo_box = [bx1, by1, bx2, by2]
+                                    best_yolo_label = _yolo_model.names[int(b.cls[0])]
+                                    best_yolo_conf = float(b.conf[0])
+                    except Exception as yolo_exc:
+                        print(f"⚠️ [CloudAI] YOLO frame inference skipped: {yolo_exc}")
 
                 # 2. MediaPipe FaceLandmarker
                 results_mp = None
@@ -991,13 +1000,17 @@ def get_or_create_session(session_id: str, plate: str = "", device_code: str = "
 
 
 def process_frame_bytes(jpeg_bytes: bytes, session_id: str, plate: str, device_code: str) -> Dict[str, Any]:
-    np_arr = np.frombuffer(jpeg_bytes, np.uint8)
-    frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
-    if frame is None:
-        return {"status": "error", "error": "Invalid frame"}
+    try:
+        np_arr = np.frombuffer(jpeg_bytes, np.uint8)
+        frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+        if frame is None:
+            return {"status": "error", "error": "Invalid frame"}
 
-    session = get_or_create_session(session_id, plate, device_code)
-    return session.process_frame(frame, plate_override=plate, device_override=device_code)
+        session = get_or_create_session(session_id, plate, device_code)
+        return session.process_frame(frame, plate_override=plate, device_override=device_code)
+    except Exception as exc:
+        print(f"❌ [CloudAI] process_frame_bytes error: {exc}")
+        return {"status": "error", "error": str(exc)}
 
 
 SOUND_FILES = {

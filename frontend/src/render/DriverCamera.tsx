@@ -249,6 +249,7 @@ export default function DriverCamera() {
   const geoWatchIdRef = useRef<number | null>(null);
   const lastGpsPushAtRef = useRef<number>(0);
   const awaitingReplyRef = useRef(false);
+  const manualStopRef = useRef(false);
   const soundEnabledRef = useRef(soundEnabled);
   const frameCounterRef = useRef(0);
   const latestFpsRef = useRef(0);
@@ -711,7 +712,8 @@ export default function DriverCamera() {
     }
   };
 
-  const stopCamera = () => {
+  const stopCamera = (isManual = true) => {
+    manualStopRef.current = isManual;
     stopAllAudio();
     stopGeolocation();
     if (timerRef.current) {
@@ -758,7 +760,8 @@ export default function DriverCamera() {
     }
 
     unlockAudioOnUserGesture();
-    stopCamera();
+    stopCamera(true);
+    manualStopRef.current = false;
     setErrorMsg(null);
     setEvidenceFeed([]);
     setIsConnecting(true);
@@ -826,8 +829,13 @@ export default function DriverCamera() {
       ws.onmessage = (event) => {
         awaitingReplyRef.current = false;
         try {
-          const data: CloudAiFrameResult = JSON.parse(event.data);
+          const data: CloudAiFrameResult & { error?: string } = JSON.parse(event.data);
+          if (data.status === 'error') {
+            setErrorMsg(`Lỗi xử lý khung hình AI: ${data.error || 'Không rõ nguyên nhân'}`);
+            return;
+          }
           if (data.status === 'ok') {
+            setErrorMsg(null);
             frameCounterRef.current += 1;
             setLastResult(data);
             drawOverlay(data);
@@ -863,13 +871,19 @@ export default function DriverCamera() {
         setErrorMsg(
           'Không kết nối được Hugging Face AI Server. Hãy kiểm tra Space đang ở trạng thái Running.'
         );
-        stopCamera();
+        stopCamera(false);
       };
 
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         if (wsRef.current === ws) {
           wsRef.current = null;
-          stopCamera();
+          const wasManual = manualStopRef.current;
+          stopCamera(false);
+          if (!wasManual) {
+            setErrorMsg(
+              `Kết nối AI WebSocket bị ngắt đột ngột (mã ${ev.code}${ev.reason ? `: ${ev.reason}` : ''}). Vui lòng kiểm tra trạng thái Hugging Face Space rồi bấm Bắt đầu lại.`
+            );
+          }
         }
       };
     } catch (err: unknown) {
@@ -1051,7 +1065,7 @@ export default function DriverCamera() {
           ) : (
             <button
               type="button"
-              onClick={stopCamera}
+              onClick={() => stopCamera(true)}
               className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg inline-flex items-center gap-2 cursor-pointer"
             >
               <VideoOff className="w-4 h-4" />
