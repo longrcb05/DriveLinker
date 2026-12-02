@@ -15,7 +15,7 @@ import axios from 'axios';
 
 const baseURL = (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:3000/api';
 
-const isLocalFallbackToken = (token?: string | null): boolean =>
+export const isLocalFallbackToken = (token?: string | null): boolean =>
   Boolean(
     token &&
       (token.startsWith('sys_core_token_') ||
@@ -28,11 +28,15 @@ export const hasRealTenantToken = (): boolean => {
   return Boolean(token && !isLocalFallbackToken(token));
 };
 
+export const hasRealCoreToken = (): boolean => {
+  const token = sessionStorage.getItem('sys_core_token');
+  return Boolean(token && !isLocalFallbackToken(token));
+};
+
 export const isKnownDemoTenant = (tenantId?: string | null): boolean => {
   const normalized = String(tenantId || '').trim().toUpperCase();
   return normalized === 'COMPANY_A' || normalized === 'COMPANY_B' || normalized === 'COMPANY_C';
 };
-
 const axiosClient = axios.create({
   baseURL,
   headers: {

@@ -174,7 +174,8 @@ export class TenantService {
       email?: string;
       role?: string;
     },
-    actorRole?: string
+    actorRole?: string,
+    isImpersonating = false
   ) {
     const username = (data.username || '').trim();
     if (!/^[a-zA-Z0-9_.-]{3,50}$/.test(username)) {
@@ -195,13 +196,24 @@ export class TenantService {
 
     const rawTargetRole = String(data.role || 'STAFF').toUpperCase();
     const isActorManager = actorRole === 'MANAGER' || actorRole === 'TENANT_MANAGER';
-    let targetRoleName: 'MANAGER' | 'STAFF' = 'STAFF';
+    let targetRoleName: 'ADMIN' | 'MANAGER' | 'STAFF' = 'STAFF';
     if (rawTargetRole === 'ADMIN' || rawTargetRole === 'TENANT_ADMIN') {
-      throw new Error(
-        isActorManager
-          ? 'Tài khoản Manage không có quyền tạo tài khoản Admin.'
-          : 'Mỗi công ty chỉ được phép có 1 tài khoản Admin duy nhất.'
-      );
+      const existingAdminCount = isImpersonating
+        ? await prisma.user.count({
+            where: {
+              organizationId,
+              role: { name: { in: ['ADMIN', 'TENANT_ADMIN'] } },
+            },
+          })
+        : 1;
+      if (!isImpersonating || existingAdminCount > 0) {
+        throw new Error(
+          isActorManager
+            ? 'Tài khoản Manage không có quyền tạo tài khoản Admin.'
+            : 'Mỗi công ty chỉ được phép có 1 tài khoản Admin duy nhất.'
+        );
+      }
+      targetRoleName = 'ADMIN';
     } else if (rawTargetRole === 'MANAGER' || rawTargetRole === 'TENANT_MANAGER' || rawTargetRole === 'MANAGE') {
       targetRoleName = 'MANAGER';
     }
@@ -275,7 +287,8 @@ export class TenantService {
     actorUserId: number,
     targetUserId: number,
     data: { status?: string; role?: string; newPassword?: string },
-    actorRole?: string
+    actorRole?: string,
+    isImpersonating = false
   ) {
     const target = await prisma.user.findFirst({
       where: { id: targetUserId, organizationId },
@@ -286,7 +299,7 @@ export class TenantService {
       throw new Error('Không tìm thấy tài khoản nhân sự.');
     }
 
-    if (target.id === actorUserId && data.status === 'LOCKED') {
+    if (!isImpersonating && target.id === actorUserId && data.status === 'LOCKED') {
       throw new Error('Không thể tự khóa tài khoản của chính mình.');
     }
 
