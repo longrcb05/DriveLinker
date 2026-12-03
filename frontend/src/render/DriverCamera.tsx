@@ -263,18 +263,6 @@ export default function DriverCamera() {
   const [deviceCode, setDeviceCode] = useState<string>(() => (searchParams.get('deviceCode') || '').trim().toUpperCase());
   const [vehicleOptions, setVehicleOptions] = useState<TenantVehicleOption[]>([]);
   const [isLoadingFleet, setIsLoadingFleet] = useState<boolean>(() => hasRealTenantToken());
-  // Trạng thái vận hành xe: true = Đang lái xe (tính Mất tập trung khi không thấy mặt), false = Dừng xe (không tính)
-  const [isDriving, setIsDriving] = useState<boolean>(true);
-  const isDrivingRef = useRef<boolean>(true);
-
-  const handleToggleDrivingState = (nextDriving: boolean) => {
-    setIsDriving(nextDriving);
-    isDrivingRef.current = nextDriving;
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'driving_state', isDriving: nextDriving }));
-    }
-  };
 
   const [mobileEnv] = useState(() => detectMobileEnvironment());
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
@@ -732,20 +720,13 @@ export default function DriverCamera() {
         const options = Array.from(mapByPlate.values());
         setVehicleOptions(options);
 
-        if (options.length > 0) {
-          const qpPlate = initialPlateRef.current;
-          const matched =
-            (qpPlate && options.find((o) => o.plate === qpPlate)) ||
-            options.find((o) => Boolean(o.deviceCode)) ||
-            options[0];
+        // Chỉ tự điền mã thiết bị nếu URL có truyền sẵn ?plate=...; mặc định để trống cho người dùng tự chọn xe test giả lập
+        const qpPlate = initialPlateRef.current;
+        if (qpPlate && options.length > 0) {
+          const matched = options.find((o) => o.plate === qpPlate);
           if (matched) {
             setPlate(matched.plate);
-            const resolvedDev = matched.deviceCode || '';
-            setDeviceCode(resolvedDev);
-            const nextParams = new URLSearchParams();
-            nextParams.set('plate', matched.plate);
-            if (resolvedDev) nextParams.set('deviceCode', resolvedDev);
-            setSearchParams(nextParams, { replace: true });
+            setDeviceCode(matched.deviceCode || '');
           }
         }
       })
@@ -756,7 +737,7 @@ export default function DriverCamera() {
     return () => {
       mounted = false;
     };
-  }, [setSearchParams]);
+  }, []);
 
   // Vẽ HUD & khung mặt mượt 60 FPS (nội suy EMA tọa độ khung mặt để không bị giật cục theo độ trễ mạng Cloud)
   const drawOverlay = (
@@ -985,7 +966,7 @@ export default function DriverCamera() {
                 vehiclePlate: activePlate,
                 latitude: lat,
                 longitude: lng,
-                movementStatus: isDrivingRef.current ? 'MOVING' : 'STOPPED',
+                movementStatus: 'MOVING',
                 recordedAt: new Date(now).toISOString(),
               })
               .catch(() => {
@@ -1188,8 +1169,8 @@ export default function DriverCamera() {
         deviceCode: activeDeviceRef.current,
         sentAt: Date.now(),
       });
-      // Đồng bộ ngay trạng thái Đang lái xe / Dừng xe lên Cloud AI server
-      ws.send(JSON.stringify({ type: 'driving_state', isDriving: isDrivingRef.current }));
+      // Đồng bộ trạng thái vận hành đang lái xe lên Cloud AI server
+      ws.send(JSON.stringify({ type: 'driving_state', isDriving: true }));
       startGeolocation();
       startHudLoop();
       // Bắn ngay khung đầu tiên không chờ trễ
@@ -1333,8 +1314,8 @@ export default function DriverCamera() {
                   vehiclePlate: targetPlate || undefined,
                   latitude: data.lat ?? coords?.lat ?? undefined,
                   longitude: data.lng ?? coords?.lng ?? undefined,
-                  isDriving: isDrivingRef.current,
-                  movementStatus: isDrivingRef.current ? 'MOVING' : 'STOPPED',
+                  isDriving: true,
+                  movementStatus: 'MOVING',
                   occurredAt: occurredIso,
                 })
                 .catch(() => {
@@ -1409,8 +1390,8 @@ export default function DriverCamera() {
   const startCamera = async (overrideFacing?: 'user' | 'environment') => {
     const cleanPlate = plate.trim().toUpperCase();
     const cleanDeviceCode = deviceCode.trim().toUpperCase();
-    if (!cleanPlate || !cleanDeviceCode) {
-      setErrorMsg('Vui lòng chọn xe và nhập mã thiết bị trước khi bật camera.');
+    if (!cleanPlate) {
+      setErrorMsg('Vui lòng chọn xe giám sát trước khi bật camera.');
       return;
     }
 
@@ -1421,6 +1402,7 @@ export default function DriverCamera() {
     setErrorMsg(null);
     setReconnectingMsg(null);
     setEvidenceFeed([]);
+    setLastResult(null);
     setIsConnecting(true);
     adaptiveCtrlRef.current = new MobileAdaptiveController(mobileEnv);
 
@@ -1443,7 +1425,7 @@ export default function DriverCamera() {
 
       sessionIdRef.current = `cabin-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       activePlateRef.current = cleanPlate;
-      activeDeviceRef.current = cleanDeviceCode;
+      activeDeviceRef.current = cleanDeviceCode || 'PI-001';
       connectAiWebSocket();
     } catch (err: unknown) {
       stopCamera(false);
@@ -1525,10 +1507,15 @@ export default function DriverCamera() {
   const isDeviceLockedToVehicle = Boolean(selectedVehicleOption?.deviceCode);
 
   const handleSelectVehicle = (selectedPlate: string) => {
+    initialPlateRef.current = selectedPlate;
     setPlate(selectedPlate);
     const opt = vehicleOptions.find((o) => o.plate === selectedPlate);
     const nextDev = opt?.deviceCode || '';
     setDeviceCode(nextDev);
+    setErrorMsg(null);
+    setLastResult(null);
+    setEvidenceFeed([]);
+    lastBeGpsGridRef.current = '';
     const nextParams = new URLSearchParams();
     if (selectedPlate) nextParams.set('plate', selectedPlate);
     if (nextDev) nextParams.set('deviceCode', nextDev);
@@ -1661,35 +1648,6 @@ export default function DriverCamera() {
                   }`}
               />
             </label>
-
-            {/* Bộ chuyển trạng thái Đang lái xe / Dừng xe để xác định quy tắc Mất tập trung khi không thấy khuôn mặt */}
-            <div className="flex items-center gap-1.5 text-xs text-slate-600 w-full sm:w-auto">
-              <span className="font-medium shrink-0">Trạng thái xe:</span>
-              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
-                <button
-                  type="button"
-                  onClick={() => handleToggleDrivingState(true)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${isDriving
-                    ? 'bg-emerald-600 text-white shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  title="Khi đang lái xe: Không thấy khuôn mặt sẽ được tính là Mất tập trung"
-                >
-                  Đang lái xe
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleToggleDrivingState(false)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${!isDriving
-                    ? 'bg-slate-700 text-white shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  title="Khi dừng xe: Không tính lỗi Mất tập trung nếu tài xế rời vị trí"
-                >
-                  Dừng xe
-                </button>
-              </div>
-            </div>
           </div>
 
           <button

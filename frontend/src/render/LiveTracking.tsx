@@ -1924,17 +1924,8 @@ export default function LiveTracking() {
     typeof window !== 'undefined' &&
     !['localhost', '127.0.0.1'].includes(window.location.hostname);
 
-  const parallelCameraUrl = (() => {
-    const params = new URLSearchParams();
-    if (activeVehicle?.plate) {
-      params.set('plate', activeVehicle.plate);
-    }
-    if (activeVehicle?.deviceCode) {
-      params.set('deviceCode', activeVehicle.deviceCode);
-    }
-    const queryStr = params.toString();
-    return queryStr ? `/camera?${queryStr}` : '/camera';
-  })();
+  // Mở trang giả lập Camera để trống mục chọn xe để người dùng tự lựa chọn xe cần test giả lập
+  const parallelCameraUrl = '/camera';
 
   // Mở tab giả lập Camera song song (KHÔNG đè tab /tracking hiện tại, tránh trình duyệt chặn Pop-up)
   const openParallelCameraTab = () => {
