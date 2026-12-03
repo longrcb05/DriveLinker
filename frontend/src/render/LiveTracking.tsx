@@ -1846,8 +1846,11 @@ export default function LiveTracking() {
     }, 4500);
   };
 
-  // Mở tab giả lập Camera song song (KHÔNG đè tab /tracking hiện tại, tái sử dụng cùng 1 tab tránh mở trùng lặp)
-  const openParallelCameraTab = () => {
+  const isCloudBrowser =
+    typeof window !== 'undefined' &&
+    !['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+  const parallelCameraUrl = (() => {
     const params = new URLSearchParams();
     if (activeVehicle?.plate) {
       params.set('plate', activeVehicle.plate);
@@ -1856,44 +1859,50 @@ export default function LiveTracking() {
       params.set('deviceCode', activeVehicle.deviceCode);
     }
     const queryStr = params.toString();
-    const cameraUrl = queryStr ? `/camera?${queryStr}` : '/camera';
+    return queryStr ? `/camera?${queryStr}` : '/camera';
+  })();
 
-    // Không truyền 'noopener' vì theo chuẩn HTML window.open(..., 'noopener') luôn trả null khiến fallback đè tab hiện tại!
+  // Mở tab giả lập Camera song song (KHÔNG đè tab /tracking hiện tại, tránh trình duyệt chặn Pop-up)
+  const openParallelCameraTab = () => {
     const existingWin = cameraWindowRef.current;
     if (existingWin && !existingWin.closed) {
       try {
-        if (existingWin.location.pathname !== '/camera' || existingWin.location.search !== (queryStr ? `?${queryStr}` : '')) {
-          existingWin.location.href = cameraUrl;
+        const targetObj = new URL(parallelCameraUrl, window.location.origin);
+        if (existingWin.location.pathname !== targetObj.pathname || existingWin.location.search !== targetObj.search) {
+          existingWin.location.href = parallelCameraUrl;
         }
         existingWin.focus();
         return;
       } catch {
-        // Nếu không truy cập được location, mở lại theo tên cửa sổ cố định bên dưới
+        // Mở lại qua thẻ <a> bên dưới nếu không truy cập được location
       }
     }
 
-    const opened = window.open(cameraUrl, CAMERA_WINDOW_NAME);
+    const opened = window.open(parallelCameraUrl, CAMERA_WINDOW_NAME);
     if (opened) {
       cameraWindowRef.current = opened;
       opened.focus();
-    } else {
-      setCabinAlarmAlert(
-        'Trình duyệt đang chặn mở tab mới. Hãy cho phép Pop-up cho trang này để mở tab Camera song song.'
-      );
-      setTimeout(() => setCabinAlarmAlert(null), 5000);
+      return;
     }
+
+    // Fallback mở tab mới bằng thẻ <a> thuần (không bị Chrome chặn như window.open sau async)
+    const link = document.createElement('a');
+    link.href = parallelCameraUrl;
+    link.target = CAMERA_WINDOW_NAME;
+    link.rel = 'opener';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   // Bật / tắt nhanh Camera:
-  // - Trên Deploy (hoặc chế độ Cloud): luôn mở tab Camera giả lập riêng để theo dõi song song, bấm Tắt sẽ gửi lệnh dừng từ xa qua BroadcastChannel.
-  // - Trên Localhost: vẫn giữ nguyên luồng điều khiển /api/ai/control ổn định, đồng thời hỗ trợ mở tab song song khi server trả mode === 'cloud'.
+  // - Trên Deploy (hoặc chế độ Cloud): bấm Bật dùng thẻ <a target="drivelinker_camera_sim_tab"> mở tab song song 100% không bị chặn Pop-up; bấm Tắt gửi lệnh dừng từ xa qua BroadcastChannel.
+  // - Trên Localhost: vẫn giữ nguyên luồng điều khiển /api/ai/control ổn định.
   const handleToggleCamera = async () => {
     if (isTogglingCamera) return;
     const isCurrentlyOnline = Boolean(aiServiceStatus?.online);
     const nextAction: 'start' | 'stop' = isCurrentlyOnline ? 'stop' : 'start';
-    const isCloudBrowser =
-      typeof window !== 'undefined' &&
-      !['localhost', '127.0.0.1'].includes(window.location.hostname);
 
     if (isCloudBrowser) {
       if (nextAction === 'start') {
@@ -1972,32 +1981,45 @@ export default function LiveTracking() {
             <span>{aiServiceStatus?.online ? 'CAMERA ONLINE' : 'CAMERA OFFLINE'}</span>
           </div>
 
-          <button
-            type="button"
-            onClick={handleToggleCamera}
-            disabled={isTogglingCamera}
-            title={aiServiceStatus?.online ? 'Tắt Camera đang chạy' : 'Bật Camera giám sát'}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
-              aiServiceStatus?.online
-                ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
-                : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-700'
-            }`}
-          >
-            {isTogglingCamera ? (
-              <Loader2 className="w-3 h-3 animate-spin" />
-            ) : (
+          {isCloudBrowser && !aiServiceStatus?.online ? (
+            <a
+              href={parallelCameraUrl}
+              target={CAMERA_WINDOW_NAME}
+              rel="opener"
+              title="Mở tab giả lập Camera song song"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition cursor-pointer bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-700"
+            >
               <Power className="w-3 h-3" />
-            )}
-            <span>
-              {isTogglingCamera
-                ? aiServiceStatus?.online
-                  ? 'Đang tắt...'
-                  : 'Đang bật...'
-                : aiServiceStatus?.online
-                  ? 'Tắt Camera'
-                  : 'Bật Camera'}
-            </span>
-          </button>
+              <span>Bật Camera</span>
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={handleToggleCamera}
+              disabled={isTogglingCamera}
+              title={aiServiceStatus?.online ? 'Tắt Camera đang chạy' : 'Bật Camera giám sát'}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                aiServiceStatus?.online
+                  ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
+                  : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-700'
+              }`}
+            >
+              {isTogglingCamera ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Power className="w-3 h-3" />
+              )}
+              <span>
+                {isTogglingCamera
+                  ? aiServiceStatus?.online
+                    ? 'Đang tắt...'
+                    : 'Đang bật...'
+                  : aiServiceStatus?.online
+                    ? 'Tắt Camera'
+                    : 'Bật Camera'}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
