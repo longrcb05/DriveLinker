@@ -50,6 +50,14 @@ export type CameraSyncMessage =
   | {
       type: 'COMMAND_PING_CAMERA';
       sentAt: number;
+    }
+  | {
+      type: 'COMMAND_CABIN_ALARM';
+      alarmId: string;
+      plate: string;
+      deviceCode: string;
+      durationMs: number;
+      sentAt: number;
     };
 
 export function broadcastCameraSync(message: CameraSyncMessage): void {

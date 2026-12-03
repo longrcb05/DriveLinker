@@ -83,6 +83,32 @@ export const trackingService = {
     const res = await axiosClient.post('/ai/control', { action });
     return res.data;
   },
+
+  /**
+   * Gửi lệnh phát còi cabin khẩn cấp từ trang Theo dõi & AI xuống Backend
+   * để trang Camera giả lập (/camera) trên cùng máy hoặc thiết bị khác phát tiếng cảnh báo.
+   */
+  triggerCabinAlarm: async (payload: {
+    plate?: string;
+    deviceCode?: string;
+    alarmId?: string;
+    durationMs?: number;
+  }) => {
+    const res = await axiosClient.post('/ai/cabin-alarm', payload);
+    return res.data;
+  },
+
+  /**
+   * Kiểm tra lệnh phát còi cabin khẩn cấp đang hoạt động từ Backend (dành cho trang /camera).
+   */
+  pollCabinAlarm: async (params: { plate?: string; deviceCode?: string; after?: number }) => {
+    const query = new URLSearchParams();
+    if (params.plate) query.set('plate', params.plate);
+    if (params.deviceCode) query.set('deviceCode', params.deviceCode);
+    if (params.after && params.after > 0) query.set('after', String(params.after));
+    const res = await axiosClient.get(`/ai/cabin-alarm?${query.toString()}`);
+    return res.data;
+  },
 };
 
 export default trackingService;

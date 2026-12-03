@@ -66,6 +66,17 @@ export interface AiDeviceContextOptions {
   skipAutoPersist?: boolean;
 }
 
+export interface CabinAlarmCommand {
+  alarmId: string;
+  organizationId: number;
+  deviceCode: string;
+  vehiclePlate: string;
+  triggeredBy: string;
+  durationMs: number;
+  triggeredAt: number;
+  expiresAt: number;
+}
+
 interface DeviceLiveState {
   organizationId?: number;
   deviceCode: string;
@@ -81,7 +92,108 @@ interface DeviceLiveState {
 class AiLiveStateManagerClass {
   private static readonly DEFAULT_DEVICE_CODE = process.env.DEFAULT_DEVICE_CODE || 'PI-001';
   private static readonly MAX_TRACKED_DEVICES = 500;
+  private static readonly CABIN_ALARM_TTL_MS = 15_000;
   private states = new Map<string, DeviceLiveState>();
+  private cabinAlarms = new Map<string, CabinAlarmCommand>();
+
+  private getCabinAlarmStore(): Map<string, CabinAlarmCommand> {
+    if (!this.cabinAlarms) {
+      this.cabinAlarms = new Map<string, CabinAlarmCommand>();
+    }
+    return this.cabinAlarms;
+  }
+
+  private normalizeAlarmKeyPart(raw?: string | null): string {
+    return String(raw || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+  }
+
+  /**
+   * Ghi nhận lệnh phát còi cabin khẩn cấp từ trung tâm điều hành (cô lập theo organizationId).
+   * Cho phép tab giả lập /camera (kể cả trên máy hoặc điện thoại khác) nhận lệnh và phát còi tức thì.
+   */
+  public triggerCabinAlarm(params: {
+    alarmId?: string;
+    organizationId: number;
+    deviceCode?: string;
+    vehiclePlate?: string;
+    triggeredBy?: string;
+    durationMs?: number;
+  }): CabinAlarmCommand {
+    const store = this.getCabinAlarmStore();
+    const now = Date.now();
+
+    // Dọn các lệnh đã hết hạn TTL
+    store.forEach((cmd, k) => {
+      if (cmd.expiresAt <= now) {
+        store.delete(k);
+      }
+    });
+
+    const cleanDevice = String(params.deviceCode || '').trim().toUpperCase();
+    const cleanPlate = String(params.vehiclePlate || '').trim().toUpperCase();
+    const durationMs = Math.max(2000, Math.min(15000, Math.round(params.durationMs ?? 5000)));
+    const alarmId =
+      params.alarmId && params.alarmId.trim()
+        ? params.alarmId.trim().slice(0, 64)
+        : `ALM-${now}-${Math.random().toString(36).slice(2, 7)}`;
+
+    const command: CabinAlarmCommand = {
+      alarmId,
+      organizationId: params.organizationId,
+      deviceCode: cleanDevice,
+      vehiclePlate: cleanPlate,
+      triggeredBy: (params.triggeredBy || 'Trung tâm điều hành').slice(0, 80),
+      durationMs,
+      triggeredAt: now,
+      expiresAt: now + AiLiveStateManagerClass.CABIN_ALARM_TTL_MS,
+    };
+
+    const devKey = this.normalizeAlarmKeyPart(cleanDevice);
+    const plateKey = this.normalizeAlarmKeyPart(cleanPlate);
+    if (devKey) {
+      store.set(`${params.organizationId}:DEV:${devKey}`, command);
+    }
+    if (plateKey) {
+      store.set(`${params.organizationId}:PLATE:${plateKey}`, command);
+    }
+    return command;
+  }
+
+  /**
+   * Truy vấn lệnh phát còi cabin đang hiệu lực cho thiết bị/xe thuộc đúng organizationId.
+   */
+  public getActiveCabinAlarm(
+    organizationId: number,
+    options: { deviceCode?: string; vehiclePlate?: string; afterTimestamp?: number }
+  ): CabinAlarmCommand | null {
+    const store = this.getCabinAlarmStore();
+    const now = Date.now();
+    const afterTs = Number.isFinite(options.afterTimestamp) ? Number(options.afterTimestamp) : 0;
+
+    const devKey = this.normalizeAlarmKeyPart(options.deviceCode);
+    const plateKey = this.normalizeAlarmKeyPart(options.vehiclePlate);
+
+    const candidates: CabinAlarmCommand[] = [];
+    if (devKey) {
+      const found = store.get(`${organizationId}:DEV:${devKey}`);
+      if (found && found.expiresAt > now && found.triggeredAt > afterTs) {
+        candidates.push(found);
+      }
+    }
+    if (plateKey) {
+      const found = store.get(`${organizationId}:PLATE:${plateKey}`);
+      if (found && found.expiresAt > now && found.triggeredAt > afterTs) {
+        candidates.push(found);
+      }
+    }
+
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => b.triggeredAt - a.triggeredAt);
+    return candidates[0];
+  }
 
   private getOrCreateState(ctx?: AiDeviceContextOptions): DeviceLiveState {
     const deviceCode = (ctx?.deviceCode || AiLiveStateManagerClass.DEFAULT_DEVICE_CODE).trim();

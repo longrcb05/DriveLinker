@@ -1825,21 +1825,55 @@ export default function LiveTracking() {
     };
   }, [vehicles]);
 
-  // Hàm kích hoạt còi cabin khẩn cấp (FE-M1: ghi nhận thao tác CABIN_ALARM, KHÔNG resolve nhầm cảnh báo)
+  // Hàm kích hoạt còi cabin khẩn cấp:
+  // 1) Phát lệnh tức thì (<10ms) qua BroadcastChannel tới tab Camera giả lập (/camera) đang mở song song
+  // 2) Gửi POST /api/ai/cabin-alarm xuống Backend để trang /camera trên thiết bị/điện thoại khác cũng phát còi
+  // 3) Ghi nhận thao tác CABIN_ALARM vào alert_actions nếu đang có mã cảnh báo (KHÔNG resolve nhầm cảnh báo)
   const handleTriggerCabinAlarm = async () => {
     if (!activeVehicle) return;
+    const alarmId = `ALM-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const durationMs = 5000;
+
     setCabinAlarmAlert(`${t('tracking.alarmSent')} ${activeVehicle.plate}!`);
+
+    // 1. Gửi tức thì sang tab Camera giả lập cùng trình duyệt
+    broadcastCameraSync({
+      type: 'COMMAND_CABIN_ALARM',
+      alarmId,
+      plate: activeVehicle.plate,
+      deviceCode: activeVehicle.deviceCode || '',
+      durationMs,
+      sentAt: Date.now(),
+    });
+
+    // 2. Gửi lên Backend để đồng bộ đa thiết bị (laptop -> điện thoại / máy khác) + ghi log thao tác
     try {
-      const alertId = activeVehicle.recentEvidence?.id;
-      if (hasRealTenantToken() && alertId && /^\d+$/.test(String(alertId))) {
-        await alertService.recordAction(
-          String(alertId),
-          'CABIN_ALARM',
-          'Kích hoạt còi báo động cabin taplo từ giao diện điều hành'
+      const tasks: Promise<unknown>[] = [];
+      if (hasRealTenantToken()) {
+        tasks.push(
+          trackingService.triggerCabinAlarm({
+            alarmId,
+            plate: activeVehicle.plate,
+            deviceCode: activeVehicle.deviceCode || undefined,
+            durationMs,
+          })
         );
+        const alertId = activeVehicle.recentEvidence?.id;
+        if (alertId && /^\d+$/.test(String(alertId))) {
+          tasks.push(
+            alertService.recordAction(
+              String(alertId),
+              'CABIN_ALARM',
+              'Kích hoạt còi báo động cabin taplo từ giao diện điều hành'
+            )
+          );
+        }
+      }
+      if (tasks.length > 0) {
+        await Promise.allSettled(tasks);
       }
     } catch (err: unknown) {
-      console.warn('Ghi nhận thao tác còi cabin:', getErrorMessage(err, 'Không thể ghi nhận thao tác'));
+      console.warn('Ghi nhận thao tác còi cabin:', getErrorMessage(err, 'Không thể gửi lệnh còi cabin'));
     }
     setTimeout(() => {
       setCabinAlarmAlert(null);
