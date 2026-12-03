@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import axiosClient, { hasRealTenantToken } from '../api/axiosClient';
+import { trackingService } from '../api/trackingService';
 import { getErrorMessage } from '../utils/errorUtils';
 import {
   MobileAdaptiveController,
@@ -36,6 +37,7 @@ import {
   RotateCcw,
   RefreshCw,
   MapPin,
+  Siren,
   UserX,
 } from 'lucide-react';
 
@@ -269,9 +271,16 @@ export default function DriverCamera() {
   const [evidenceFeed, setEvidenceFeed] = useState<SessionEvidenceItem[]>([]);
   const [resolvedAddress, setResolvedAddress] = useState<string>('');
   const [currentCoords, setCurrentCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [remoteAlarmBanner, setRemoteAlarmBanner] = useState<string | null>(null);
   const resolvedAddressRef = useRef<string>('');
   const currentCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const lastTabBroadcastAtRef = useRef<number>(0);
+  const currentPlateStateRef = useRef<string>(plate);
+  const currentDeviceStateRef = useRef<string>(deviceCode);
+  const remoteSirenAudioRef = useRef<HTMLAudioElement | null>(null);
+  const remoteAlarmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handledAlarmIdsRef = useRef<Set<string>>(new Set());
+  const lastAlarmPollTsRef = useRef<number>(0);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -315,6 +324,67 @@ export default function DriverCamera() {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const lastFallbackBeepAtRef = useRef<number>(0);
 
+  const silenceRemoteCabinAudio = () => {
+    if (remoteAlarmTimerRef.current) {
+      clearTimeout(remoteAlarmTimerRef.current);
+      remoteAlarmTimerRef.current = null;
+    }
+    const remoteAudio = remoteSirenAudioRef.current;
+    if (remoteAudio) {
+      try {
+        remoteAudio.pause();
+        remoteAudio.currentTime = 0;
+        remoteAudio.loop = false;
+      } catch {
+        // Bỏ qua lỗi dừng còi từ xa
+      }
+    }
+  };
+
+  const stopRemoteCabinSiren = () => {
+    silenceRemoteCabinAudio();
+    setRemoteAlarmBanner(null);
+  };
+
+  const triggerRemoteCabinSiren = (alarmId: string, durationMs = 5000, targetPlate?: string) => {
+    if (alarmId && handledAlarmIdsRef.current.has(alarmId)) {
+      return;
+    }
+    if (alarmId) {
+      handledAlarmIdsRef.current.add(alarmId);
+      if (handledAlarmIdsRef.current.size > 50) {
+        const first = handledAlarmIdsRef.current.values().next().value;
+        if (first) handledAlarmIdsRef.current.delete(first);
+      }
+    }
+
+    stopRemoteCabinSiren();
+    const safeDuration = Math.max(2000, Math.min(15000, durationMs));
+    const displayPlate = targetPlate || currentPlateStateRef.current || activePlateRef.current;
+    setRemoteAlarmBanner(
+      `Cảnh báo khẩn cấp từ Trung tâm điều hành${displayPlate ? ` (${displayPlate})` : ''} — Đang phát còi cabin!`
+    );
+    triggerMobileHapticAlert('EMERGENCY', lastVibrateAtRef);
+
+    if (soundEnabledRef.current) {
+      if (!remoteSirenAudioRef.current) {
+        const audio = new Audio('/sounds/am_thanh_canh_bao.wav');
+        audio.preload = 'auto';
+        remoteSirenAudioRef.current = audio;
+      }
+      const remoteAudio = remoteSirenAudioRef.current;
+      remoteAudio.loop = true;
+      remoteAudio.currentTime = 0;
+      void remoteAudio.play().catch(() => {
+        playFallbackBeep(true);
+      });
+    }
+
+    remoteAlarmTimerRef.current = setTimeout(() => {
+      stopRemoteCabinSiren();
+    }, safeDuration);
+  };
+
   const stopAllAudio = () => {
     activeSoundTypeRef.current = 'NONE';
     const elements = [sirenAudioRef.current, drowsyVoiceRef.current, faceMissingAudioRef.current];
@@ -346,6 +416,11 @@ export default function DriverCamera() {
       a.preload = 'auto';
       faceMissingAudioRef.current = a;
     }
+    if (!remoteSirenAudioRef.current) {
+      const a = new Audio('/sounds/am_thanh_canh_bao.wav');
+      a.preload = 'auto';
+      remoteSirenAudioRef.current = a;
+    }
   };
 
   const unlockAudioOnUserGesture = () => {
@@ -362,7 +437,12 @@ export default function DriverCamera() {
           void audioCtxRef.current.resume();
         }
       }
-      const elements = [sirenAudioRef.current, drowsyVoiceRef.current, faceMissingAudioRef.current];
+      const elements = [
+        sirenAudioRef.current,
+        drowsyVoiceRef.current,
+        faceMissingAudioRef.current,
+        remoteSirenAudioRef.current,
+      ];
       for (const el of elements) {
         if (!el) continue;
         el.muted = true;
@@ -509,8 +589,58 @@ export default function DriverCamera() {
     soundEnabledRef.current = soundEnabled;
     if (!soundEnabled) {
       stopAllAudio();
+      silenceRemoteCabinAudio();
     }
   }, [soundEnabled]);
+
+  useEffect(() => {
+    currentPlateStateRef.current = plate;
+    currentDeviceStateRef.current = deviceCode;
+  }, [plate, deviceCode]);
+
+  // Kiểm tra định kỳ lệnh phát còi cabin khẩn cấp từ Backend (/api/ai/cabin-alarm) để hoạt động xuyên thiết bị
+  useEffect(() => {
+    if (!hasRealTenantToken()) return;
+    if (lastAlarmPollTsRef.current === 0) {
+      lastAlarmPollTsRef.current = Date.now();
+    }
+    let mounted = true;
+
+    const pollTimer = setInterval(() => {
+      const targetPlate = (activePlateRef.current || currentPlateStateRef.current || '').trim().toUpperCase();
+      const targetDevice = (activeDeviceRef.current || currentDeviceStateRef.current || '').trim().toUpperCase();
+      if (!targetPlate && !targetDevice) return;
+
+      void trackingService
+        .pollCabinAlarm({
+          plate: targetPlate || undefined,
+          deviceCode: targetDevice || undefined,
+          after: lastAlarmPollTsRef.current,
+        })
+        .then((res) => {
+          if (!mounted) return;
+          const payload = res?.data || res;
+          const alarm = payload?.alarm as
+            | { alarmId?: string; durationMs?: number; triggeredAt?: number; vehiclePlate?: string }
+            | null
+            | undefined;
+          if (payload?.active && alarm?.alarmId) {
+            if (typeof alarm.triggeredAt === 'number' && alarm.triggeredAt > lastAlarmPollTsRef.current) {
+              lastAlarmPollTsRef.current = alarm.triggeredAt;
+            }
+            triggerRemoteCabinSiren(alarm.alarmId, alarm.durationMs || 5000, alarm.vehiclePlate);
+          }
+        })
+        .catch(() => {
+          // Bỏ qua lỗi mạng thoáng qua
+        });
+    }, 1800);
+
+    return () => {
+      mounted = false;
+      clearInterval(pollTimer);
+    };
+  }, []);
 
   useEffect(() => {
     const fpsTimer = setInterval(() => {
@@ -1219,6 +1349,24 @@ export default function DriverCamera() {
         if (isRunningRef.current) {
           stopCamera(true);
         }
+      } else if (msg.type === 'COMMAND_CABIN_ALARM') {
+        const myPlate = (activePlateRef.current || currentPlateStateRef.current || '')
+          .toUpperCase()
+          .replace(/[^A-Z0-9]/g, '');
+        const msgPlate = (msg.plate || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const myDev = (activeDeviceRef.current || currentDeviceStateRef.current || '')
+          .toUpperCase()
+          .replace(/[^A-Z0-9]/g, '');
+        const msgDev = (msg.deviceCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+        const plateMatches = !msgPlate || !myPlate || msgPlate === myPlate;
+        const devMatches = !msgDev || !myDev || msgDev === myDev;
+        if (plateMatches || devMatches) {
+          if (msg.sentAt > lastAlarmPollTsRef.current) {
+            lastAlarmPollTsRef.current = msg.sentAt;
+          }
+          triggerRemoteCabinSiren(msg.alarmId, msg.durationMs || 5000, msg.plate);
+        }
       } else if (msg.type === 'COMMAND_PING_CAMERA') {
         if (isRunningRef.current && sessionIdRef.current) {
           broadcastCameraSync({
@@ -1244,6 +1392,7 @@ export default function DriverCamera() {
       unsubscribe();
       window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('pagehide', handleBeforeUnload);
+      stopRemoteCabinSiren();
       stopCamera(true);
     };
   }, []);
@@ -1419,6 +1568,22 @@ export default function DriverCamera() {
             </span>
           </button>
         </div>
+
+        {remoteAlarmBanner && (
+          <div className="px-4 py-3 rounded-xl bg-rose-600 text-white text-xs font-semibold flex items-center justify-between gap-3 shadow-md animate-pulse">
+            <div className="flex items-center gap-2 min-w-0">
+              <Siren className="w-4 h-4 shrink-0" />
+              <span className="truncate">{remoteAlarmBanner}</span>
+            </div>
+            <button
+              type="button"
+              onClick={stopRemoteCabinSiren}
+              className="px-2.5 py-1 rounded-md bg-white/20 hover:bg-white/30 text-white text-[11px] font-semibold cursor-pointer shrink-0"
+            >
+              Tắt còi
+            </button>
+          </div>
+        )}
 
         {reconnectingMsg && (
           <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-center gap-2">
