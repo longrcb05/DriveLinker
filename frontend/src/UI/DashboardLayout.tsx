@@ -3,12 +3,12 @@
  * @description Layout chính của toàn bộ hệ thống sau khi người dùng đăng nhập.
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, Truck, Map as MapIcon,
   BarChart3, Settings, Handshake, LogOut, Settings2, RefreshCw, XCircle,
-  ClipboardCheck, Globe, Building2, ChevronDown, Check
+  ClipboardCheck, Globe, Building2, ChevronDown, Check, Menu, X
 } from 'lucide-react';
 import { useLanguage } from '../context/languageStore';
 import { recordAdminAction } from '../render/admin/adminAudit';
@@ -30,6 +30,96 @@ export default function DashboardLayout() {
   const [isSwitchingTenant, setIsSwitchingTenant] = useState(false);
   const isAdminImpersonating = isActiveImpersonationSession(userRole);
   const [syncState, setSyncState] = useState<'IDLE' | 'STAGED' | 'SYNCING'>('IDLE');
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  const mobileDrawerRef = useRef<HTMLDialogElement | null>(null);
+  const mobileScrollerRef = useRef<HTMLDivElement | null>(null);
+  const mobileSheetRef = useRef<HTMLElement | null>(null);
+
+  const openMobileDrawer = useCallback(async () => {
+    const drawer = mobileDrawerRef.current;
+    const scroller = mobileScrollerRef.current;
+    if (!drawer || !scroller) return;
+    if (!drawer.open) {
+      drawer.showModal();
+    }
+    if (!CSS.supports('scroll-initial-target', 'nearest')) {
+      scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'instant' });
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      );
+    }
+    scroller.scrollTo({ left: 0, behavior: 'auto' });
+  }, []);
+
+  const closeMobileDrawer = useCallback(() => {
+    const scroller = mobileScrollerRef.current;
+    const drawer = mobileDrawerRef.current;
+    if (!drawer || !drawer.open) return;
+    if (scroller) {
+      scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'auto' });
+    } else {
+      drawer.close();
+      setIsMobileMenuOpen(false);
+    }
+  }, []);
+
+  // Đồng bộ trạng thái mở/đóng drawer bằng IntersectionObserver + fallback backdrop cho trình duyệt chưa hỗ trợ scroll-driven animation
+  useEffect(() => {
+    const drawer = mobileDrawerRef.current;
+    const scroller = mobileScrollerRef.current;
+    const sheet = mobileSheetRef.current;
+    if (!drawer || !scroller || !sheet) return;
+
+    const visibleThreshold = 1 / Math.max(320, window.innerWidth);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1];
+        if (!entry) return;
+        if (entry.intersectionRatio < visibleThreshold && drawer.open) {
+          drawer.close();
+          setIsMobileMenuOpen(false);
+        } else if (entry.intersectionRatio >= 0.99 && drawer.open) {
+          setIsMobileMenuOpen(true);
+        }
+      },
+      { root: drawer, threshold: [visibleThreshold, 0.99] }
+    );
+    observer.observe(sheet);
+
+    const handleCancel = (e: Event) => {
+      if (e.cancelable) {
+        e.preventDefault();
+        closeMobileDrawer();
+      }
+    };
+    const handleBackdropClick = (e: MouseEvent) => {
+      if (e.target instanceof Node && !sheet.contains(e.target)) {
+        closeMobileDrawer();
+      }
+    };
+    const supportsScrollTimeline = CSS.supports('animation-timeline: scroll()');
+    const handleScrollFallback = () => {
+      if (sheet.offsetWidth <= 0) return;
+      const ratio = Math.max(0, Math.min(1, 1 - scroller.scrollLeft / sheet.offsetWidth));
+      drawer.style.setProperty('--drawer-backdrop', String(ratio));
+    };
+
+    drawer.addEventListener('cancel', handleCancel);
+    drawer.addEventListener('click', handleBackdropClick);
+    if (!supportsScrollTimeline) {
+      scroller.addEventListener('scroll', handleScrollFallback, { passive: true });
+    }
+
+    return () => {
+      observer.disconnect();
+      drawer.removeEventListener('cancel', handleCancel);
+      drawer.removeEventListener('click', handleBackdropClick);
+      if (!supportsScrollTimeline) {
+        scroller.removeEventListener('scroll', handleScrollFallback);
+      }
+    };
+  }, [closeMobileDrawer]);
 
   /**
    * Truy xuất danh sách các doanh nghiệp mà tài khoản hiện tại được cấp quyền từ Backend (`accessibleTenants`).
@@ -195,7 +285,7 @@ export default function DashboardLayout() {
   };
 
   return (
-    <div className="flex h-screen bg-[#F1F5F9] font-sans overflow-hidden relative print:bg-white print:h-auto print:overflow-visible">
+    <div className="flex h-dvh bg-[#F1F5F9] font-sans overflow-hidden relative print:bg-white print:h-auto print:overflow-visible">
       <style>{`
         @media print {
           aside, header, .core-toolbar, .no-print { display: none !important; }
@@ -203,7 +293,91 @@ export default function DashboardLayout() {
         }
       `}</style>
 
-      <aside className="w-[260px] bg-[#0F172A] text-slate-300 flex flex-col justify-between shrink-0 z-50">
+      {/* Mobile Navigation Drawer (< 1024px) dùng top-layer <dialog> + CSS scroll-snap vuốt đóng tự nhiên */}
+      <dialog
+        ref={mobileDrawerRef}
+        id="mobile-nav-drawer"
+        className="MobileDrawer lg:hidden"
+        aria-label="Menu điều hướng DriveLinker"
+      >
+        <div ref={mobileScrollerRef} className="MobileDrawer-scroller">
+          <nav ref={mobileSheetRef} className="MobileDrawer-sheet justify-between">
+            <div>
+              <div className="h-16 flex items-center justify-between px-5 border-b border-slate-800">
+                <div
+                  className="flex items-center gap-2.5 cursor-pointer"
+                  onClick={() => {
+                    closeMobileDrawer();
+                    navigate('/overview');
+                  }}
+                >
+                  <div className="w-9 h-9 bg-gradient-to-tr from-[#0284C7] to-[#0EA5E9] rounded-xl flex items-center justify-center shadow-md shadow-sky-500/20">
+                    <Truck className="w-5 h-5 text-white" />
+                  </div>
+                  <div>
+                    <div className="text-white font-bold text-base leading-tight tracking-wide">DriveLinker</div>
+                    <div className="text-[9px] text-slate-400 font-semibold tracking-widest uppercase">
+                      Drive Safe - Arrive Alive
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  autoFocus
+                  onClick={closeMobileDrawer}
+                  aria-label="Đóng menu"
+                  className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="py-4 px-3 space-y-1">
+                {filteredMenu.map((item) => {
+                  const Icon = item.icon;
+                  const isCurrent =
+                    (item.path === '/overview' && location.pathname === '/overview') ||
+                    location.pathname === item.path;
+                  return (
+                    <NavLink
+                      key={item.id}
+                      to={item.path}
+                      onClick={closeMobileDrawer}
+                      className={({ isActive }) => {
+                        const active = isActive || isCurrent;
+                        return `w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium transition-colors ${
+                          active
+                            ? 'bg-sky-500/20 text-sky-400 font-bold'
+                            : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+                        }`;
+                      }}
+                    >
+                      <Icon className="w-5 h-5 shrink-0" />
+                      <span>{item.label}</span>
+                    </NavLink>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="p-4 border-t border-slate-800/80 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+              <button
+                type="button"
+                onClick={() => {
+                  closeMobileDrawer();
+                  void handleLogout();
+                }}
+                className="w-full flex items-center gap-3 px-4 py-3 text-slate-300 hover:text-rose-400 hover:bg-rose-500/10 rounded-xl transition-colors font-medium text-sm cursor-pointer"
+              >
+                {isAdminImpersonating ? <XCircle className="w-5 h-5" /> : <LogOut className="w-5 h-5" />}
+                <span>{isAdminImpersonating ? 'Thoát chế độ Admin' : t('auth.logout')}</span>
+              </button>
+            </div>
+          </nav>
+        </div>
+      </dialog>
+
+      <aside className="hidden lg:flex w-[260px] bg-[#0F172A] text-slate-300 flex-col justify-between shrink-0 z-50">
         <div className="flex-1 overflow-auto overflow-x-hidden">
           <div className="h-16 flex items-center px-6 border-b border-slate-800 shrink-0">
             <div className="flex items-center gap-3 group cursor-pointer" onClick={() => navigate('/overview')}>
@@ -305,9 +479,32 @@ export default function DashboardLayout() {
         </div>
       </aside>
 
-      <main className="flex-1 flex flex-col h-screen overflow-hidden relative">
-        <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-end px-6 shrink-0 z-40 shadow-sm">
-          <div className="flex items-center gap-4">
+      <main className="flex-1 flex flex-col h-dvh min-w-0 overflow-hidden relative">
+        <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between lg:justify-end px-3 sm:px-6 shrink-0 z-40 shadow-sm">
+          {/* Nút mở Menu Mobile + Logo gọn trên điện thoại (< 1024px) */}
+          <div className="flex lg:hidden items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => void openMobileDrawer()}
+              aria-label="Mở menu điều hướng"
+              aria-expanded={isMobileMenuOpen}
+              aria-controls="mobile-nav-drawer"
+              className="p-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 cursor-pointer shrink-0"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div
+              className="flex items-center gap-2 cursor-pointer min-w-0"
+              onClick={() => navigate('/overview')}
+            >
+              <div className="w-8 h-8 bg-gradient-to-tr from-[#0284C7] to-[#0EA5E9] rounded-lg flex items-center justify-center shrink-0">
+                <Truck className="w-4 h-4 text-white" />
+              </div>
+              <span className="font-bold text-sm text-slate-900 truncate">DriveLinker</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 sm:gap-4 shrink-0">
             {/* Bộ chuyển đổi Doanh nghiệp Đa chi nhánh (Multi-Tenant Company Switcher) */}
             {accessibleTenants.length > 1 && !isAdminImpersonating && (
               <div className="relative">
@@ -371,7 +568,7 @@ export default function DashboardLayout() {
               <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs ${isAdminImpersonating ? 'bg-rose-100 text-rose-600 border border-rose-200' : 'bg-sky-100 text-sky-600 border border-sky-200'}`}>
                 {isAdminImpersonating ? 'A' : 'U'}
               </div>
-              <div>
+              <div className="hidden sm:block">
                 <p className="text-xs font-bold text-slate-700 leading-none">{t('common.account')}</p>
                 <p className="text-[10px] text-slate-500 mt-1 font-medium tracking-wide">
                   {tenantName} •

@@ -3,6 +3,18 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import axiosClient, { hasRealTenantToken } from '../api/axiosClient';
 import { getErrorMessage } from '../utils/errorUtils';
 import {
+  MobileAdaptiveController,
+  acquireScreenWakeLock,
+  computeAspectPreservingCrop,
+  computeReconnectDelayMs,
+  detectMobileEnvironment,
+  openAdaptiveCameraStream,
+  releaseScreenWakeLock,
+  scaleFaceBoxToDisplay,
+  triggerMobileHapticAlert,
+  type WakeLockSentinelLike,
+} from '../utils/mobileCameraEngine';
+import {
   ArrowLeft,
   Truck,
   Video,
@@ -13,6 +25,7 @@ import {
   ShieldCheck,
   Flame,
   RotateCcw,
+  RefreshCw,
   UserX,
 } from 'lucide-react';
 
@@ -76,10 +89,11 @@ interface TenantVehicleOption {
   deviceCode: string;
 }
 
-const FRAME_WIDTH = 640;
-const FRAME_HEIGHT = 480;
-const SEND_INTERVAL_MS = 100;
+const DISPLAY_WIDTH = 640;
+const DISPLAY_HEIGHT = 480;
 const FACE_MISSING_REPEAT_MS = 4500;
+const STALLED_FRAME_TIMEOUT_MS = 6000;
+const MAX_WS_RECONNECT_ATTEMPTS = 5;
 
 function resolveWsEndpoint(plate: string, deviceCode: string, sessionId: string): string {
   const rawWs = (import.meta.env.VITE_AI_WS_URL || '').trim();
@@ -188,7 +202,7 @@ function drawSmartFaceBox(
   const padX = 8;
   const badgeW = Math.ceil(metrics.width) + padX * 2;
   const badgeH = 24;
-  const badgeX = Math.max(4, Math.min(x, FRAME_WIDTH - badgeW - 4));
+  const badgeX = Math.max(4, Math.min(x, DISPLAY_WIDTH - badgeW - 4));
   const badgeY = y - badgeH - 2 >= 4 ? y - badgeH - 2 : y + 4;
 
   ctx.fillStyle = 'rgba(10, 14, 24, 0.85)';
@@ -211,9 +225,12 @@ export default function DriverCamera() {
   const [vehicleOptions, setVehicleOptions] = useState<TenantVehicleOption[]>([]);
   const [isLoadingFleet, setIsLoadingFleet] = useState<boolean>(() => hasRealTenantToken());
 
+  const [mobileEnv] = useState(() => detectMobileEnvironment());
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [isRunning, setIsRunning] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
+  const [reconnectingMsg, setReconnectingMsg] = useState<string | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<CloudAiFrameResult | null>(null);
@@ -224,21 +241,36 @@ export default function DriverCamera() {
   const captureCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const frameLoopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectAttemptRef = useRef(0);
+  const sessionIdRef = useRef<string>('');
+  const activePlateRef = useRef<string>('');
+  const activeDeviceRef = useRef<string>('');
+  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
+  const adaptiveCtrlRef = useRef<MobileAdaptiveController>(new MobileAdaptiveController(mobileEnv));
+  const lastSentDimsRef = useRef<{ width: number; height: number }>({
+    width: DISPLAY_WIDTH,
+    height: DISPLAY_HEIGHT,
+  });
+  const frameSentAtRef = useRef<number>(0);
+
   const geoWatchIdRef = useRef<number | null>(null);
   const lastGpsPushAtRef = useRef<number>(0);
   const awaitingReplyRef = useRef(false);
   const manualStopRef = useRef(false);
+  const isRunningRef = useRef(false);
   const soundEnabledRef = useRef(soundEnabled);
   const frameCounterRef = useRef(0);
   const latestFpsRef = useRef(0);
 
-  // 3 file âm thanh cảnh báo thật đồng bộ với bản localhost
+  // 3 file âm thanh cảnh báo thật + phản hồi rung Haptic cho Mobile
   const sirenAudioRef = useRef<HTMLAudioElement | null>(null);
   const drowsyVoiceRef = useRef<HTMLAudioElement | null>(null);
   const faceMissingAudioRef = useRef<HTMLAudioElement | null>(null);
   const activeSoundTypeRef = useRef<CloudSoundType>('NONE');
   const lastFaceMissingPlayAtRef = useRef<number>(0);
+  const lastVibrateAtRef = useRef<number>(0);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const lastFallbackBeepAtRef = useRef<number>(0);
 
@@ -342,6 +374,16 @@ export default function DriverCamera() {
   };
 
   const syncAudioStateMachine = (soundType: CloudSoundType) => {
+    if (soundType === 'EMERGENCY') {
+      triggerMobileHapticAlert('EMERGENCY', lastVibrateAtRef);
+    } else if (soundType === 'ORANGE_VOICE' || soundType === 'POST_RED_VOICE') {
+      triggerMobileHapticAlert('ORANGE', lastVibrateAtRef);
+    } else if (soundType === 'FACE_MISSING') {
+      triggerMobileHapticAlert('FACE_MISSING', lastVibrateAtRef);
+    } else if (soundType === 'YAWN') {
+      triggerMobileHapticAlert('YAWN', lastVibrateAtRef);
+    }
+
     if (!soundEnabledRef.current || soundType === 'NONE') {
       if (activeSoundTypeRef.current !== 'NONE') {
         stopAllAudio();
@@ -437,6 +479,19 @@ export default function DriverCamera() {
     return () => clearInterval(fpsTimer);
   }, []);
 
+  // Tự động cấp lại Screen Wake Lock khi tài xế quay lại tab trình duyệt trên điện thoại
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && isRunningRef.current) {
+        void acquireScreenWakeLock().then((sentinel) => {
+          if (sentinel) wakeLockRef.current = sentinel;
+        });
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, []);
+
   // Tải danh sách xe & thiết bị thuộc doanh nghiệp đang đăng nhập
   useEffect(() => {
     if (!hasRealTenantToken()) return;
@@ -495,7 +550,6 @@ export default function DriverCamera() {
             options[0];
           if (matched) {
             setPlate(matched.plate);
-            // Luôn ưu tiên mã thiết bị thật của chính chiếc xe được chọn thay vì giữ mã cũ từ URL
             const resolvedDev = matched.deviceCode || '';
             setDeviceCode(resolvedDev);
             const nextParams = new URLSearchParams();
@@ -514,7 +568,7 @@ export default function DriverCamera() {
     };
   }, [setSearchParams]);
 
-  // Vẽ HUD & khung mặt trên video giống bản localhost
+  // Vẽ HUD & khung mặt trên video (tự động ánh xạ tọa độ từ khung adaptive về 640x480)
   const drawOverlay = (result: CloudAiFrameResult) => {
     const canvas = overlayCanvasRef.current;
     if (!canvas) return;
@@ -639,7 +693,16 @@ export default function DriverCamera() {
     }
 
     if (result.faceBox && result.faceBox.length === 4) {
-      drawSmartFaceBox(ctx, result.faceBox, statusColor, result.boxLabel || result.reason || 'Tỉnh táo');
+      const scaledBox = scaleFaceBoxToDisplay(
+        result.faceBox,
+        lastSentDimsRef.current.width,
+        lastSentDimsRef.current.height,
+        DISPLAY_WIDTH,
+        DISPLAY_HEIGHT
+      );
+      if (scaledBox) {
+        drawSmartFaceBox(ctx, scaledBox, statusColor, result.boxLabel || result.reason || 'Tỉnh táo');
+      }
     }
   };
 
@@ -685,13 +748,32 @@ export default function DriverCamera() {
     }
   };
 
+  const clearFrameLoop = () => {
+    if (frameLoopTimerRef.current) {
+      clearTimeout(frameLoopTimerRef.current);
+      frameLoopTimerRef.current = null;
+    }
+  };
+
+  const clearReconnectTimer = () => {
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+  };
+
   const stopCamera = (isManual = true) => {
     manualStopRef.current = isManual;
+    isRunningRef.current = false;
     stopAllAudio();
     stopGeolocation();
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
+    clearFrameLoop();
+    clearReconnectTimer();
+    reconnectAttemptRef.current = 0;
+
+    if (wakeLockRef.current) {
+      void releaseScreenWakeLock(wakeLockRef.current);
+      wakeLockRef.current = null;
     }
     if (wsRef.current) {
       const oldWs = wsRef.current;
@@ -711,8 +793,181 @@ export default function DriverCamera() {
     }
     awaitingReplyRef.current = false;
     setWsConnected(false);
+    setReconnectingMsg(null);
     setIsConnecting(false);
     setIsRunning(false);
+  };
+
+  /**
+   * Vòng lặp gửi khung hình thích ứng cho Mobile & Desktop:
+   * - Tự đọc kích thước thực tế (Portrait / Landscape) từ videoRef và cắt trung tâm không méo tỷ lệ.
+   * - Tự điều chỉnh độ phân giải & chất lượng JPEG theo EMA RTT thực tế của mạng di động.
+   * - Tự giải phóng khóa nếu gói mạng 4G bị treo quá 6 giây.
+   */
+  const scheduleAdaptiveFrameLoop = () => {
+    clearFrameLoop();
+    const tick = () => {
+      if (!isRunningRef.current) return;
+      const profile = adaptiveCtrlRef.current.getProfile();
+
+      const video = videoRef.current;
+      const ws = wsRef.current;
+      const now = Date.now();
+
+      // Watchdog chống treo mạng 4G nếu server không kịp phản hồi 1 khung
+      if (awaitingReplyRef.current && now - frameSentAtRef.current > STALLED_FRAME_TIMEOUT_MS) {
+        awaitingReplyRef.current = false;
+        adaptiveCtrlRef.current.recordFrameRtt(STALLED_FRAME_TIMEOUT_MS);
+      }
+
+      if (
+        video &&
+        ws &&
+        ws.readyState === WebSocket.OPEN &&
+        video.readyState >= 2 &&
+        video.videoWidth > 0 &&
+        video.videoHeight > 0 &&
+        !awaitingReplyRef.current
+      ) {
+        if (!captureCanvasRef.current) {
+          captureCanvasRef.current = document.createElement('canvas');
+        }
+        const cap = captureCanvasRef.current;
+        if (cap.width !== profile.width || cap.height !== profile.height) {
+          cap.width = profile.width;
+          cap.height = profile.height;
+        }
+        const ctx = cap.getContext('2d');
+        if (ctx) {
+          const crop = computeAspectPreservingCrop(
+            video.videoWidth,
+            video.videoHeight,
+            profile.width,
+            profile.height
+          );
+          ctx.drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, profile.width, profile.height);
+          awaitingReplyRef.current = true;
+          frameSentAtRef.current = now;
+          lastSentDimsRef.current = { width: profile.width, height: profile.height };
+
+          cap.toBlob(
+            (blob) => {
+              if (blob && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+                wsRef.current.send(blob);
+              } else {
+                awaitingReplyRef.current = false;
+              }
+            },
+            'image/jpeg',
+            profile.jpegQuality
+          );
+        }
+      }
+
+      frameLoopTimerRef.current = setTimeout(tick, profile.intervalMs);
+    };
+
+    frameLoopTimerRef.current = setTimeout(tick, adaptiveCtrlRef.current.getProfile().intervalMs);
+  };
+
+  const connectAiWebSocket = () => {
+    if (!isRunningRef.current || manualStopRef.current) return;
+    const wsUrl = resolveWsEndpoint(
+      activePlateRef.current,
+      activeDeviceRef.current,
+      sessionIdRef.current
+    );
+    const ws = new WebSocket(wsUrl);
+    wsRef.current = ws;
+
+    ws.onopen = () => {
+      reconnectAttemptRef.current = 0;
+      awaitingReplyRef.current = false;
+      setIsConnecting(false);
+      setWsConnected(true);
+      setReconnectingMsg(null);
+      setErrorMsg(null);
+      startGeolocation();
+      scheduleAdaptiveFrameLoop();
+    };
+
+    ws.onmessage = (event) => {
+      const rtt = Date.now() - frameSentAtRef.current;
+      awaitingReplyRef.current = false;
+      if (frameSentAtRef.current > 0 && rtt > 0) {
+        adaptiveCtrlRef.current.recordFrameRtt(rtt);
+      }
+
+      try {
+        const data: CloudAiFrameResult & { error?: string } = JSON.parse(event.data);
+        if (data.status === 'error') {
+          setErrorMsg(`Lỗi xử lý khung hình: ${data.error || 'Không rõ nguyên nhân'}`);
+          return;
+        }
+        if (data.status === 'ok') {
+          setErrorMsg(null);
+          frameCounterRef.current += 1;
+          setLastResult(data);
+          drawOverlay(data);
+
+          const soundType: CloudSoundType =
+            data.soundType ||
+            (data.playSound
+              ? data.alertLevel === 'RED'
+                ? 'EMERGENCY'
+                : data.alertLevel === 'ORANGE'
+                  ? 'ORANGE_VOICE'
+                  : data.alertLevel === 'UNKNOWN'
+                    ? 'FACE_MISSING'
+                    : 'GENERAL'
+              : 'NONE');
+          syncAudioStateMachine(soundType);
+
+          if (data.evidenceCaptured) {
+            const captured = data.evidenceCaptured;
+            const capturedAt = formatDateTimeVN(data.timestamp);
+            setEvidenceFeed((prev) => [{ ...captured, capturedAt }, ...prev].slice(0, 6));
+          }
+        }
+      } catch {
+        // Bỏ qua gói không phải JSON
+      }
+    };
+
+    ws.onerror = () => {
+      // Lỗi sẽ đi qua ws.onclose để kích hoạt tự động kết nối lại trên mạng di động
+    };
+
+    ws.onclose = (ev) => {
+      if (wsRef.current !== ws) return;
+      wsRef.current = null;
+      clearFrameLoop();
+      awaitingReplyRef.current = false;
+      setWsConnected(false);
+
+      if (manualStopRef.current || !isRunningRef.current) {
+        return;
+      }
+
+      // Tự động kết nối lại theo Exponential Backoff khi sóng 4G/Wi-Fi chập chờn
+      const attempt = reconnectAttemptRef.current;
+      if (attempt < MAX_WS_RECONNECT_ATTEMPTS) {
+        reconnectAttemptRef.current = attempt + 1;
+        const delayMs = computeReconnectDelayMs(attempt);
+        setReconnectingMsg(
+          `Mạng chập chờn, đang tự kết nối lại (${attempt + 1}/${MAX_WS_RECONNECT_ATTEMPTS})...`
+        );
+        clearReconnectTimer();
+        reconnectTimerRef.current = setTimeout(() => {
+          connectAiWebSocket();
+        }, delayMs);
+      } else {
+        stopCamera(false);
+        setErrorMsg(
+          `Kết nối bị ngắt (mã ${ev.code}${ev.reason ? `: ${ev.reason}` : ''}) sau ${MAX_WS_RECONNECT_ATTEMPTS} lần thử lại. Vui lòng bấm Bật camera.`
+        );
+      }
+    };
   };
 
   const handleResetSession = () => {
@@ -728,7 +983,7 @@ export default function DriverCamera() {
     navigate('/tracking');
   };
 
-  const startCamera = async () => {
+  const startCamera = async (overrideFacing?: 'user' | 'environment') => {
     const cleanPlate = plate.trim().toUpperCase();
     const cleanDeviceCode = deviceCode.trim().toUpperCase();
     if (!cleanPlate || !cleanDeviceCode) {
@@ -736,130 +991,50 @@ export default function DriverCamera() {
       return;
     }
 
+    const targetFacing = overrideFacing || facingMode;
     unlockAudioOnUserGesture();
     stopCamera(true);
     manualStopRef.current = false;
     setErrorMsg(null);
+    setReconnectingMsg(null);
     setEvidenceFeed([]);
     setIsConnecting(true);
+    adaptiveCtrlRef.current = new MobileAdaptiveController(mobileEnv);
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          width: { ideal: FRAME_WIDTH },
-          height: { ideal: FRAME_HEIGHT },
-          facingMode: 'user',
-        },
-        audio: false,
-      });
+      const initialProfile = adaptiveCtrlRef.current.getProfile();
+      const stream = await openAdaptiveCameraStream(targetFacing, initialProfile);
       streamRef.current = stream;
+      isRunningRef.current = true;
       setIsRunning(true);
+
+      // Giữ sáng màn hình điện thoại khi giám sát trên xe
+      void acquireScreenWakeLock().then((sentinel) => {
+        if (sentinel) wakeLockRef.current = sentinel;
+      });
 
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
 
-      const sessionId = `cabin-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const wsUrl = resolveWsEndpoint(cleanPlate, cleanDeviceCode, sessionId);
-      const ws = new WebSocket(wsUrl);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        setIsConnecting(false);
-        setWsConnected(true);
-        startGeolocation();
-
-        if (!captureCanvasRef.current) {
-          const c = document.createElement('canvas');
-          c.width = FRAME_WIDTH;
-          c.height = FRAME_HEIGHT;
-          captureCanvasRef.current = c;
-        }
-
-        timerRef.current = setInterval(() => {
-          const video = videoRef.current;
-          const cap = captureCanvasRef.current;
-          if (!video || !cap || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-          if (video.readyState < 2 || awaitingReplyRef.current) return;
-
-          const ctx = cap.getContext('2d');
-          if (!ctx) return;
-          ctx.drawImage(video, 0, 0, FRAME_WIDTH, FRAME_HEIGHT);
-          awaitingReplyRef.current = true;
-
-          cap.toBlob(
-            (blob) => {
-              if (blob && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-                wsRef.current.send(blob);
-              } else {
-                awaitingReplyRef.current = false;
-              }
-            },
-            'image/jpeg',
-            0.78
-          );
-        }, SEND_INTERVAL_MS);
-      };
-
-      ws.onmessage = (event) => {
-        awaitingReplyRef.current = false;
-        try {
-          const data: CloudAiFrameResult & { error?: string } = JSON.parse(event.data);
-          if (data.status === 'error') {
-            setErrorMsg(`Lỗi xử lý khung hình: ${data.error || 'Không rõ nguyên nhân'}`);
-            return;
-          }
-          if (data.status === 'ok') {
-            setErrorMsg(null);
-            frameCounterRef.current += 1;
-            setLastResult(data);
-            drawOverlay(data);
-
-            const soundType: CloudSoundType =
-              data.soundType ||
-              (data.playSound
-                ? data.alertLevel === 'RED'
-                  ? 'EMERGENCY'
-                  : data.alertLevel === 'ORANGE'
-                    ? 'ORANGE_VOICE'
-                    : data.alertLevel === 'UNKNOWN'
-                      ? 'FACE_MISSING'
-                      : 'GENERAL'
-                : 'NONE');
-            syncAudioStateMachine(soundType);
-
-            if (data.evidenceCaptured) {
-              const captured = data.evidenceCaptured;
-              const capturedAt = formatDateTimeVN(data.timestamp);
-              setEvidenceFeed((prev) => [{ ...captured, capturedAt }, ...prev].slice(0, 6));
-            }
-          }
-        } catch {
-          // Bỏ qua gói không phải JSON
-        }
-      };
-
-      ws.onerror = () => {
-        setErrorMsg('Không kết nối được máy chủ nhận diện. Vui lòng thử lại sau ít phút.');
-        stopCamera(false);
-      };
-
-      ws.onclose = (ev) => {
-        if (wsRef.current === ws) {
-          wsRef.current = null;
-          const wasManual = manualStopRef.current;
-          stopCamera(false);
-          if (!wasManual) {
-            setErrorMsg(
-              `Kết nối bị ngắt đột ngột (mã ${ev.code}${ev.reason ? `: ${ev.reason}` : ''}). Vui lòng bấm Bật camera để thử lại.`
-            );
-          }
-        }
-      };
+      sessionIdRef.current = `cabin-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      activePlateRef.current = cleanPlate;
+      activeDeviceRef.current = cleanDeviceCode;
+      connectAiWebSocket();
     } catch (err: unknown) {
       stopCamera(false);
-      setErrorMsg(getErrorMessage(err, 'Không thể mở webcam. Hãy cấp quyền camera cho trình duyệt.'));
+      setErrorMsg(
+        getErrorMessage(err, 'Không thể mở camera. Hãy cấp quyền camera cho trình duyệt (và dùng HTTPS trên điện thoại).')
+      );
+    }
+  };
+
+  const handleSwitchMobileCamera = () => {
+    const nextFacing = facingMode === 'user' ? 'environment' : 'user';
+    setFacingMode(nextFacing);
+    if (isRunning) {
+      void startCamera(nextFacing);
     }
   };
 
@@ -889,12 +1064,12 @@ export default function DriverCamera() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans">
+    <div className="min-h-dvh bg-slate-50 text-slate-900 flex flex-col font-sans pb-[env(safe-area-inset-bottom)]">
       {/* Header đồng bộ logo hệ thống bên trái + nút Quay lại & Âm thanh gọn gàng bên phải */}
-      <header className="bg-white border-b border-slate-200 px-4 sm:px-6 h-16 flex items-center">
-        <div className="max-w-6xl w-full mx-auto flex items-center justify-between gap-4">
+      <header className="bg-white border-b border-slate-200 px-3 sm:px-6 h-16 flex items-center sticky top-0 z-30">
+        <div className="max-w-6xl w-full mx-auto flex items-center justify-between gap-2 sm:gap-4">
           <div
-            className="flex items-center gap-3 group cursor-pointer min-w-0"
+            className="flex items-center gap-2.5 sm:gap-3 group cursor-pointer min-w-0"
             onClick={handleReturnTracking}
             title="Quay về Theo dõi & AI"
           >
@@ -902,21 +1077,21 @@ export default function DriverCamera() {
               <Truck className="w-5 h-5 text-white" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-slate-900 font-bold text-base sm:text-lg leading-tight tracking-wide truncate">
+              <h1 className="text-slate-900 font-bold text-sm sm:text-lg leading-tight tracking-wide truncate">
                 DriveLinker AI - Giả lập
               </h1>
-              <p className="text-[10px] text-slate-500 font-semibold tracking-widest uppercase truncate">
+              <p className="text-[9px] sm:text-[10px] text-slate-500 font-semibold tracking-widest uppercase truncate">
                 Drive Safe - Arrive Alive
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {wsConnected && (
               <button
                 type="button"
                 onClick={handleResetSession}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium cursor-pointer transition-colors"
                 title="Đặt lại bộ đếm phiên hiện tại"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -927,7 +1102,7 @@ export default function DriverCamera() {
             <button
               type="button"
               onClick={() => setSoundEnabled((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
                 soundEnabled
                   ? 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
                   : 'border-slate-200 bg-slate-100 text-slate-400'
@@ -947,28 +1122,29 @@ export default function DriverCamera() {
             <button
               type="button"
               onClick={handleReturnTracking}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-900 hover:border-slate-900 hover:text-white text-slate-800 text-xs font-semibold cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-900 hover:border-slate-900 hover:text-white text-slate-800 text-xs font-semibold cursor-pointer transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Quay lại Theo dõi &amp; AI</span>
+              <span className="hidden sm:inline">Quay lại Theo dõi &amp; AI</span>
+              <span className="sm:hidden">Quay lại</span>
             </button>
           </div>
         </div>
       </header>
 
       {/* Nội dung chính */}
-      <main className="flex-1 max-w-6xl w-full mx-auto p-4 sm:p-6 flex flex-col gap-4">
-        {/* Thanh chọn xe & nút Bật / Tắt camera */}
-        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
+      <main className="flex-1 max-w-6xl w-full mx-auto p-3 sm:p-6 flex flex-col gap-3.5 sm:gap-4">
+        {/* Thanh chọn xe & nút Bật / Tắt camera (tối ưu vuốt chạm trên mobile) */}
+        <div className="bg-white border border-slate-200 rounded-xl p-3 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3 w-full sm:w-auto">
             {vehicleOptions.length > 0 ? (
-              <label className="flex items-center gap-2 text-xs text-slate-600">
-                <span className="font-medium">Xe giám sát:</span>
+              <label className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 text-xs text-slate-600 w-full sm:w-auto">
+                <span className="font-medium shrink-0">Xe giám sát:</span>
                 <select
                   value={plate}
                   onChange={(e) => handleSelectVehicle(e.target.value)}
                   disabled={isRunning}
-                  className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-900 text-xs font-medium focus:border-blue-500 outline-none disabled:bg-slate-100 disabled:text-slate-500"
+                  className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-white border border-slate-300 text-slate-900 text-xs font-medium focus:border-blue-500 outline-none disabled:bg-slate-100 disabled:text-slate-500"
                 >
                   <option value="">-- Chọn xe --</option>
                   {vehicleOptions.map((opt) => (
@@ -981,21 +1157,21 @@ export default function DriverCamera() {
                 </select>
               </label>
             ) : (
-              <label className="flex items-center gap-2 text-xs text-slate-600">
-                <span className="font-medium">Biển số xe:</span>
+              <label className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 text-xs text-slate-600 w-full sm:w-auto">
+                <span className="font-medium shrink-0">Biển số xe:</span>
                 <input
                   type="text"
                   value={plate}
                   onChange={(e) => setPlate(e.target.value.toUpperCase())}
                   disabled={isRunning || isLoadingFleet}
                   placeholder="Nhập biển số"
-                  className="w-36 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-900 font-mono text-xs font-semibold focus:border-blue-500 outline-none disabled:bg-slate-100"
+                  className="w-full sm:w-36 px-3 py-2 sm:py-1.5 rounded-lg bg-white border border-slate-300 text-slate-900 font-mono text-xs font-semibold focus:border-blue-500 outline-none disabled:bg-slate-100"
                 />
               </label>
             )}
 
-            <label className="flex items-center gap-2 text-xs text-slate-600">
-              <span className="font-medium">Mã thiết bị:</span>
+            <label className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 text-xs text-slate-600 w-full sm:w-auto">
+              <span className="font-medium shrink-0">Mã thiết bị:</span>
               <input
                 type="text"
                 value={deviceCode}
@@ -1008,7 +1184,7 @@ export default function DriverCamera() {
                     ? 'Tự động khớp theo thiết bị đang gán cho xe giám sát'
                     : 'Nhập mã thiết bị cho xe này'
                 }
-                className={`w-32 px-3 py-1.5 rounded-lg border text-slate-900 font-mono text-xs font-semibold outline-none ${
+                className={`w-full sm:w-32 px-3 py-2 sm:py-1.5 rounded-lg border text-slate-900 font-mono text-xs font-semibold outline-none ${
                   isDeviceLockedToVehicle
                     ? 'bg-slate-50 border-slate-200 text-slate-700 cursor-default'
                     : 'bg-white border-slate-300 focus:border-blue-500 disabled:bg-slate-100'
@@ -1027,7 +1203,7 @@ export default function DriverCamera() {
               }
             }}
             disabled={isConnecting}
-            className={`px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-60 ${
+            className={`w-full sm:w-auto justify-center px-4 py-2.5 sm:py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-60 ${
               isRunning
                 ? 'bg-red-600 hover:bg-red-700 text-white'
                 : 'bg-blue-600 hover:bg-blue-700 text-white'
@@ -1040,6 +1216,13 @@ export default function DriverCamera() {
           </button>
         </div>
 
+        {reconnectingMsg && (
+          <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{reconnectingMsg}</span>
+          </div>
+        )}
+
         {errorMsg && (
           <div className="px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -1047,21 +1230,35 @@ export default function DriverCamera() {
           </div>
         )}
 
-        {/* Khung Camera + Thông số đơn giản, dễ nhìn */}
+        {/* Khung Camera + Thông số đơn giản, tối ưu cả Laptop & Mobile */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           <div className="lg:col-span-8 relative rounded-xl overflow-hidden bg-slate-950 border border-slate-200 aspect-[4/3] w-full flex items-center justify-center">
             <video
               ref={videoRef}
+              autoPlay
               muted
               playsInline
-              className={`w-full h-full object-contain ${isRunning ? 'block' : 'hidden'}`}
+              className={`w-full h-full object-cover object-center ${isRunning ? 'block' : 'hidden'}`}
             />
             <canvas
               ref={overlayCanvasRef}
-              width={FRAME_WIDTH}
-              height={FRAME_HEIGHT}
-              className={`absolute inset-0 w-full h-full object-contain pointer-events-none ${isRunning ? 'block' : 'hidden'}`}
+              width={DISPLAY_WIDTH}
+              height={DISPLAY_HEIGHT}
+              className={`absolute inset-0 w-full h-full object-fill pointer-events-none ${isRunning ? 'block' : 'hidden'}`}
             />
+
+            {/* Nút chuyển camera trước/sau chỉ hiển thị trên thiết bị di động khi đang chạy */}
+            {mobileEnv.isMobile && isRunning && (
+              <button
+                type="button"
+                onClick={handleSwitchMobileCamera}
+                className="absolute bottom-3 right-3 px-2.5 py-2 rounded-lg bg-slate-900/80 hover:bg-slate-900 text-white text-xs font-medium inline-flex items-center gap-1.5 backdrop-blur-xs border border-white/15 cursor-pointer"
+                title="Đổi camera trước / sau"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{facingMode === 'user' ? 'Cam sau' : 'Cam trước'}</span>
+              </button>
+            )}
 
             {!isRunning && (
               <div className="text-center p-6 space-y-2 max-w-xs">
