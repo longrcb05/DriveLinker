@@ -77,6 +77,8 @@ interface StoredContractRecord {
   tenantId?: string;
   partnerName?: string;
   partnerPhone?: string;
+  driverName?: string;
+  driverPhone?: string;
   carPlate?: string;
   type?: string;
   status?: string;
@@ -120,6 +122,8 @@ interface RawBackendContract {
   id: number;
   customerName?: string;
   customerPhone?: string;
+  driverName?: string | null;
+  driverPhone?: string | null;
   licensePlate?: string;
   status?: string;
   recallStatus?: string;
@@ -312,6 +316,8 @@ export default function ContractManagement() {
               tenantId,
               partnerName: bc.customerName || bc.customer?.fullName || cur.partnerName || 'Khách hàng',
               partnerPhone: bc.customerPhone || bc.customer?.phone || cur.partnerPhone || '',
+              driverName: bc.driverName || (bc.vehicle as { driverName?: string } | undefined)?.driverName || '',
+              driverPhone: bc.driverPhone || (bc.vehicle as { driverPhone?: string } | undefined)?.driverPhone || '',
               carPlate: bc.licensePlate || bc.vehicle?.licensePlate || cur.carPlate || '---',
               type: 'E_CONTRACT',
               status: bc.status || 'DRAFT',
@@ -362,9 +368,11 @@ export default function ContractManagement() {
       void loadData();
     };
     window.addEventListener('storage', handleStorageChange);
+    window.addEventListener('dl_vehicles_updated', handleStorageChange);
     return () => {
       window.clearTimeout(initialTimer);
       window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('dl_vehicles_updated', handleStorageChange);
     };
   }, [loadData]);
 
@@ -597,6 +605,8 @@ export default function ContractManagement() {
     return displayData.filter(
       (c) =>
         (c.partnerName || c.partyB?.name || '').toLowerCase().includes(lowerSearch) ||
+        (c.driverName || '').toLowerCase().includes(lowerSearch) ||
+        (c.carPlate || '').toLowerCase().includes(lowerSearch) ||
         c.id?.toLowerCase().includes(lowerSearch)
     );
   }, [activeTab, contracts, drafts, searchTerm]);
@@ -841,6 +851,12 @@ export default function ContractManagement() {
                             <p className="text-[10px] font-mono text-slate-500">
                               {item.partnerPhone || item.partyB?.phone || '---'}
                             </p>
+                            {item.driverName && (
+                              <p className="text-[10px] text-sky-700 font-semibold mt-0.5">
+                                Tài xế xe: {item.driverName}
+                                {item.driverPhone ? ` (${item.driverPhone})` : ''}
+                              </p>
+                            )}
                           </td>
 
                           <td className="p-4">

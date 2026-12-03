@@ -7,6 +7,8 @@ export interface GpsLogRequest {
   latitude: number;
   longitude: number;
   speed?: number;
+  vehiclePlate?: string;
+  movementStatus?: 'MOVING' | 'STOPPED' | 'PARKED';
   recordedAt: string | Date;
 }
 

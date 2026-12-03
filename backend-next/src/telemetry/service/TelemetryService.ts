@@ -42,7 +42,24 @@ export class TelemetryService {
       throw new AppError('Thiết bị không tồn tại hoặc chưa được gán vào doanh nghiệp/xe', 400);
     }
 
-    const vehicle = device.vehicle;
+    // Nếu Camera AI gửi kèm vehiclePlate thuộc cùng doanh nghiệp, cập nhật GPS đúng vào xe đó
+    let vehicle = device.vehicle;
+    const requestedPlate = String(parsed.vehiclePlate || '').trim();
+    if (requestedPlate) {
+      const normalizedReq = requestedPlate.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const normalizedDev = vehicle.licensePlate.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (normalizedReq && normalizedReq !== normalizedDev) {
+        const orgVehicles = await prisma.vehicle.findMany({
+          where: { organizationId: device.organizationId },
+        });
+        const matched = orgVehicles.find(
+          (v) => v.licensePlate.toUpperCase().replace(/[^A-Z0-9]/g, '') === normalizedReq
+        );
+        if (matched) {
+          vehicle = matched;
+        }
+      }
+    }
 
     const activeSession = await resolveOrCreateMonitoringSession(
       vehicle.id,
@@ -66,7 +83,7 @@ export class TelemetryService {
         },
       });
 
-      const movementStatus = speedValue > 0 ? 'MOVING' : 'STOPPED';
+      const movementStatus = parsed.movementStatus || vehicle.movementStatus || 'MOVING';
 
       await tx.vehicle.update({
         where: { id: vehicle.id },

@@ -19,6 +19,7 @@ export class VehicleResponse {
   lastLatitude: number | null;
   lastLongitude: number | null;
   lastSpeed: number | null;
+  lastSeenAt: string | null;
   createdAt: string;
 
   constructor(vehicle: Vehicle) {
@@ -36,6 +37,7 @@ export class VehicleResponse {
     this.lastLatitude = vehicle.lastLatitude;
     this.lastLongitude = vehicle.lastLongitude;
     this.lastSpeed = vehicle.lastSpeed;
+    this.lastSeenAt = vehicle.lastSeenAt ? vehicle.lastSeenAt.toISOString() : null;
     this.createdAt = vehicle.createdAt.toISOString();
   }
 }

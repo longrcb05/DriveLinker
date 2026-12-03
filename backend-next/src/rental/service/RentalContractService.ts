@@ -340,7 +340,7 @@ export class RentalContractService {
   public static async handoverVehicle(contractId: number, organizationId: number): Promise<void> {
     const contract = await prisma.rentalContract.findFirst({
       where: { id: contractId, organizationId },
-      include: { vehicle: true },
+      include: { vehicle: true, customer: true },
     });
 
     if (!contract) {
@@ -357,6 +357,7 @@ export class RentalContractService {
     }
 
     // Cập nhật nguyên tử trạng thái hợp đồng & xe chống race condition khi 2 người bàn giao cùng lúc
+    // Nếu xe chưa có tài xế phụ trách riêng thì tự động liên kết tên/SĐT người thuê của hợp đồng bàn giao
     await prisma.$transaction(async (tx) => {
       const claimContract = await tx.rentalContract.updateMany({
         where: { id: contractId, organizationId, status: ContractStatus.CONFIRMED },
@@ -366,9 +367,19 @@ export class RentalContractService {
         throw new ConflictError('Hợp đồng vừa được bàn giao hoặc thay đổi trạng thái.');
       }
 
+      const vehicleUpdateData: { status: string; driverName?: string; driverPhone?: string } = {
+        status: 'RENTED',
+      };
+      if (!vehicle.driverName?.trim() && contract.customer?.fullName?.trim()) {
+        vehicleUpdateData.driverName = contract.customer.fullName.trim();
+        if (!vehicle.driverPhone?.trim() && contract.customer?.phone?.trim()) {
+          vehicleUpdateData.driverPhone = contract.customer.phone.trim();
+        }
+      }
+
       const claimVehicle = await tx.vehicle.updateMany({
         where: { id: vehicle.id, status: { in: ['AVAILABLE', 'RESERVED'] } },
-        data: { status: 'RENTED' },
+        data: vehicleUpdateData,
       });
       if (claimVehicle.count === 0) {
         throw new ConflictError('Phương tiện vừa được gán cho một hợp đồng khác.');

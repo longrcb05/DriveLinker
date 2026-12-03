@@ -61,13 +61,38 @@ export class DeviceAuthenticationFilter {
     const envIotSecret = (process.env.IOT_API_KEY || process.env.DEVICE_TOKEN || '').trim();
     const matchesEnvSecret = Boolean(envIotSecret && deviceToken === envIotSecret);
 
-    const device = await prisma.device.findUnique({
+    let device = await prisma.device.findUnique({
       where: { deviceCode },
       include: {
         vehicle: true,
         organization: true,
       },
     });
+
+    // Khi máy chủ Cloud AI gửi kèm đúng khóa hệ thống IOT_API_KEY cho một xe chưa gắn thiết bị riêng,
+    // tự động fallback sang thiết bị ACTIVE mặc định (VD: PI-001) để Service phía sau ánh xạ đúng theo vehiclePlate
+    if ((!device || device.status !== 'ACTIVE' || !device.vehicleId || !device.organizationId) && matchesEnvSecret) {
+      const defaultCode = (process.env.DEFAULT_DEVICE_CODE || 'PI-001').trim();
+      device =
+        (await prisma.device.findFirst({
+          where: {
+            deviceCode: defaultCode,
+            status: 'ACTIVE',
+            vehicleId: { not: null },
+            organizationId: { not: null },
+          },
+          include: { vehicle: true, organization: true },
+        })) ||
+        (await prisma.device.findFirst({
+          where: {
+            status: 'ACTIVE',
+            vehicleId: { not: null },
+            organizationId: { not: null },
+          },
+          include: { vehicle: true, organization: true },
+          orderBy: { id: 'asc' },
+        }));
+    }
 
     if (!device) {
       throw new AuthError('Thiết bị IoT không tồn tại trên hệ thống.', 401);

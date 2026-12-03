@@ -57,6 +57,7 @@ export interface CloudBehaviorCounts {
   yawnCount: number;
   slowBlinkCount: number;
   headDropCount: number;
+  distractionCount?: number;
   yellowCount: number;
   yellowThreshold: number;
 }
@@ -65,6 +66,10 @@ export interface CloudEvidenceCapture {
   folder: string;
   reason: string;
   fileName: string;
+  alertEventId?: string;
+  alertType?: string;
+  severityLevel?: string;
+  drowsinessScore?: number;
 }
 
 export interface CloudAiFrameResult {
@@ -258,6 +263,18 @@ export default function DriverCamera() {
   const [deviceCode, setDeviceCode] = useState<string>(() => (searchParams.get('deviceCode') || '').trim().toUpperCase());
   const [vehicleOptions, setVehicleOptions] = useState<TenantVehicleOption[]>([]);
   const [isLoadingFleet, setIsLoadingFleet] = useState<boolean>(() => hasRealTenantToken());
+  // Trạng thái vận hành xe: true = Đang lái xe (tính Mất tập trung khi không thấy mặt), false = Dừng xe (không tính)
+  const [isDriving, setIsDriving] = useState<boolean>(true);
+  const isDrivingRef = useRef<boolean>(true);
+
+  const handleToggleDrivingState = (nextDriving: boolean) => {
+    setIsDriving(nextDriving);
+    isDrivingRef.current = nextDriving;
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'driving_state', isDriving: nextDriving }));
+    }
+  };
 
   const [mobileEnv] = useState(() => detectMobileEnvironment());
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
@@ -307,6 +324,8 @@ export default function DriverCamera() {
 
   const geoWatchIdRef = useRef<number | null>(null);
   const lastGpsPushAtRef = useRef<number>(0);
+  const lastBeGpsSyncAtRef = useRef<number>(0);
+  const lastBeGpsGridRef = useRef<string>('');
   const awaitingReplyRef = useRef(false);
   const manualStopRef = useRef(false);
   const isRunningRef = useRef(false);
@@ -941,25 +960,49 @@ export default function DriverCamera() {
               if (addr) {
                 resolvedAddressRef.current = addr;
                 setResolvedAddress(addr);
+                const openWs = wsRef.current;
+                if (openWs && openWs.readyState === WebSocket.OPEN) {
+                  openWs.send(JSON.stringify({ type: 'gps', lat, lng, address: addr }));
+                }
               }
             });
           }
 
           const now = Date.now();
+          // Đẩy GPS trực tiếp lên Backend JWT (/api/tracking/camera-gps) khi đổi ô lưới ~11m hoặc mỗi 15s
+          // để Overview & LiveTracking đồng bộ 100% cùng 1 nguồn tọa độ thực tế cho MỌI xe & MỌI doanh nghiệp
+          const gridKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+          const activePlate = activePlateRef.current.trim().toUpperCase();
+          if (
+            hasRealTenantToken() &&
+            activePlate &&
+            (gridKey !== lastBeGpsGridRef.current || now - lastBeGpsSyncAtRef.current >= 15000)
+          ) {
+            lastBeGpsGridRef.current = gridKey;
+            lastBeGpsSyncAtRef.current = now;
+            void trackingService
+              .updateCameraGps({
+                vehiclePlate: activePlate,
+                latitude: lat,
+                longitude: lng,
+                movementStatus: isDrivingRef.current ? 'MOVING' : 'STOPPED',
+                recordedAt: new Date(now).toISOString(),
+              })
+              .catch(() => {
+                // Luồng HF IoT vẫn tiếp tục dự phòng song song
+              });
+          }
+
           if (now - lastGpsPushAtRef.current < 2000) return;
           lastGpsPushAtRef.current = now;
           const ws = wsRef.current;
           if (ws && ws.readyState === WebSocket.OPEN) {
-            const speedKmh =
-              typeof pos.coords.speed === 'number' && !Number.isNaN(pos.coords.speed) && pos.coords.speed >= 0
-                ? Number((pos.coords.speed * 3.6).toFixed(1))
-                : 0;
             ws.send(
               JSON.stringify({
                 type: 'gps',
                 lat,
                 lng,
-                speed: speedKmh,
+                address: resolvedAddressRef.current || undefined,
               })
             );
           }
@@ -1145,6 +1188,8 @@ export default function DriverCamera() {
         deviceCode: activeDeviceRef.current,
         sentAt: Date.now(),
       });
+      // Đồng bộ ngay trạng thái Đang lái xe / Dừng xe lên Cloud AI server
+      ws.send(JSON.stringify({ type: 'driving_state', isDriving: isDrivingRef.current }));
       startGeolocation();
       startHudLoop();
       // Bắn ngay khung đầu tiên không chờ trễ
@@ -1173,12 +1218,12 @@ export default function DriverCamera() {
           targetBoxRef.current =
             data.faceBox && data.faceBox.length === 4
               ? scaleFaceBoxToDisplay(
-                  data.faceBox,
-                  lastSentDimsRef.current.width,
-                  lastSentDimsRef.current.height,
-                  DISPLAY_WIDTH,
-                  DISPLAY_HEIGHT
-                )
+                data.faceBox,
+                lastSentDimsRef.current.width,
+                lastSentDimsRef.current.height,
+                DISPLAY_WIDTH,
+                DISPLAY_HEIGHT
+              )
               : null;
           setLastResult(data);
           if (data.locationAddress && data.locationAddress !== resolvedAddressRef.current) {
@@ -1227,6 +1272,80 @@ export default function DriverCamera() {
             const captured = data.evidenceCaptured;
             const capturedAt = formatDateTimeVN(data.timestamp);
             setEvidenceFeed((prev) => [{ ...captured, capturedAt }, ...prev].slice(0, 6));
+
+            // Đồng bộ tức thì vi phạm của MỌI xe lên Backend (/api/alerts/camera-event) & báo sang tab Phân tích
+            const folderLower = String(captured.folder || '').toLowerCase();
+            const upperReason = `${captured.reason || ''} ${captured.fileName || ''}`.toUpperCase();
+            const resolvedAlertType =
+              captured.alertType ||
+              (folderLower === 'unknown' ||
+              upperReason.includes('KHONG_THAY_KHUON_MAT') ||
+              upperReason.includes('KHÔNG THẤY KHUÔN MẶT') ||
+              upperReason.includes('NO_FACE')
+                ? 'NO_FACE'
+                : upperReason.includes('CHOP_MAT') || upperReason.includes('CHOP MAT')
+                  ? 'SLOW_BLINK'
+                  : upperReason.includes('NGAP') || upperReason.includes('YAWN')
+                    ? 'YAWN'
+                    : upperReason.includes('GUC_DAU') || upperReason.includes('GUC DAU')
+                      ? 'HEAD_DROP'
+                      : 'DROWSINESS');
+            const resolvedSeverity =
+              captured.severityLevel ||
+              (folderLower === 'canhbaodo'
+                ? 'CRITICAL'
+                : folderLower === 'canhbaocam'
+                  ? 'DANGER'
+                  : 'WARNING');
+            const eventId =
+              (captured.alertEventId && captured.alertEventId.trim()) ||
+              `CAM-${(captured.fileName || String(data.timestamp || Date.now())).replace(/[^A-Za-z0-9]/g, '').slice(-32)}`;
+            const targetPlate = (data.plate || activePlateRef.current || '').trim().toUpperCase();
+            const occurredIso = new Date(data.timestamp || Date.now()).toISOString();
+            const coords = currentCoordsRef.current;
+
+            const notifyAnalyticsTab = () => {
+              broadcastCameraSync({
+                type: 'CAMERA_ALERT_SAVED',
+                eventId,
+                plate: targetPlate,
+                alertType: resolvedAlertType,
+                severityLevel: resolvedSeverity,
+                sentAt: Date.now(),
+              });
+              window.dispatchEvent(new Event('dl_vehicles_updated'));
+            };
+
+            if (hasRealTenantToken()) {
+              void axiosClient
+                .post('/alerts/camera-event', {
+                  eventId,
+                  alertType: resolvedAlertType,
+                  severityLevel: resolvedSeverity,
+                  drowsinessScore:
+                    typeof captured.drowsinessScore === 'number'
+                      ? captured.drowsinessScore
+                      : data.score,
+                  reason: String(captured.reason || data.reason || '').slice(0, 200),
+                  folder: String(captured.folder || 'CanhBaoVang').slice(0, 50),
+                  ear: data.ear ?? undefined,
+                  mar: data.mar ?? undefined,
+                  vehiclePlate: targetPlate || undefined,
+                  latitude: data.lat ?? coords?.lat ?? undefined,
+                  longitude: data.lng ?? coords?.lng ?? undefined,
+                  isDriving: isDrivingRef.current,
+                  movementStatus: isDrivingRef.current ? 'MOVING' : 'STOPPED',
+                  occurredAt: occurredIso,
+                })
+                .catch(() => {
+                  // Dự phòng: luồng /api/iot/alerts từ HF Spaces vẫn tiếp tục đồng bộ song song
+                })
+                .finally(() => {
+                  notifyAnalyticsTab();
+                });
+            } else {
+              notifyAnalyticsTab();
+            }
           }
         }
       } catch {
@@ -1455,11 +1574,10 @@ export default function DriverCamera() {
             <button
               type="button"
               onClick={() => setSoundEnabled((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
-                soundEnabled
-                  ? 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
-                  : 'border-slate-200 bg-slate-100 text-slate-400'
-              }`}
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${soundEnabled
+                ? 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                : 'border-slate-200 bg-slate-100 text-slate-400'
+                }`}
               title={soundEnabled ? 'Tắt âm thanh cảnh báo' : 'Bật âm thanh cảnh báo'}
             >
               {soundEnabled ? (
@@ -1537,13 +1655,41 @@ export default function DriverCamera() {
                     ? 'Tự động khớp theo thiết bị đang gán cho xe giám sát'
                     : 'Nhập mã thiết bị cho xe này'
                 }
-                className={`w-full sm:w-32 px-3 py-2 sm:py-1.5 rounded-lg border text-slate-900 font-mono text-xs font-semibold outline-none ${
-                  isDeviceLockedToVehicle
-                    ? 'bg-slate-50 border-slate-200 text-slate-700 cursor-default'
-                    : 'bg-white border-slate-300 focus:border-blue-500 disabled:bg-slate-100'
-                }`}
+                className={`w-full sm:w-32 px-3 py-2 sm:py-1.5 rounded-lg border text-slate-900 font-mono text-xs font-semibold outline-none ${isDeviceLockedToVehicle
+                  ? 'bg-slate-50 border-slate-200 text-slate-700 cursor-default'
+                  : 'bg-white border-slate-300 focus:border-blue-500 disabled:bg-slate-100'
+                  }`}
               />
             </label>
+
+            {/* Bộ chuyển trạng thái Đang lái xe / Dừng xe để xác định quy tắc Mất tập trung khi không thấy khuôn mặt */}
+            <div className="flex items-center gap-1.5 text-xs text-slate-600 w-full sm:w-auto">
+              <span className="font-medium shrink-0">Trạng thái xe:</span>
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => handleToggleDrivingState(true)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${isDriving
+                    ? 'bg-emerald-600 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  title="Khi đang lái xe: Không thấy khuôn mặt sẽ được tính là Mất tập trung"
+                >
+                  Đang lái xe
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleToggleDrivingState(false)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${!isDriving
+                    ? 'bg-slate-700 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  title="Khi dừng xe: Không tính lỗi Mất tập trung nếu tài xế rời vị trí"
+                >
+                  Dừng xe
+                </button>
+              </div>
+            </div>
           </div>
 
           <button
@@ -1556,11 +1702,10 @@ export default function DriverCamera() {
               }
             }}
             disabled={isConnecting}
-            className={`w-full sm:w-auto justify-center px-4 py-2.5 sm:py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-60 ${
-              isRunning
-                ? 'bg-red-600 hover:bg-red-700 text-white'
-                : 'bg-blue-600 hover:bg-blue-700 text-white'
-            }`}
+            className={`w-full sm:w-auto justify-center px-4 py-2.5 sm:py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-60 ${isRunning
+              ? 'bg-red-600 hover:bg-red-700 text-white'
+              : 'bg-blue-600 hover:bg-blue-700 text-white'
+              }`}
           >
             {isRunning ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
             <span>
@@ -1643,17 +1788,16 @@ export default function DriverCamera() {
           <div className="lg:col-span-4 flex flex-col gap-3">
             {/* Trạng thái */}
             <div
-              className={`p-3.5 rounded-xl border ${
-                alertLevel === 'RED'
-                  ? 'bg-red-50 border-red-200 text-red-800'
-                  : alertLevel === 'ORANGE'
-                    ? 'bg-orange-50 border-orange-200 text-orange-800'
-                    : alertLevel === 'YELLOW'
-                      ? 'bg-amber-50 border-amber-200 text-amber-800'
-                      : alertLevel === 'UNKNOWN'
-                        ? 'bg-purple-50 border-purple-200 text-purple-800'
-                        : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              }`}
+              className={`p-3.5 rounded-xl border ${alertLevel === 'RED'
+                ? 'bg-red-50 border-red-200 text-red-800'
+                : alertLevel === 'ORANGE'
+                  ? 'bg-orange-50 border-orange-200 text-orange-800'
+                  : alertLevel === 'YELLOW'
+                    ? 'bg-amber-50 border-amber-200 text-amber-800'
+                    : alertLevel === 'UNKNOWN'
+                      ? 'bg-purple-50 border-purple-200 text-purple-800'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                }`}
             >
               <div className="text-[11px] font-medium opacity-80">Trạng thái hiện tại</div>
               <div className="mt-1 flex items-center gap-2 text-sm font-bold">
@@ -1751,6 +1895,12 @@ export default function DriverCamera() {
                 <div className="flex items-center justify-between py-1.5">
                   <span className="text-slate-600">Gục đầu</span>
                   <span className="font-mono font-semibold text-orange-600">{behaviors?.headDropCount ?? 0}</span>
+                </div>
+                <div className="flex items-center justify-between py-1.5">
+                  <span className="text-slate-600">Mất tập trung</span>
+                  <span className="font-mono font-semibold text-sky-600">
+                    {behaviors?.distractionCount ?? evidenceFeed.filter((item) => item.folder === 'Unknown').length}
+                  </span>
                 </div>
               </div>
             </div>

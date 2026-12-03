@@ -57,6 +57,9 @@ export class EvidenceService {
       drowsinessScore?: number;
       vehiclePlate?: string;
       deviceCode?: string;
+      latitude?: number;
+      longitude?: number;
+      locationAddress?: string;
     },
     deviceContext?: { deviceCode?: string; licensePlate?: string }
   ) {
@@ -114,20 +117,42 @@ export class EvidenceService {
             ? 'UNKNOWN'
             : 'YELLOW';
 
-    let resolvedPlate = String(deviceContext?.licensePlate || data.vehiclePlate || '').trim();
+    // Ưu tiên biển số thực tế gửi từ phiên Camera (nếu thuộc cùng doanh nghiệp) để gắn đúng vehicleId & đồng bộ GPS
+    let targetVehicleId = vehicleId;
+    const requestedPlate = String(data.vehiclePlate || '').trim();
+    let resolvedPlate = requestedPlate || String(deviceContext?.licensePlate || '').trim();
     let resolvedDeviceCode = String(deviceContext?.deviceCode || data.deviceCode || '').trim();
+
+    if (requestedPlate) {
+      try {
+        const normalizedReq = requestedPlate.toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const orgVehicles = await prisma.vehicle.findMany({
+          where: { organizationId },
+          select: { id: true, licensePlate: true },
+        });
+        const matchedVeh = orgVehicles.find(
+          (v) => v.licensePlate.toUpperCase().replace(/[^A-Z0-9]/g, '') === normalizedReq
+        );
+        if (matchedVeh) {
+          targetVehicleId = matchedVeh.id;
+          resolvedPlate = matchedVeh.licensePlate;
+        }
+      } catch {
+        // Giữ nguyên vehicleId mặc định của thiết bị nếu tra cứu lỗi
+      }
+    }
 
     if (!resolvedPlate || !resolvedDeviceCode) {
       const [vehicleRow, deviceRow] = await Promise.all([
         !resolvedPlate
           ? prisma.vehicle.findFirst({
-              where: { id: vehicleId, organizationId },
+              where: { id: targetVehicleId, organizationId },
               select: { licensePlate: true },
             })
           : Promise.resolve(null),
         !resolvedDeviceCode
           ? prisma.device.findFirst({
-              where: { vehicleId, organizationId },
+              where: { vehicleId: targetVehicleId, organizationId },
               select: { deviceCode: true },
             })
           : Promise.resolve(null),
@@ -143,9 +168,9 @@ export class EvidenceService {
       const savedRow = await prisma.aiEvidenceImage.create({
         data: {
           organizationId,
-          vehicleId,
-          vehiclePlate: (resolvedPlate || `VEH-${vehicleId}`).slice(0, 30),
-          deviceCode: (resolvedDeviceCode || `DEV-${vehicleId}`).slice(0, 50),
+          vehicleId: targetVehicleId,
+          vehiclePlate: (resolvedPlate || `VEH-${targetVehicleId}`).slice(0, 30),
+          deviceCode: (resolvedDeviceCode || `DEV-${targetVehicleId}`).slice(0, 50),
           alertEventId: data.alertEventId ? String(data.alertEventId).slice(0, 80) : null,
           folder,
           alertLevel,
@@ -164,6 +189,28 @@ export class EvidenceService {
       evidenceUrl = `/api/tracking/ai-evidence/file?id=${savedRow.id.toString()}`;
     } catch (dbSaveErr: any) {
       console.warn('[Evidence] Không lưu được ảnh vào DB (DB offline/local dev):', dbSaveErr?.message);
+    }
+
+    // Đồng bộ tọa độ GPS của bức ảnh bằng chứng trực tiếp vào bản ghi Xe để thanh địa chỉ luôn khớp 100% với ảnh camera
+    if (
+      typeof data.latitude === 'number' &&
+      typeof data.longitude === 'number' &&
+      Number.isFinite(data.latitude) &&
+      Number.isFinite(data.longitude) &&
+      !(data.latitude === 0 && data.longitude === 0)
+    ) {
+      try {
+        await prisma.vehicle.update({
+          where: { id: targetVehicleId },
+          data: {
+            lastLatitude: data.latitude,
+            lastLongitude: data.longitude,
+            lastSeenAt: new Date(),
+          },
+        });
+      } catch {
+        // Không làm gián đoạn luồng lưu bằng chứng
+      }
     }
 
     const isCloudEnv = Boolean(process.env.VERCEL || process.env.RENDER);
@@ -242,6 +289,7 @@ export class EvidenceService {
     const alerts = await prisma.alert.findMany({
       where: {
         organizationId,
+        vehicleId: contract.vehicleId,
         monitoringSession: {
           contractId: contract.id,
         },
@@ -561,8 +609,8 @@ export class EvidenceService {
         ear: evEar,
         mar: evMar,
         score: evScore,
-        speed: '52 km/h',
-        location: 'Tọa độ GPS Trạm Giám Sát',
+        speed: '',
+        location: '',
         licensePlate: licensePlate,
         actionTaken: fConfig.defaultAction,
         sizeBytes
@@ -753,7 +801,9 @@ export class EvidenceService {
         },
         select: {
           id: true,
+          vehicleId: true,
           vehiclePlate: true,
+          alertEventId: true,
           folder: true,
           alertLevel: true,
           reason: true,
@@ -777,6 +827,38 @@ export class EvidenceService {
             if (!rowPlate) return activeMonitoredPlate === normalizedTargetPlate;
             return rowPlate === normalizedTargetPlate || rowPlate.includes(normalizedTargetPlate) || normalizedTargetPlate.includes(rowPlate);
           });
+
+      // Nạp tọa độ GPS thực tế của từng bức ảnh (ưu tiên GPS gắn trên Alert tại thời điểm chụp, fallback GPS của Xe)
+      const alertEventIds = Array.from(
+        new Set(matchedRows.map((r) => r.alertEventId).filter((id): id is string => Boolean(id)))
+      );
+      const vehicleIds = Array.from(new Set(matchedRows.map((r) => r.vehicleId).filter((id) => id > 0)));
+      const [linkedAlerts, linkedVehicles] = await Promise.all([
+        alertEventIds.length > 0
+          ? prisma.alert.findMany({
+              where: { eventId: { in: alertEventIds } },
+              select: { eventId: true, latitude: true, longitude: true },
+            })
+          : Promise.resolve([]),
+        vehicleIds.length > 0
+          ? prisma.vehicle.findMany({
+              where: { id: { in: vehicleIds } },
+              select: { id: true, lastLatitude: true, lastLongitude: true },
+            })
+          : Promise.resolve([]),
+      ]);
+      const alertCoordsMap = new Map<string, { lat: number; lng: number }>();
+      for (const a of linkedAlerts) {
+        if (typeof a.latitude === 'number' && typeof a.longitude === 'number' && !(a.latitude === 0 && a.longitude === 0)) {
+          alertCoordsMap.set(a.eventId, { lat: a.latitude, lng: a.longitude });
+        }
+      }
+      const vehicleCoordsMap = new Map<number, { lat: number; lng: number }>();
+      for (const v of linkedVehicles) {
+        if (typeof v.lastLatitude === 'number' && typeof v.lastLongitude === 'number' && !(v.lastLatitude === 0 && v.lastLongitude === 0)) {
+          vehicleCoordsMap.set(v.id, { lat: v.lastLatitude, lng: v.lastLongitude });
+        }
+      }
 
       let yellowCount = 0;
       let orangeCount = 0;
@@ -829,6 +911,11 @@ export class EvidenceService {
                   ? 'REPEATED_WARNING'
                   : 'DROWSY';
 
+        const coords =
+          (row.alertEventId ? alertCoordsMap.get(row.alertEventId) : undefined) ||
+          vehicleCoordsMap.get(row.vehicleId) ||
+          null;
+
         return {
           id: `CLOUD-EV-${row.id.toString()}`,
           folder: alertLevel,
@@ -848,8 +935,10 @@ export class EvidenceService {
           ear: isUnknown ? 0 : (row.ear ?? (alertLevel === 'RED' ? 0.14 : 0.22)),
           mar: isUnknown ? 0 : (row.mar ?? 0.08),
           score: isUnknown ? 0 : (row.drowsinessScore ?? (alertLevel === 'RED' ? 100 : alertLevel === 'ORANGE' ? 80 : 60)),
-          speed: '52 km/h',
-          location: 'Tọa độ GPS Trạm Giám Sát',
+          speed: '',
+          latitude: coords ? coords.lat : null,
+          longitude: coords ? coords.lng : null,
+          location: coords ? `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}` : '',
           licensePlate: options?.licensePlate || row.vehiclePlate || '',
           actionTaken: defaultAction,
           sizeBytes: row.sizeBytes,

@@ -4,6 +4,8 @@ import RoleGuard from '@/common/security/RoleGuard';
 import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import AnalyticsService from '@/analytics/service/AnalyticsService';
 
+export const dynamic = 'force-dynamic';
+
 /**
  * GET /api/analytics/kpis
  * Tính toán các chỉ số KPI an toàn theo ngày.
@@ -15,7 +17,9 @@ export async function GET(request: NextRequest) {
     const date = searchParams.get('date') || undefined;
 
     const kpis = await AnalyticsService.getKpis(user.organizationId, date);
-    return ApiResponse.success(kpis);
+    const res = ApiResponse.success(kpis);
+    res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    return res;
   } catch (error: unknown) {
     return handleApiError(error, 'Lỗi tính toán chỉ số an toàn.');
   }

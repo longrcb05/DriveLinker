@@ -1,4 +1,51 @@
 import prisma from '@/lib/prisma';
+import { AppError } from '@/common/errors/ApiErrorHandler';
+import { resolveOrCreateMonitoringSession } from '@/monitoring/service/MonitoringSessionHelper';
+
+export type VehicleGpsStatus = 'VALID' | 'STALE' | 'NO_GPS' | 'INVALID';
+
+const GPS_STALE_THRESHOLD_MS = 15 * 60 * 1000; // 15 phút không có tín hiệu GPS mới -> STALE
+
+function classifyVehicleGps(
+  rawLat: number | null | undefined,
+  rawLng: number | null | undefined,
+  lastSeenAt: Date | null | undefined,
+  nowMs: number
+): {
+  latitude: number | null;
+  longitude: number | null;
+  gpsStatus: VehicleGpsStatus;
+  gpsAgeSeconds: number | null;
+} {
+  if (rawLat === null || rawLat === undefined || rawLng === null || rawLng === undefined) {
+    return { latitude: null, longitude: null, gpsStatus: 'NO_GPS', gpsAgeSeconds: null };
+  }
+
+  const lat = Number(rawLat);
+  const lng = Number(rawLng);
+
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return { latitude: null, longitude: null, gpsStatus: 'INVALID', gpsAgeSeconds: null };
+  }
+
+  if (lat === 0 && lng === 0) {
+    return { latitude: null, longitude: null, gpsStatus: 'NO_GPS', gpsAgeSeconds: null };
+  }
+
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return { latitude: null, longitude: null, gpsStatus: 'INVALID', gpsAgeSeconds: null };
+  }
+
+  if (!lastSeenAt || Number.isNaN(lastSeenAt.getTime())) {
+    return { latitude: lat, longitude: lng, gpsStatus: 'STALE', gpsAgeSeconds: null };
+  }
+
+  const ageMs = Math.max(0, nowMs - lastSeenAt.getTime());
+  const gpsAgeSeconds = Math.floor(ageMs / 1000);
+  const gpsStatus: VehicleGpsStatus = ageMs <= GPS_STALE_THRESHOLD_MS ? 'VALID' : 'STALE';
+
+  return { latitude: lat, longitude: lng, gpsStatus, gpsAgeSeconds };
+}
 
 export class TrackingService {
   /**
@@ -55,9 +102,12 @@ export class TrackingService {
   }
 
   /**
-   * Lấy vị trí thời gian thực và thông tin chi tiết các phương tiện.
+   * Lấy vị trí thời gian thực và thông tin chi tiết các phương tiện (nguồn chuẩn duy nhất cho cả Overview & LiveTracking).
+   * - Không gán tọa độ mặc định/giả lập khi xe chưa có GPS hoặc tọa độ không hợp lệ.
+   * - Phân loại rõ trạng thái GPS: VALID (hợp lệ & mới), STALE (cũ > 15 phút), NO_GPS (chưa có/mất GPS), INVALID (sai miền tọa độ).
    */
   static async getPositions(organizationId: number) {
+    const nowMs = Date.now();
     const vehicles = await prisma.vehicle.findMany({
       where: { organizationId },
       include: {
@@ -91,6 +141,7 @@ export class TrackingService {
     return vehicles.map((v) => {
       const activeContract = v.rentalContracts[0] || null;
       const primaryDevice = v.devices[0] || null;
+      const gps = classifyVehicleGps(v.lastLatitude, v.lastLongitude, v.lastSeenAt, nowMs);
 
       return {
         id: v.id,
@@ -102,8 +153,10 @@ export class TrackingService {
         driverPhone: v.driverPhone || null,
         status: v.status,
         movementStatus: v.movementStatus || 'STOPPED',
-        latitude: v.lastLatitude ? Number(v.lastLatitude) : null,
-        longitude: v.lastLongitude ? Number(v.lastLongitude) : null,
+        latitude: gps.latitude,
+        longitude: gps.longitude,
+        gpsStatus: gps.gpsStatus,
+        gpsAgeSeconds: gps.gpsAgeSeconds,
         speed: v.lastSpeed ? Number(v.lastSpeed) : 0,
         lastSeenAt: v.lastSeenAt ? v.lastSeenAt.toISOString() : null,
         device: primaryDevice
@@ -126,6 +179,95 @@ export class TrackingService {
           : null,
       };
     });
+  }
+
+  /**
+   * Cập nhật tọa độ GPS trực tiếp từ giao diện Camera giả lập (/camera) đã xác thực JWT
+   * cho đúng phương tiện thuộc doanh nghiệp hiện tại (hỗ trợ mọi xe & mọi tenant).
+   */
+  static async updateVehicleCameraGps(
+    organizationId: number,
+    payload: {
+      vehiclePlate?: string;
+      latitude: number;
+      longitude: number;
+      movementStatus?: 'MOVING' | 'STOPPED' | 'PARKED';
+      recordedAt?: string;
+    }
+  ) {
+    const lat = Number(payload?.latitude);
+    const lng = Number(payload?.longitude);
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      (lat === 0 && lng === 0) ||
+      lat < -90 ||
+      lat > 90 ||
+      lng < -180 ||
+      lng > 180
+    ) {
+      throw new AppError('Tọa độ GPS không hợp lệ.', 400);
+    }
+
+    const requestedPlate = String(payload?.vehiclePlate || '').trim();
+    const normalizedReq = requestedPlate.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+    const orgVehicles = await prisma.vehicle.findMany({
+      where: { organizationId },
+      orderBy: { id: 'asc' },
+    });
+
+    const vehicle = normalizedReq
+      ? orgVehicles.find(
+          (v) => v.licensePlate.toUpperCase().replace(/[^A-Z0-9]/g, '') === normalizedReq
+        )
+      : undefined;
+
+    if (!vehicle) {
+      throw new AppError('Không tìm thấy phương tiện khớp biển số thuộc doanh nghiệp.', 404);
+    }
+
+    const recordedAt = payload.recordedAt ? new Date(payload.recordedAt) : new Date();
+    const validRecordedAt = Number.isNaN(recordedAt.getTime()) ? new Date() : recordedAt;
+    const nextMovement = payload.movementStatus || vehicle.movementStatus || 'MOVING';
+
+    await prisma.vehicle.update({
+      where: { id: vehicle.id },
+      data: {
+        lastLatitude: lat,
+        lastLongitude: lng,
+        lastSeenAt: validRecordedAt,
+        movementStatus: nextMovement,
+      },
+    });
+
+    // Ghi bổ sung vào bảng gpslogs nếu khởi tạo được phiên giám sát (không chặn cập nhật vị trí xe nếu doanh nghiệp chưa có hợp đồng nào)
+    try {
+      const session = await resolveOrCreateMonitoringSession(vehicle.id, organizationId, 'GPS');
+      await prisma.gpsLog.create({
+        data: {
+          eventId: `CGPS-${vehicle.id}-${Date.now().toString(36)}`,
+          vehicleId: vehicle.id,
+          monitoringSessionId: session.id,
+          latitude: lat,
+          longitude: lng,
+          speed: 0,
+          recordedAt: validRecordedAt,
+        },
+      });
+    } catch {
+      // Bảng vehicle đã cập nhật tọa độ thực tế thành công
+    }
+
+    return {
+      vehicleId: vehicle.id,
+      plateNumber: vehicle.licensePlate,
+      latitude: lat,
+      longitude: lng,
+      movementStatus: nextMovement,
+      lastSeenAt: validRecordedAt.toISOString(),
+      gpsStatus: 'VALID' as VehicleGpsStatus,
+    };
   }
 }
 

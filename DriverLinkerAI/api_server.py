@@ -191,7 +191,9 @@ def format_vietnamese_label(text_or_reason: Any, status: Optional[str] = None, c
         raw = raw.split(":", 1)[1].strip()
     r = raw.upper()
 
-    if "NGU GAT" in r or "NGU" in r or "MICROSLEEP" in r:
+    if "KHONG_THAY_KHUON_MAT" in r or "KHONG THAY KHUON MAT" in r or "NO_FACE" in r:
+        label_vn = "Không thấy khuôn mặt"
+    elif "NGU GAT" in r or "NGU" in r or "MICROSLEEP" in r:
         label_vn = "Ngủ gật"
     elif "NGAP SAU" in r:
         label_vn = "Ngáp sâu"
@@ -213,6 +215,8 @@ def format_vietnamese_label(text_or_reason: Any, status: Optional[str] = None, c
         label_vn = "Buồn ngủ"
     elif status == "Warning":
         label_vn = "Mệt mỏi"
+    elif status == "Unknown":
+        label_vn = "Mất tập trung"
     elif status == "Normal":
         label_vn = "Tỉnh táo"
     else:
@@ -221,6 +225,34 @@ def format_vietnamese_label(text_or_reason: Any, status: Optional[str] = None, c
     if conf is not None:
         label_vn = f"{label_vn} {int(conf * 100)}%"
     return label_vn
+
+
+def classify_alert_type(reason_text: Any, warning_level: str = "") -> str:
+    """
+    Phân loại chính xác alertType gửi về Backend/DB/Analytics để không gộp nhầm
+    cảnh báo vàng (SLOW_BLINK, YAWN) hay mất tập trung (HEAD_DROP, NO_FACE) vào DROWSINESS.
+    """
+    r = str(reason_text or "").upper()
+    lvl = str(warning_level or "").strip().lower()
+    if (
+        lvl == "unknown"
+        or "KHONG_THAY_KHUON_MAT" in r
+        or "KHONG THAY KHUON MAT" in r
+        or "KHÔNG THẤY KHUÔN MẶT" in r
+        or "NO_FACE" in r
+    ):
+        return "NO_FACE"
+    if "CHOP MAT" in r or "CHOP_MAT" in r or "SLOW_BLINK" in r:
+        return "SLOW_BLINK"
+    if "NGAP" in r or "YAWN" in r:
+        return "YAWN"
+    if ("GUC DAU" in r or "GUC_DAU" in r or "CUI DAU" in r or "CUI_DAU" in r or "HEAD_DROP" in r) and (
+        "NHAM MAT" not in r and "NGU GAT" not in r
+    ):
+        return "HEAD_DROP"
+    if "5 LAN VANG" in r or "5_LAN_VANG" in r or "CANH BAO CAM" in r:
+        return "DROWSINESS"
+    return "DROWSINESS"
 
 
 def draw_smart_face_box(
@@ -279,7 +311,6 @@ def build_evidence_jpeg(
     warning_level: str,
     display_time: str,
     plate: str,
-    speed_text: str,
     location_text: str,
     face_box: Optional[List[int]] = None,
     box_label: Optional[str] = None,
@@ -288,7 +319,7 @@ def build_evidence_jpeg(
     """
     Tạo ảnh bằng chứng chuẩn kích thước 640x480 giống hệt Localhost main.py:
     - Bảo đảm độ phân giải đầu ra luôn đúng 640x480 (không bị thu nhỏ trên Deploy).
-    - Vẽ khung mặt góc chữ L + nhãn tiếng Việt có dấu + 6 dòng metadata bằng font TrueType tiếng Việt sắc nét.
+    - Vẽ khung mặt góc chữ L + nhãn tiếng Việt có dấu + 5 dòng metadata (đã bỏ dòng tốc độ, giữ nguyên định vị GPS).
     - Tên file và thời gian dùng đúng múi giờ Việt Nam (UTC+7).
     """
     if warning_level == "Warning":
@@ -346,11 +377,10 @@ def build_evidence_jpeg(
         f"VI PHAM      : {reason_text}",
         f"THOI GIAN    : {display_time}",
         f"BIEN SO XE   : {plate or 'CHUA_GAN_XE'}",
-        f"TOC DO       : {speed_text}",
         f"DINH VI      : {location_text}",
     ]
 
-    # Vẽ 6 dòng metadata bằng Pillow TrueType để hiển thị đầy đủ tiếng Việt có dấu (địa chỉ phường/xã/thành phố)
+    # Vẽ 5 dòng metadata bằng Pillow TrueType để hiển thị đầy đủ tiếng Việt có dấu (địa chỉ phường/xã/thành phố)
     pil_img = Image.fromarray(cv2.cvtColor(evidence_frame, cv2.COLOR_BGR2RGB))
     draw = ImageDraw.Draw(pil_img)
     for i, line in enumerate(lines):
@@ -445,6 +475,7 @@ class CloudCameraSession:
         self.last_face_missing_sound_time = 0.0
         self.last_face_missing_evidence_time = 0.0
         self.face_was_lost = False
+        self.distraction_count = 0
 
         # Peak Frame Buffer (giống main.py)
         self.best_eye_frame: Optional[np.ndarray] = None
@@ -471,20 +502,42 @@ class CloudCameraSession:
         self.last_iot_gps_sync = 0.0
         self.last_lat: Optional[float] = None
         self.last_lng: Optional[float] = None
-        self.last_speed: float = 0.0
         self.last_address: str = ""
         self._last_geocoded_grid: str = ""
+        # Trạng thái vận hành xe: True = đang lái xe (MOVING), False = dừng xe (STOPPED)
+        # Mất tập trung (không thấy khuôn mặt) chỉ tính khi xe đang lái, không tính khi dừng xe.
+        self.is_driving: bool = True
 
-    def update_gps(self, lat: float, lng: float, speed: float = 0.0) -> None:
+    def set_driving_state(self, is_driving: bool) -> None:
+        next_state = bool(is_driving)
+        changed = next_state != self.is_driving
+        self.is_driving = next_state
+        if not self.is_driving:
+            self.is_face_missing_alerting = False
+        if changed and self.last_lat is not None and self.last_lng is not None:
+            telemetry_payload: Dict[str, Any] = {
+                "eventId": f"GPS-{uuid.uuid4().hex[:16]}",
+                "latitude": self.last_lat,
+                "longitude": self.last_lng,
+                "movementStatus": "MOVING" if self.is_driving else "STOPPED",
+                "recordedAt": to_utc_iso(now_vn()),
+            }
+            if self.plate:
+                telemetry_payload["vehiclePlate"] = self.plate[:30]
+            _dispatch_iot_async("/api/iot/telemetry", self.device_code, telemetry_payload)
+
+    def update_gps(self, lat: float, lng: float, address_hint: str = "") -> None:
         if not (-90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0) or (lat == 0.0 and lng == 0.0):
             return
         self.last_lat = round(float(lat), 6)
         self.last_lng = round(float(lng), 6)
-        self.last_speed = max(0.0, round(float(speed), 1))
+        if address_hint and address_hint.strip():
+            self.last_address = address_hint.strip()[:240]
 
         # Chuyển đổi tọa độ GPS sang địa chỉ thực tế trong luồng nền (kèm cache ô lưới ~11m)
         grid_key = f"{self.last_lat:.4f},{self.last_lng:.4f}"
-        if grid_key != self._last_geocoded_grid:
+        grid_changed = grid_key != self._last_geocoded_grid
+        if grid_changed:
             self._last_geocoded_grid = grid_key
             lat_snap, lng_snap = self.last_lat, self.last_lng
 
@@ -496,19 +549,19 @@ class CloudCameraSession:
             threading.Thread(target=_resolve_addr, daemon=True).start()
 
         now = time.time()
-        if now - self.last_iot_gps_sync >= 10.0:
+        # Đẩy GPS ngay lần đầu / khi dịch chuyển ô lưới hoặc định kỳ mỗi 10s (kèm vehiclePlate & movementStatus)
+        if grid_changed or (now - self.last_iot_gps_sync >= 10.0):
             self.last_iot_gps_sync = now
-            _dispatch_iot_async(
-                "/api/iot/telemetry",
-                self.device_code,
-                {
-                    "eventId": f"GPS-{uuid.uuid4().hex[:16]}",
-                    "latitude": self.last_lat,
-                    "longitude": self.last_lng,
-                    "speed": self.last_speed,
-                    "recordedAt": to_utc_iso(now_vn()),
-                },
-            )
+            telemetry_payload: Dict[str, Any] = {
+                "eventId": f"GPS-{uuid.uuid4().hex[:16]}",
+                "latitude": self.last_lat,
+                "longitude": self.last_lng,
+                "movementStatus": "MOVING" if self.is_driving else "STOPPED",
+                "recordedAt": to_utc_iso(now_vn()),
+            }
+            if self.plate:
+                telemetry_payload["vehiclePlate"] = self.plate[:30]
+            _dispatch_iot_async("/api/iot/telemetry", self.device_code, telemetry_payload)
 
     def reset(self) -> None:
         with self.lock:
@@ -522,6 +575,7 @@ class CloudCameraSession:
             self.last_face_seen_time = now
             self.is_face_missing_alerting = False
             self.face_was_lost = False
+            self.distraction_count = 0
             self.best_eye_frame = self.best_mouth_frame = self.best_head_frame = None
             self.best_eye_box = self.best_mouth_box = self.best_head_box = None
             self.min_ear_val = 999.0
@@ -629,7 +683,6 @@ class CloudCameraSession:
 
             raw_face_box: Optional[List[int]] = None
             fm = self.fatigue_manager
-            speed_text = f"{self.last_speed:.0f} km/h" if self.last_speed > 0 else getattr(Config, "TOC_DO", "0 km/h")
             if self.last_address:
                 location_text = self.last_address
             elif self.last_lat is not None and self.last_lng is not None:
@@ -714,29 +767,44 @@ class CloudCameraSession:
                 fm.on_face_lost(current_loop_time, missing_duration=missing_duration)
 
                 if Config.ALERT_ON_FACE_MISSING and missing_duration >= Config.FACE_MISSING_TIME:
-                    face_missing = True
-                    self.is_face_missing_alerting = True
-                    if current_loop_time - self.last_face_missing_evidence_time >= 5.0:
-                        self.last_face_missing_evidence_time = current_loop_time
-                        disp_missing = format_vn_display(event_dt)
-                        missing_reason = f"KHONG_THAY_KHUON_MAT_{missing_duration:.1f}s"
-                        reason_vn = f"Camera không thấy khuôn mặt ({missing_duration:.1f}s)"
-                        evidence_captured = self._dispatch_evidence_render_async(
-                            frame_bgr=frame.copy(),
-                            reason_text=missing_reason,
-                            backend_reason=reason_vn,
-                            warning_level="Unknown",
-                            display_time=disp_missing,
-                            speed_text=speed_text,
-                            location_text=location_text,
-                            face_box=None,
-                            box_label=None,
-                            drowsiness_score=0,
-                            ear=0.0,
-                            mar=0.0,
-                            alert_event_id=None,
-                            event_dt=event_dt,
-                        )
+                    if self.is_driving:
+                        face_missing = True
+                        self.is_face_missing_alerting = True
+                        if current_loop_time - self.last_face_missing_evidence_time >= 5.0:
+                            self.last_face_missing_evidence_time = current_loop_time
+                            self.distraction_count += 1
+                            disp_missing = format_vn_display(event_dt)
+                            missing_reason = f"KHONG_THAY_KHUON_MAT_{missing_duration:.1f}s"
+                            reason_vn = f"Mất tập trung - Không thấy khuôn mặt khi đang lái ({missing_duration:.1f}s)"
+                            eid = self._push_alert_to_backend(
+                                alert_type="NO_FACE",
+                                severity_level="WARNING",
+                                drowsiness_score=0,
+                                reason=reason_vn,
+                                folder="Unknown",
+                                ear=0.0,
+                                mar=0.0,
+                                event_dt=event_dt,
+                            )
+                            evidence_captured = self._dispatch_evidence_render_async(
+                                frame_bgr=frame.copy(),
+                                reason_text=missing_reason,
+                                backend_reason=reason_vn,
+                                warning_level="Unknown",
+                                display_time=disp_missing,
+                                location_text=location_text,
+                                face_box=None,
+                                box_label=None,
+                                drowsiness_score=0,
+                                ear=0.0,
+                                mar=0.0,
+                                alert_event_id=eid,
+                                event_dt=event_dt,
+                            )
+                    else:
+                        # Xe đang dừng: không tính lỗi mất tập trung và không gửi cảnh báo NO_FACE lên hệ thống
+                        face_missing = False
+                        self.is_face_missing_alerting = False
 
             # 3. Quản lý trạng thái & âm thanh cảnh báo (y hệt main.py dòng 729-855)
             status, _color, should_alert, violation_reason = fm.get_status(current_loop_time)
@@ -839,7 +907,7 @@ class CloudCameraSession:
                     else ("CanhBaoCam" if v_level == "Orange" else ("Unknown" if v_level == "Unknown" else "CanhBaoDo"))
                 )
                 sev = "CRITICAL" if v_level == "Danger" else ("DANGER" if v_level == "Orange" else "WARNING")
-                atype = "YAWN" if "NGAP" in str(v_reason).upper() else "DROWSINESS"
+                atype = classify_alert_type(v_reason, v_level)
                 eid = self._push_alert_to_backend(
                     alert_type=atype,
                     severity_level=sev,
@@ -856,7 +924,6 @@ class CloudCameraSession:
                     backend_reason=v_reason,
                     warning_level=v_level,
                     display_time=disp_time,
-                    speed_text=speed_text,
                     location_text=location_text,
                     face_box=list(target_box) if target_box else None,
                     box_label=box_vn,
@@ -879,8 +946,9 @@ class CloudCameraSession:
                 target_frame = self.best_eye_frame if self.best_eye_frame is not None else frame
                 target_box = self.best_eye_box if self.best_eye_box is not None else smoothed_face_box
                 box_vn = format_vietnamese_label(violation_reason, status)
+                danger_atype = classify_alert_type(violation_reason, status)
                 eid = self._push_alert_to_backend(
-                    alert_type="DROWSINESS",
+                    alert_type=danger_atype,
                     severity_level="CRITICAL",
                     drowsiness_score=fm.score,
                     reason=violation_reason,
@@ -895,7 +963,6 @@ class CloudCameraSession:
                     backend_reason=violation_reason,
                     warning_level=status,
                     display_time=disp_time,
-                    speed_text=speed_text,
                     location_text=location_text,
                     face_box=list(target_box) if target_box else None,
                     box_label=box_vn,
@@ -912,7 +979,11 @@ class CloudCameraSession:
             live_level = (
                 "RED"
                 if status == "Danger"
-                else ("ORANGE" if status == "Orange" else ("YELLOW" if status == "Warning" else "SAFE"))
+                else (
+                    "ORANGE"
+                    if status == "Orange"
+                    else ("YELLOW" if (status == "Warning" or face_missing) else "SAFE")
+                )
             )
             if status_changed or (current_loop_time - self.last_iot_ai_sync >= 1.0):
                 self.last_iot_ai_sync = current_loop_time
@@ -1001,7 +1072,12 @@ class CloudCameraSession:
                 "faceBox": face_box_xywh,
                 "boxLabel": box_label,
                 "reason": violation_reason
-                or (f"KHONG THAY KHUON MAT! ({missing_duration:.1f}s)" if face_missing else "Tỉnh táo"),
+                or (
+                    f"KHONG THAY KHUON MAT! ({missing_duration:.1f}s)"
+                    if face_missing
+                    else ("Xe đang dừng — Không tính Mất tập trung" if (not face_detected and not self.is_driving) else "Tỉnh táo")
+                ),
+                "isDriving": self.is_driving,
                 "soundType": sound_type,
                 "playSound": sound_type != "NONE",
                 "behaviors": {
@@ -1011,6 +1087,7 @@ class CloudCameraSession:
                     "yawnCount": int(behaviors["light_yawn_count"] + behaviors["deep_yawn_count"]),
                     "slowBlinkCount": int(behaviors["slow_blink_count"]),
                     "headDropCount": int(behaviors["head_drop_count"]),
+                    "distractionCount": int(self.distraction_count),
                     "yellowCount": int(behaviors["yellow_count"]),
                     "yellowThreshold": int(yellow_threshold),
                 },
@@ -1032,7 +1109,6 @@ class CloudCameraSession:
         backend_reason: str,
         warning_level: str,
         display_time: str,
-        speed_text: str,
         location_text: str,
         face_box: Optional[List[int]],
         box_label: Optional[str],
@@ -1062,6 +1138,9 @@ class CloudCameraSession:
         captured_dt = event_dt or now_vn()
         file_name = f"{level_lbl}_{safe_name}_{format_vn_filename(captured_dt)}.jpg"
         plate_snapshot = self.plate
+        lat_snapshot = self.last_lat
+        lng_snapshot = self.last_lng
+        addr_snapshot = self.last_address or (location_text if location_text != "Chưa xác định vị trí" else "")
 
         def _worker() -> None:
             try:
@@ -1071,7 +1150,6 @@ class CloudCameraSession:
                     warning_level=warning_level,
                     display_time=display_time,
                     plate=plate_snapshot,
-                    speed_text=speed_text,
                     location_text=location_text,
                     face_box=face_box,
                     box_label=box_label,
@@ -1087,12 +1165,23 @@ class CloudCameraSession:
                         ear=ear,
                         mar=mar,
                         alert_event_id=alert_event_id,
+                        latitude=lat_snapshot,
+                        longitude=lng_snapshot,
+                        location_address=addr_snapshot,
                     )
             except Exception as exc:
                 print(f"⚠️ [CloudAI] Async evidence worker error: {exc}")
 
         threading.Thread(target=_worker, daemon=True).start()
-        return {"folder": folder_name, "reason": backend_reason, "fileName": file_name}
+        return {
+            "folder": folder_name,
+            "reason": backend_reason,
+            "fileName": file_name,
+            "alertEventId": alert_event_id or "",
+            "alertType": classify_alert_type(reason_text, warning_level),
+            "severityLevel": "CRITICAL" if warning_level == "Danger" else ("DANGER" if warning_level == "Orange" else "WARNING"),
+            "drowsinessScore": int(drowsiness_score),
+        }
 
     def _push_alert_to_backend(
         self,
@@ -1113,8 +1202,15 @@ class CloudCameraSession:
             "drowsinessScore": max(0, min(100, int(drowsiness_score))),
             "reason": str(reason)[:100],
             "folder": str(folder)[:50],
+            "isDriving": self.is_driving,
+            "movementStatus": "MOVING" if self.is_driving else "STOPPED",
             "occurredAt": to_utc_iso(event_dt or now_vn()),
         }
+        if self.plate:
+            payload["vehiclePlate"] = self.plate[:30]
+        if self.last_lat is not None and self.last_lng is not None:
+            payload["latitude"] = self.last_lat
+            payload["longitude"] = self.last_lng
         if ear is not None:
             payload["ear"] = round(float(ear), 2)
         if mar is not None:
@@ -1132,6 +1228,9 @@ class CloudCameraSession:
         ear: Optional[float],
         mar: Optional[float],
         alert_event_id: Optional[str] = None,
+        latitude: Optional[float] = None,
+        longitude: Optional[float] = None,
+        location_address: str = "",
     ) -> None:
         if not jpg_bytes or len(jpg_bytes) > 3 * 1024 * 1024:
             return
@@ -1152,6 +1251,11 @@ class CloudCameraSession:
             payload["mar"] = round(float(mar), 2)
         if self.plate:
             payload["vehiclePlate"] = self.plate[:30]
+        if latitude is not None and longitude is not None:
+            payload["latitude"] = latitude
+            payload["longitude"] = longitude
+        if location_address:
+            payload["locationAddress"] = location_address[:240]
         _dispatch_iot_async("/api/iot/evidence", self.device_code, payload, timeout=10.0)
 
 
@@ -1300,8 +1404,10 @@ async def websocket_detect(
                                 session.update_gps(
                                     float(cmd.get("lat", 0)),
                                     float(cmd.get("lng", 0)),
-                                    float(cmd.get("speed", 0)),
+                                    str(cmd.get("address", "") or ""),
                                 )
+                            elif cmd_type == "driving_state":
+                                session.set_driving_state(bool(cmd.get("isDriving", True)))
                             elif cmd_type == "reset":
                                 session.reset()
                                 await websocket.send_json({"status": "reset_ok"})

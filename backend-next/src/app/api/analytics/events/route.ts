@@ -4,6 +4,8 @@ import RoleGuard from '@/common/security/RoleGuard';
 import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import AnalyticsService from '@/analytics/service/AnalyticsService';
 
+export const dynamic = 'force-dynamic';
+
 /**
  * GET /api/analytics/events
  * Lấy danh sách sự kiện vi phạm an toàn theo bộ lọc.
@@ -17,7 +19,7 @@ export async function GET(request: NextRequest) {
     const status = searchParams.get('status') || undefined;
     const severity = searchParams.get('severity') || undefined;
     const limitParam = searchParams.get('limit');
-    const limit = limitParam ? parseInt(limitParam, 10) : 100;
+    const limit = limitParam ? parseInt(limitParam, 10) : 200;
 
     const events = await AnalyticsService.getEvents(user.organizationId, {
       date,
@@ -25,7 +27,9 @@ export async function GET(request: NextRequest) {
       severity,
       limit,
     });
-    return ApiResponse.success(events);
+    const res = ApiResponse.success(events);
+    res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    return res;
   } catch (error: unknown) {
     return handleApiError(error, 'Lỗi tải danh sách sự kiện vi phạm.');
   }
