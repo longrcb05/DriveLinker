@@ -34,6 +34,8 @@ export class RentalContractResponse {
   customerPhone?: string;
   licensePlate?: string;
   vehicleModel?: string;
+  driverName?: string | null;
+  driverPhone?: string | null;
   staffName?: string;
 
   constructor(contract: RentalContractWithRelations) {
@@ -62,6 +64,8 @@ export class RentalContractResponse {
     if (contract.vehicle) {
       this.licensePlate = contract.vehicle.licensePlate;
       this.vehicleModel = `${contract.vehicle.brand || ''} ${contract.vehicle.model || ''}`.trim();
+      this.driverName = contract.vehicle.driverName || null;
+      this.driverPhone = contract.vehicle.driverPhone || null;
     }
     if (contract.createdByStaff) {
       this.staffName = contract.createdByStaff.fullName;

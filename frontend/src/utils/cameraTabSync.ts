@@ -58,6 +58,14 @@ export type CameraSyncMessage =
       deviceCode: string;
       durationMs: number;
       sentAt: number;
+    }
+  | {
+      type: 'CAMERA_ALERT_SAVED';
+      eventId: string;
+      plate: string;
+      alertType: string;
+      severityLevel: string;
+      sentAt: number;
     };
 
 export function broadcastCameraSync(message: CameraSyncMessage): void {

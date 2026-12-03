@@ -33,9 +33,24 @@ export class AiResultService {
       throw new AppError(`Thiết bị ${deviceId} chưa được gán xe hoặc doanh nghiệp.`, 400);
     }
 
-    const vehicle = device.vehicle;
-    const resolvedPlate =
-      String((request as any).vehiclePlate || '').trim() || vehicle.licensePlate;
+    let vehicle = device.vehicle;
+    const requestedPlate = String(parsed.vehiclePlate || (request as any).vehiclePlate || '').trim();
+    if (requestedPlate) {
+      const normalizedReq = requestedPlate.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const normalizedDev = vehicle.licensePlate.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (normalizedReq && normalizedReq !== normalizedDev) {
+        const orgVehicles = await prisma.vehicle.findMany({
+          where: { organizationId: device.organizationId },
+        });
+        const matched = orgVehicles.find(
+          (v) => v.licensePlate.toUpperCase().replace(/[^A-Z0-9]/g, '') === normalizedReq
+        );
+        if (matched) {
+          vehicle = matched;
+        }
+      }
+    }
+    const resolvedPlate = requestedPlate || vehicle.licensePlate;
     const isCloudEnv = Boolean(process.env.VERCEL || process.env.RENDER);
 
     // Cập nhật bộ nhớ đệm trạng thái thời gian thực theo đúng thiết bị & doanh nghiệp

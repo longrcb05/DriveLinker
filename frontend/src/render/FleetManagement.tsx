@@ -959,7 +959,7 @@ export default function FleetManagement() {
                           <span>{t('fleet.gpsOnline')}</span>
                         </div>
                         <div className="text-[10px] text-slate-400">
-                          {v.speed || '0 km/h'} • {t('fleet.gpsCoords')} {v.lat?.toFixed(3)}, {v.lng?.toFixed(3)}
+                          {t('fleet.gpsCoords')} {v.lat?.toFixed(3)}, {v.lng?.toFixed(3)}
                         </div>
                         {(v.gpsSerial || v.cameraSerial) && (
                           <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-500 pt-0.5">
@@ -1664,7 +1664,7 @@ export default function FleetManagement() {
               </div>
 
               {/* Thông số cơ bản */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div className="p-3 bg-white border border-slate-200/80 rounded-xl">
                   <span className="text-[10px] text-slate-400 block font-bold uppercase">{t('fleet.modalPayload')}</span>
                   <span className="font-bold text-slate-800">{viewingVehicle.payload}</span>
@@ -1676,10 +1676,6 @@ export default function FleetManagement() {
                 <div className="p-3 bg-white border border-slate-200/80 rounded-xl">
                   <span className="text-[10px] text-slate-400 block font-bold uppercase">{t('fleet.modalGps')}</span>
                   <span className="font-mono text-slate-800 font-bold">{viewingVehicle.lat?.toFixed(3)}, {viewingVehicle.lng?.toFixed(3)}</span>
-                </div>
-                <div className="p-3 bg-white border border-slate-200/80 rounded-xl">
-                  <span className="text-[10px] text-slate-400 block font-bold uppercase">{t('fleet.modalSpeed')}</span>
-                  <span className="font-bold text-emerald-600 font-mono">{viewingVehicle.speed || '0 km/h'}</span>
                 </div>
               </div>
 

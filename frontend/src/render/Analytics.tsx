@@ -13,6 +13,7 @@ import { analyticsService } from '../api/analyticsService';
 import { alertService } from '../api/dashboardService';
 import axiosClient, { hasRealTenantToken, isKnownDemoTenant } from '../api/axiosClient';
 import { getErrorMessage } from '../utils/errorUtils';
+import { subscribeCameraSync } from '../utils/cameraTabSync';
 import {
   Download, ChevronRight, AlertTriangle, ShieldCheck,
   Activity, BarChart3, PieChart, FileText, Loader2,
@@ -53,7 +54,15 @@ const RESOLUTION_QUICK_ACTIONS = [
   }
 ];
 
-const todayStr = new Date().toISOString().split('T')[0];
+const toVnDateStr = (input: Date | string): string => {
+  const dt = typeof input === 'string' ? new Date(input) : input;
+  if (Number.isNaN(dt.getTime())) {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+  }
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(dt);
+};
+
+const todayStr = toVnDateStr(new Date());
 
 /**
  * Phương thức: formatIncidentCode
@@ -91,41 +100,38 @@ interface RawEventItem {
   driver: string;
   type: string;
   severity: 'HIGH' | 'MEDIUM' | 'LOW';
-  status: 'UNRESOLVED' | 'RESOLVED';
+  warningTier?: 'RED' | 'ORANGE' | 'YELLOW';
+  status: 'UNRESOLVED' | 'IN_PROGRESS' | 'RESOLVED';
+  resolutionNote?: string | null;
 }
 
 const RAW_EVENTS: RawEventItem[] = [
   // --- Dữ liệu ngày hiện tại (Hôm nay - COMPANY_A) ---
-  { id: 'EVT-017', tenantId: 'COMPANY_A', date: todayStr, time: '21:15:00', vehicle: '15A-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'UNRESOLVED' },
-  { id: 'EVT-016', tenantId: 'COMPANY_A', date: todayStr, time: '19:40:00', vehicle: '51A-987.65', driver: 'Trần Thị B', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
-  { id: 'EVT-015', tenantId: 'COMPANY_A', date: todayStr, time: '17:20:00', vehicle: '43A-112.22', driver: 'Hoàng Văn D', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
-  { id: 'EVT-014', tenantId: 'COMPANY_A', date: todayStr, time: '15:10:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'RESOLVED' },
-  { id: 'EVT-013', tenantId: 'COMPANY_A', date: todayStr, time: '14:35:00', vehicle: '51A-987.65', driver: 'Trần Thị B', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'UNRESOLVED' },
-  { id: 'EVT-012', tenantId: 'COMPANY_A', date: todayStr, time: '14:05:00', vehicle: '15A-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
-  { id: 'EVT-011', tenantId: 'COMPANY_A', date: todayStr, time: '11:20:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
-  { id: 'EVT-010', tenantId: 'COMPANY_A', date: todayStr, time: '09:15:00', vehicle: '43A-112.22', driver: 'Hoàng Văn D', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
-  { id: 'EVT-009', tenantId: 'COMPANY_A', date: todayStr, time: '07:50:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
+  { id: 'EVT-017', tenantId: 'COMPANY_A', date: todayStr, time: '21:15:00', vehicle: '15A-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', warningTier: 'YELLOW', status: 'UNRESOLVED' },
+  { id: 'EVT-016', tenantId: 'COMPANY_A', date: todayStr, time: '19:40:00', vehicle: '51A-987.65', driver: 'Trần Thị B', type: 'Mất tập trung', severity: 'MEDIUM', warningTier: 'YELLOW', status: 'RESOLVED' },
+  { id: 'EVT-014', tenantId: 'COMPANY_A', date: todayStr, time: '15:10:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Nhắm mắt kéo dài', severity: 'HIGH', warningTier: 'RED', status: 'RESOLVED' },
+  { id: 'EVT-013', tenantId: 'COMPANY_A', date: todayStr, time: '14:35:00', vehicle: '51A-987.65', driver: 'Trần Thị B', type: 'Nhắm mắt kéo dài', severity: 'HIGH', warningTier: 'RED', status: 'UNRESOLVED' },
+  { id: 'EVT-012', tenantId: 'COMPANY_A', date: todayStr, time: '14:05:00', vehicle: '15A-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', warningTier: 'YELLOW', status: 'RESOLVED' },
+  { id: 'EVT-010', tenantId: 'COMPANY_A', date: todayStr, time: '09:15:00', vehicle: '43A-112.22', driver: 'Hoàng Văn D', type: 'Mất tập trung', severity: 'MEDIUM', warningTier: 'YELLOW', status: 'RESOLVED' },
+  { id: 'EVT-009', tenantId: 'COMPANY_A', date: todayStr, time: '07:50:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Chớp mắt chậm', severity: 'LOW', warningTier: 'YELLOW', status: 'RESOLVED' },
 
   // --- Dữ liệu test ngày 30/10 ---
-  { id: 'EVT-008', tenantId: 'COMPANY_A', date: '2026-10-30', time: '16:45:00', vehicle: '15A-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', status: 'UNRESOLVED' },
-  { id: 'EVT-007', tenantId: 'COMPANY_A', date: '2026-10-30', time: '11:20:00', vehicle: '51A-987.65', driver: 'Trần Thị B', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
-  { id: 'EVT-006', tenantId: 'COMPANY_A', date: '2026-10-30', time: '08:15:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-008', tenantId: 'COMPANY_A', date: '2026-10-30', time: '16:45:00', vehicle: '15A-456.78', driver: 'Lê Văn C', type: 'Ngáp liên tục', severity: 'LOW', warningTier: 'YELLOW', status: 'UNRESOLVED' },
+  { id: 'EVT-007', tenantId: 'COMPANY_A', date: '2026-10-30', time: '11:20:00', vehicle: '51A-987.65', driver: 'Trần Thị B', type: 'Mất tập trung', severity: 'MEDIUM', warningTier: 'YELLOW', status: 'RESOLVED' },
 
   // --- Dữ liệu test ngày 29/10 ---
-  { id: 'EVT-005', tenantId: 'COMPANY_A', date: '2026-10-29', time: '14:30:00', vehicle: '43A-112.22', driver: 'Hoàng Văn D', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'UNRESOLVED' },
-  { id: 'EVT-004', tenantId: 'COMPANY_A', date: '2026-10-29', time: '09:10:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-005', tenantId: 'COMPANY_A', date: '2026-10-29', time: '14:30:00', vehicle: '43A-112.22', driver: 'Hoàng Văn D', type: 'Nhắm mắt kéo dài', severity: 'HIGH', warningTier: 'RED', status: 'UNRESOLVED' },
 
   // --- Dữ liệu cũ ---
-  { id: 'EVT-001', tenantId: 'COMPANY_A', date: '2026-10-28', time: '10:15:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Nhắm mắt kéo dài', severity: 'HIGH', status: 'UNRESOLVED' },
-  { id: 'EVT-002', tenantId: 'COMPANY_A', date: '2026-10-28', time: '09:30:00', vehicle: '51A-987.65', driver: 'Trần Thị B', type: 'Vượt tốc độ', severity: 'MEDIUM', status: 'RESOLVED' },
-  { id: 'EVT-003', tenantId: 'COMPANY_A', date: '2026-10-27', time: '14:20:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Ngáp liên tục', severity: 'LOW', status: 'RESOLVED' },
+  { id: 'EVT-001', tenantId: 'COMPANY_A', date: '2026-10-28', time: '10:15:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Nhắm mắt kéo dài', severity: 'HIGH', warningTier: 'RED', status: 'UNRESOLVED' },
+  { id: 'EVT-003', tenantId: 'COMPANY_A', date: '2026-10-27', time: '14:20:00', vehicle: '29A-123.45', driver: 'Nguyễn Văn A', type: 'Ngáp liên tục', severity: 'LOW', warningTier: 'YELLOW', status: 'RESOLVED' },
 
   // --- COMPANY_B ---
-  { id: 'EVT-101', tenantId: 'COMPANY_B', date: todayStr, time: '14:20:00', vehicle: '51A-888.11', driver: 'Phạm Văn D', type: 'Ngáp liên tục', severity: 'LOW', status: 'UNRESOLVED' },
-  { id: 'EVT-102', tenantId: 'COMPANY_B', date: todayStr, time: '11:15:00', vehicle: '51A-999.22', driver: 'Hoàng Thị E', type: 'Mất tập trung', severity: 'MEDIUM', status: 'RESOLVED' },
+  { id: 'EVT-101', tenantId: 'COMPANY_B', date: todayStr, time: '14:20:00', vehicle: '51A-888.11', driver: 'Phạm Văn D', type: 'Ngáp liên tục', severity: 'LOW', warningTier: 'YELLOW', status: 'UNRESOLVED' },
+  { id: 'EVT-102', tenantId: 'COMPANY_B', date: todayStr, time: '11:15:00', vehicle: '51A-999.22', driver: 'Hoàng Thị E', type: 'Mất tập trung', severity: 'MEDIUM', warningTier: 'YELLOW', status: 'RESOLVED' },
 
   // --- COMPANY_C ---
-  { id: 'EVT-201', tenantId: 'COMPANY_C', date: todayStr, time: '09:45:00', vehicle: '29A-111.11', driver: 'Vũ Thị H', type: 'Chớp mắt chậm', severity: 'LOW', status: 'UNRESOLVED' },
+  { id: 'EVT-201', tenantId: 'COMPANY_C', date: todayStr, time: '09:45:00', vehicle: '29A-111.11', driver: 'Vũ Thị H', type: 'Chớp mắt chậm', severity: 'LOW', warningTier: 'YELLOW', status: 'UNRESOLVED' },
 ];
 
 export default function Analytics() {
@@ -161,48 +167,94 @@ export default function Analytics() {
 
   const normalizeAlertType = (rawType?: string): string => {
     const upper = String(rawType || '').trim().toUpperCase();
-    if (upper === 'DROWSINESS' || upper === 'MICROSLEEP' || upper === 'SLEEP' || upper === 'NGU_GAT') {
+    if (
+      upper === 'DROWSINESS' ||
+      upper === 'MICROSLEEP' ||
+      upper === 'SLEEP' ||
+      upper === 'NGU_GAT' ||
+      upper === 'HEAD_DROP' ||
+      upper === 'GUC_DAU' ||
+      upper === 'REPEATED_WARNING'
+    ) {
       return 'Nhắm mắt kéo dài';
     }
-    if (upper === 'YAWN' || upper === 'DEEP_YAWN' || upper === 'NGAP') {
+    if (upper === 'YAWN' || upper === 'DEEP_YAWN' || upper === 'LIGHT_YAWN' || upper === 'NGAP') {
       return 'Ngáp liên tục';
     }
-    if (upper === 'HEAD_DROP' || upper === 'DISTRACTION' || upper === 'GUC_DAU') {
+    if (
+      upper === 'NO_FACE' ||
+      upper === 'UNKNOWN' ||
+      upper === 'MAT_MAT' ||
+      upper === 'DISTRACTION' ||
+      upper.includes('KHONG_THAY_KHUON_MAT')
+    ) {
       return 'Mất tập trung';
     }
-    if (upper === 'SPEEDING' || upper === 'OVERSPEED') {
-      return 'Vượt tốc độ';
-    }
-    if (upper === 'SLOW_BLINK' || upper === 'CHOP_MAT_CHAM') {
+    if (upper === 'SLOW_BLINK' || upper === 'CHOP_MAT_CHAM' || upper === 'CHOP_MAT') {
       return 'Chớp mắt chậm';
     }
     return rawType || 'Cảnh báo an toàn';
   };
 
-  // Đồng bộ sự kiện vi phạm và KPI từ Backend API
+  // Đồng bộ sự kiện vi phạm và KPI từ Backend API theo thời gian thực (polling 3s + nhận sự kiện tức thì từ tab Camera giả lập)
   useEffect(() => {
+    let mounted = true;
+    let isFetching = false;
+    let followUpTimer: number | null = null;
+
     const fetchAnalytics = async () => {
+      if (isFetching) return;
+      isFetching = true;
       try {
         if (hasRealTenantToken()) {
-          const res = await analyticsService.getEvents({ date: selectedDate });
+          const res = await analyticsService.getEvents({ date: selectedDate, limit: 200 });
           const list = res?.data || res;
+          if (!mounted) return;
           if (Array.isArray(list)) {
-            const mapped: RawEventItem[] = (list as Array<Record<string, unknown>>).map((item) => {
-              const ts = typeof item.timestamp === 'string' ? item.timestamp : '';
-              const vehObj = item.vehicle as Record<string, unknown> | undefined;
-              const sevRaw = String(item.severity || '');
-              return {
-                id: item.id ? String(item.id) : String(item.eventId || ''),
-                tenantId,
-                date: ts ? ts.split('T')[0] : selectedDate,
-                time: ts ? new Date(ts).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '00:00:00',
-                vehicle: String(item.plateNumber || vehObj?.licensePlate || 'Xe hệ thống'),
-                driver: String(item.driver || 'Tài xế vận hành'),
-                type: normalizeAlertType(String(item.alertType || '')),
-                severity: (sevRaw === 'CRITICAL' || sevRaw === 'DANGER' || sevRaw === 'HIGH' ? 'HIGH' : sevRaw === 'WARNING' || sevRaw === 'MEDIUM' ? 'MEDIUM' : 'LOW') as 'HIGH' | 'MEDIUM' | 'LOW',
-                status: item.status === 'RESOLVED' ? 'RESOLVED' : 'UNRESOLVED'
-              };
-            });
+            const mapped: RawEventItem[] = (list as Array<Record<string, unknown>>)
+              .filter((item) => {
+                const rawType = String(item.alertType || '').trim().toUpperCase();
+                return rawType !== 'SPEEDING' && rawType !== 'OVERSPEED';
+              })
+              .map((item) => {
+                const ts = typeof item.timestamp === 'string' ? item.timestamp : '';
+                const vehObj = item.vehicle as Record<string, unknown> | undefined;
+                const sevRaw = String(item.severity || '').toUpperCase();
+                const statusRaw = String(item.status || '').toUpperCase();
+                const warningTier: 'RED' | 'ORANGE' | 'YELLOW' =
+                  sevRaw === 'CRITICAL' || sevRaw === 'HIGH'
+                    ? 'RED'
+                    : sevRaw === 'DANGER' || sevRaw === 'ORANGE'
+                      ? 'ORANGE'
+                      : 'YELLOW';
+                const status: 'UNRESOLVED' | 'IN_PROGRESS' | 'RESOLVED' =
+                  statusRaw === 'RESOLVED'
+                    ? 'RESOLVED'
+                    : statusRaw === 'IN_PROGRESS'
+                      ? 'IN_PROGRESS'
+                      : 'UNRESOLVED';
+                return {
+                  id: item.id ? String(item.id) : String(item.eventId || ''),
+                  tenantId,
+                  date: ts ? toVnDateStr(ts) : selectedDate,
+                  time: ts
+                    ? new Date(ts).toLocaleTimeString('vi-VN', {
+                        timeZone: 'Asia/Ho_Chi_Minh',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                        hour12: false,
+                      })
+                    : '00:00:00',
+                  vehicle: String(item.plateNumber || vehObj?.licensePlate || 'Xe hệ thống'),
+                  driver: String(item.driver || 'Chưa xếp tài'),
+                  type: normalizeAlertType(String(item.alertType || '')),
+                  severity: (sevRaw === 'CRITICAL' || sevRaw === 'HIGH' ? 'HIGH' : sevRaw === 'DANGER' || sevRaw === 'MEDIUM' || sevRaw === 'WARNING' ? 'MEDIUM' : 'LOW') as 'HIGH' | 'MEDIUM' | 'LOW',
+                  warningTier,
+                  status,
+                  resolutionNote: typeof item.resolutionNote === 'string' ? item.resolutionNote : null,
+                };
+              });
             setBackendEvents(mapped);
           } else {
             setBackendEvents([]);
@@ -212,13 +264,40 @@ export default function Analytics() {
         }
       } catch (err) {
         console.warn('Backend analytics sync fallback:', err);
-        if (hasRealTenantToken()) {
-          setBackendEvents([]);
+        if (mounted && hasRealTenantToken()) {
+          setBackendEvents((prev) => prev ?? []);
         }
+      } finally {
+        isFetching = false;
       }
     };
 
-    fetchAnalytics();
+    void fetchAnalytics();
+    const timer = window.setInterval(() => {
+      void fetchAnalytics();
+    }, 3000);
+    const onRefresh = () => {
+      void fetchAnalytics();
+    };
+    const unsubscribeCamera = subscribeCameraSync((msg) => {
+      if (msg.type === 'CAMERA_ALERT_SAVED') {
+        void fetchAnalytics();
+        if (followUpTimer !== null) window.clearTimeout(followUpTimer);
+        followUpTimer = window.setTimeout(() => {
+          void fetchAnalytics();
+        }, 1200);
+      }
+    });
+    window.addEventListener('dl_vehicles_updated', onRefresh);
+    window.addEventListener('focus', onRefresh);
+    return () => {
+      mounted = false;
+      window.clearInterval(timer);
+      if (followUpTimer !== null) window.clearTimeout(followUpTimer);
+      unsubscribeCamera();
+      window.removeEventListener('dl_vehicles_updated', onRefresh);
+      window.removeEventListener('focus', onRefresh);
+    };
   }, [selectedDate, tenantId]);
 
   const [reportCode] = useState<string>(() => `RP-${Date.now().toString().slice(-6)}`);
@@ -231,8 +310,7 @@ export default function Analytics() {
   const getEventTypeName = (type: string) => {
     if (type === 'Nhắm mắt kéo dài' || type === 'Ngủ gật / Nhắm mắt' || type === 'DROWSINESS') return t('analytics.typeDrowsy');
     if (type === 'Ngáp liên tục' || type === 'YAWN') return t('analytics.typeYawn');
-    if (type === 'Mất tập trung' || type === 'HEAD_DROP' || type === 'DISTRACTION') return t('analytics.typeDistracted');
-    if (type === 'Vượt tốc độ' || type === 'SPEEDING') return t('analytics.typeSpeeding');
+    if (type === 'Mất tập trung' || type === 'HEAD_DROP' || type === 'DISTRACTION' || type === 'NO_FACE') return t('analytics.typeDistracted');
     if (type === 'Chớp mắt chậm' || type === 'SLOW_BLINK') return language === 'vi' ? 'Chớp mắt chậm' : 'Slow Blink';
     return type;
   };
@@ -269,14 +347,35 @@ export default function Analytics() {
    */
   const stats = useMemo(() => {
     const total = filteredEvents.length;
-    const unresolved = filteredEvents.filter(e => e.status === 'UNRESOLVED').length;
-    const resolved = total - unresolved;
+    const resolved = filteredEvents.filter(e => e.status === 'RESOLVED').length;
+    const inProgress = filteredEvents.filter(e => e.status === 'IN_PROGRESS').length;
+    const unresolved = total - resolved;
     const resolveRate = total > 0 ? Math.round((resolved / total) * 100) : 100;
 
-    const highRiskCount = filteredEvents.filter(e => e.severity === 'HIGH').length;
-    const safetyScore = Math.max(0, 100 - (highRiskCount * 10) - ((total - highRiskCount) * 2));
+    const redWarningCount = filteredEvents.filter(
+      e => e.warningTier === 'RED' || (!e.warningTier && e.severity === 'HIGH')
+    ).length;
+    const orangeWarningCount = filteredEvents.filter(
+      e => e.warningTier === 'ORANGE'
+    ).length;
+    const yellowWarningCount = filteredEvents.filter(
+      e => e.warningTier === 'YELLOW' || (!e.warningTier && e.severity !== 'HIGH')
+    ).length;
+    const highRiskCount = redWarningCount;
+    const safetyScore = Math.max(0, 100 - (redWarningCount * 10) - (orangeWarningCount * 5) - (yellowWarningCount * 2));
 
-    return { total, unresolved, resolved, resolveRate, safetyScore, highRiskCount };
+    return {
+      total,
+      unresolved,
+      inProgress,
+      resolved,
+      resolveRate,
+      safetyScore,
+      highRiskCount,
+      redWarningCount,
+      orangeWarningCount,
+      yellowWarningCount,
+    };
   }, [filteredEvents]);
 
   /**
@@ -1149,12 +1248,11 @@ export default function Analytics() {
             <span className="text-[10px] bg-slate-100 text-slate-500 font-bold px-2 py-1 rounded">{stats.total} {t('analytics.casesCount')}</span>
           </div>
 
-          <div className="flex-1 space-y-5">
+          <div className="flex-1 space-y-4">
             {[
               { label: t('analytics.typeDrowsy'), type: 'Nhắm mắt kéo dài', color: 'bg-rose-500' },
               { label: t('analytics.typeYawn'), type: 'Ngáp liên tục', color: 'bg-amber-500' },
               { label: t('analytics.typeDistracted'), type: 'Mất tập trung', color: 'bg-sky-500' },
-              { label: t('analytics.typeSpeeding'), type: 'Vượt tốc độ', color: 'bg-indigo-500' },
               { label: language === 'vi' ? 'Chớp mắt chậm' : 'Slow Blink', type: 'Chớp mắt chậm', color: 'bg-amber-400' }
             ].map((item, i) => {
               const count = filteredEvents.filter(e => e.type === item.type).length;
@@ -1167,7 +1265,7 @@ export default function Analytics() {
                       <div className={`w-2 h-2 rounded-full ${item.color}`}></div>
                       {item.label}
                     </span>
-                    <span>{percentage}%</span>
+                    <span>{count} ({percentage}%)</span>
                   </div>
                   <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
                     <div className={`${item.color} h-full transition-all duration-1000`} style={{ width: `${percentage}%` }}></div>
@@ -1175,6 +1273,35 @@ export default function Analytics() {
                 </div>
               );
             })}
+            <div className="pt-3 border-t border-slate-100 space-y-2 text-[11px] text-slate-600">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-rose-500" />
+                  {language === 'vi' ? 'Cảnh báo đỏ đã ghi nhận' : 'Red alerts recorded'}
+                </span>
+                <span className="font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full">
+                  {stats.redWarningCount} {t('analytics.casesCount')}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-orange-500" />
+                  {language === 'vi' ? 'Cảnh báo cam đã ghi nhận' : 'Orange alerts recorded'}
+                </span>
+                <span className="font-bold text-orange-700 bg-orange-50 border border-orange-200 px-2 py-0.5 rounded-full">
+                  {stats.orangeWarningCount} {t('analytics.casesCount')}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-amber-400" />
+                  {language === 'vi' ? 'Cảnh báo vàng đã ghi nhận' : 'Yellow warnings recorded'}
+                </span>
+                <span className="font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                  {stats.yellowWarningCount} {t('analytics.casesCount')}
+                </span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -1189,12 +1316,13 @@ export default function Analytics() {
               <input aria-label={language === 'vi' ? 'Tìm biển số' : 'Search plate'} value={plateSearch} onChange={e => setPlateSearch(e.target.value)} placeholder={language === 'vi' ? 'Tìm biển số' : 'Search plate'} className="rounded-lg border border-slate-200 px-3 py-2 text-xs" />
               <select aria-label={language === 'vi' ? 'Loại cảnh báo' : 'Alert type'} value={typeFilter} onChange={e => setTypeFilter(e.target.value)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs">
                 <option value="ALL">{language === 'vi' ? 'Tất cả cảnh báo' : 'All alerts'}</option>
-                {['Nhắm mắt kéo dài', 'Ngáp liên tục', 'Mất tập trung', 'Vượt tốc độ', 'Chớp mắt chậm'].map(type => <option key={type} value={type}>{getEventTypeName(type)}</option>)}
+                {['Nhắm mắt kéo dài', 'Ngáp liên tục', 'Mất tập trung', 'Chớp mắt chậm'].map(type => <option key={type} value={type}>{getEventTypeName(type)}</option>)}
               </select>
               <select aria-label={language === 'vi' ? 'Trạng thái xử lý' : 'Resolution status'} value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs">
                 <option value="ALL">{language === 'vi' ? 'Tất cả trạng thái' : 'All statuses'}</option>
+                <option value="UNRESOLVED">{language === 'vi' ? 'Mới / Chưa xử lý' : 'New / Unresolved'}</option>
+                <option value="IN_PROGRESS">{language === 'vi' ? 'Đang xử lý' : 'In Progress'}</option>
                 <option value="RESOLVED">{t('analytics.resolved')}</option>
-                <option value="UNRESOLVED">{t('analytics.unresolved')}</option>
               </select>
             </div>
           </div>
@@ -1219,14 +1347,18 @@ export default function Analytics() {
                     <td className="p-4 text-slate-600">{e.driver}</td>
                     <td className="p-4">
                       <span className="font-bold text-slate-700">{getEventTypeName(e.type)}</span>
-                      <span className={`ml-2 text-[9px] px-1.5 py-0.5 rounded border font-bold ${e.severity === 'HIGH' ? 'border-rose-200 text-rose-600 bg-rose-50' :
-                        e.severity === 'MEDIUM' ? 'border-amber-200 text-amber-600 bg-amber-50' :
-                          'border-sky-200 text-sky-600 bg-sky-50'
+                      <span className={`ml-2 text-[9px] px-1.5 py-0.5 rounded border font-bold ${e.warningTier === 'RED' || e.severity === 'HIGH' ? 'border-rose-200 text-rose-600 bg-rose-50' :
+                        e.warningTier === 'ORANGE' ? 'border-orange-200 text-orange-700 bg-orange-50' :
+                          'border-amber-200 text-amber-700 bg-amber-50'
                         }`}>
-                        {e.severity}
+                        {e.warningTier === 'RED' || e.severity === 'HIGH'
+                          ? (language === 'vi' ? 'Cảnh báo đỏ' : 'RED')
+                          : e.warningTier === 'ORANGE'
+                            ? (language === 'vi' ? 'Cảnh báo cam' : 'ORANGE')
+                            : (language === 'vi' ? 'Cảnh báo vàng' : 'YELLOW')}
                       </span>
                     </td>
-                    {/* chức năng " Chưa xử lý " & " Đã xử lý " */}
+                    {/* chức năng " Mới " / " Đang xử lý " / " Đã xử lý " */}
                     <td className="p-4 text-center">
                       {e.status === 'RESOLVED' ? (
                         <div className="flex flex-col items-center gap-1">
@@ -1239,15 +1371,25 @@ export default function Analytics() {
                             <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                             <span>{t('analytics.resolved')}</span>
                           </button>
-                          {resolutionNotes[`${e.date}:${e.id}`] && (
+                          {(resolutionNotes[`${e.date}:${e.id}`] || e.resolutionNote) && (
                             <span
                               className="text-[10px] text-slate-500 font-medium max-w-[140px] truncate block text-center"
-                              title={resolutionNotes[`${e.date}:${e.id}`].note || resolutionNotes[`${e.date}:${e.id}`].actionLabel}
+                              title={resolutionNotes[`${e.date}:${e.id}`]?.note || resolutionNotes[`${e.date}:${e.id}`]?.actionLabel || e.resolutionNote || ''}
                             >
-                              {resolutionNotes[`${e.date}:${e.id}`].actionLabel}
+                              {resolutionNotes[`${e.date}:${e.id}`]?.actionLabel || e.resolutionNote}
                             </span>
                           )}
                         </div>
+                      ) : e.status === 'IN_PROGRESS' ? (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenResolutionModal(e)}
+                          aria-label={`${language === 'vi' ? 'Đang xử lý' : 'In Progress'}: ${e.id}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold rounded-full bg-sky-100 text-sky-700 hover:bg-sky-200 cursor-pointer transition-all active:scale-95 shadow-2xs"
+                        >
+                          <Activity className="w-3 h-3 text-sky-600" />
+                          <span>{language === 'vi' ? 'Đang xử lý' : 'In Progress'}</span>
+                        </button>
                       ) : (
                         <button
                           type="button"
@@ -1256,7 +1398,7 @@ export default function Analytics() {
                           className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold rounded-full bg-amber-100 text-amber-700 hover:bg-amber-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600 cursor-pointer transition-all active:scale-95 shadow-2xs"
                         >
                           <AlertTriangle className="w-3 h-3 text-amber-600" />
-                          <span>{t('analytics.unresolved')}</span>
+                          <span>{language === 'vi' ? 'Mới' : t('analytics.unresolved')}</span>
                         </button>
                       )}
                     </td>

@@ -19,6 +19,8 @@ export const telemetryPayloadSchema = z.object({
     .max(300, 'Tốc độ không được vượt quá 300 km/h')
     .optional()
     .nullable(),
+  vehiclePlate: z.string().trim().max(30).optional().nullable(),
+  movementStatus: z.enum(['MOVING', 'STOPPED', 'PARKED']).optional().nullable(),
   recordedAt: z.string().min(1, 'Thiếu thời gian recordedAt'),
 });
 
@@ -37,6 +39,7 @@ export const aiResultPayloadSchema = z.object({
   mar: z.number().finite().optional().nullable(),
   fps: z.number().finite().optional().nullable(),
   alertLevel: z.string().trim().max(20).optional().nullable(),
+  vehiclePlate: z.string().trim().max(30).optional().nullable(),
   occurredAt: z.string().min(1, 'Thiếu thời gian occurredAt'),
 });
 
@@ -64,6 +67,9 @@ export const alertPayloadSchema = z.object({
   folder: z.string().trim().max(60).optional().nullable(),
   ear: z.number().finite().optional().nullable(),
   mar: z.number().finite().optional().nullable(),
+  vehiclePlate: z.string().trim().max(30).optional().nullable(),
+  isDriving: z.boolean().optional().nullable(),
+  movementStatus: z.enum(['MOVING', 'STOPPED', 'PARKED']).optional().nullable(),
   occurredAt: z.union([z.string().min(1, 'Thiếu thời gian occurredAt'), z.date()]),
 });
 

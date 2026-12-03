@@ -21,14 +21,21 @@
  *    - Bấm vào bất kỳ thẻ trạng thái xe hoặc danh sách cảnh báo sẽ mở Drawer chi tiết bên phải màn hình để tìm kiếm/lọc xe.
  */
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/languageStore';
 import { isManagerRole } from '../utils/roleUtils';
-import { vehicleService } from '../services/vehicleService';
+import { matchesPlate } from '../services/vehicleService';
 import { dashboardService, alertService } from '../api/dashboardService';
+import trackingService, { type LiveVehiclePosition, type VehicleGpsStatus } from '../api/trackingService';
 import contractService from '../api/contractService';
 import { hasRealTenantToken } from '../api/axiosClient';
+import { subscribeCameraSync } from '../utils/cameraTabSync';
+import {
+  getCachedReverseAddress,
+  getCoordGridKey,
+  reverseGeocodeVietnamese,
+} from '../utils/reverseGeocode';
 import {
   ChevronRight, ChevronLeft, Truck, AlertTriangle,
   MapPin, CheckCircle2, RefreshCw,
@@ -51,18 +58,20 @@ import 'leaflet/dist/leaflet.css';
  * @param {string} plate - Biển số xe hiển thị trên nhãn Marker
  * @returns {L.DivIcon} Đối tượng DivIcon của Leaflet sẵn sàng render lên map layer
  */
-const createVehicleIcon = (safetyStatus: string, plate: string) => {
+const createVehicleIcon = (safetyStatus: string, plate: string, gpsStatus: VehicleGpsStatus = 'VALID') => {
   const isAlert = safetyStatus === 'RED' || safetyStatus === 'ALERT';
   const isOrange = safetyStatus === 'ORANGE';
   const isWarning = safetyStatus === 'YELLOW' || safetyStatus === 'WARNING';
+  const isStale = gpsStatus === 'STALE';
   const color = isAlert ? '#EF4444' : isOrange ? '#F97316' : isWarning ? '#EAB308' : '#10B981';
   const shadow = isAlert ? 'rgba(239, 68, 68, 0.55)' : isOrange ? 'rgba(249, 115, 22, 0.5)' : isWarning ? 'rgba(234, 179, 8, 0.5)' : 'rgba(16, 185, 129, 0.45)';
-  const pulse = isAlert ? 'animate-pulse' : '';
+  const pulse = isAlert && !isStale ? 'animate-pulse' : '';
+  const opacityStyle = isStale ? 'opacity: 0.78;' : '';
 
   return L.divIcon({
     className: 'custom-vehicle-marker',
     html: `
-      <div style="position: relative; display: flex; flex-direction: column; align-items: center; cursor: pointer;">
+      <div style="position: relative; display: flex; flex-direction: column; align-items: center; cursor: pointer; ${opacityStyle}">
         <div style="background: white; border: 1.5px solid ${color}; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 800; font-family: monospace; color: #0f172a; box-shadow: 0 2px 4px rgba(0,0,0,0.18); white-space: nowrap; margin-bottom: 2px;">
           ${plate}
         </div>
@@ -85,25 +94,74 @@ const createVehicleIcon = (safetyStatus: string, plate: string) => {
 };
 
 /**
- * Component tự động cập nhật tâm bản đồ và làm mới kích thước Leaflet.
+ * Điều khiển khung nhìn bản đồ Leaflet một cách thông minh:
+ * - Chỉ tự động fitBounds/setView khi nạp doanh nghiệp lần đầu hoặc người dùng bấm Làm mới.
+ * - Hỗ trợ bay tới vị trí xe khi người dùng chọn xe từ Drawer.
+ * - Tuyệt đối không cướp quyền zoom/pan của người dùng khi GPS cập nhật ngầm mỗi 5 giây.
  */
-function MapUpdater({ center, zoom, refreshKey }: { center: [number, number]; zoom: number; refreshKey: number }) {
+function MapViewportController({
+  boundsPoints,
+  defaultCenter,
+  defaultZoom,
+  fitTrigger,
+  focusTarget,
+}: {
+  boundsPoints: [number, number][];
+  defaultCenter: [number, number];
+  defaultZoom: number;
+  fitTrigger: number;
+  focusTarget: { lat: number; lng: number; seq: number } | null;
+}) {
   const map = useMap();
+  const boundsRef = useRef(boundsPoints);
+  const centerRef = useRef(defaultCenter);
+  const zoomRef = useRef(defaultZoom);
+
   useEffect(() => {
-    map.setView(center, zoom);
-    const timer = setTimeout(() => {
+    boundsRef.current = boundsPoints;
+    centerRef.current = defaultCenter;
+    zoomRef.current = defaultZoom;
+  }, [boundsPoints, defaultCenter, defaultZoom]);
+
+  useEffect(() => {
+    if (fitTrigger === 0) return;
+    const pts = boundsRef.current;
+    if (pts.length === 1) {
+      map.setView(pts[0], 14, { animate: true });
+    } else if (pts.length > 1) {
+      const bounds = L.latLngBounds(pts);
+      map.fitBounds(bounds, { padding: [48, 48], maxZoom: 15, animate: true });
+    } else {
+      map.setView(centerRef.current, zoomRef.current, { animate: false });
+    }
+    const timer = window.setTimeout(() => {
       map.invalidateSize();
     }, 150);
-    return () => clearTimeout(timer);
-  }, [center, zoom, map, refreshKey]);
+    return () => window.clearTimeout(timer);
+  }, [fitTrigger, map]);
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    map.flyTo([focusTarget.lat, focusTarget.lng], 15, { duration: 0.6 });
+  }, [focusTarget, map]);
+
   return null;
 }
 
 // === BỘ DỮ LIỆU DEMO ĐA DOANH NGHIỆP CHI TIẾT ===
-// Tối ưu 
 type OverviewVehicle = {
-  id: string; lat: number; lng: number; status: string; safetyStatus: string;
-  safetyLabel: string; type: string; driver: string; speed: string;
+  id: string;
+  lat: number | null;
+  lng: number | null;
+  gpsStatus: VehicleGpsStatus;
+  lastSeenAt: string | null;
+  movementStatus?: string;
+  status: string;
+  safetyStatus: string;
+  safetyLabel: string;
+  type: string;
+  driver: string;
+  speed: string;
 };
 type OverviewAlert = { id: string; vehicle: string; type: string; time: string; message: string };
 type DashboardData = {
@@ -126,11 +184,11 @@ const MOCK_DATA_BY_TENANT: Record<string, DashboardData> = {
       collection: '85%'
     },
     vehicles: [
-      { id: '43A-112.22', lat: 16.054407, lng: 108.202167, status: 'RENTING', safetyStatus: 'GREEN', safetyLabel: 'Lái xe an toàn / Tỉnh táo', type: 'Hyundai Accent', driver: 'Trần Văn Bình', speed: '58 km/h' },
-      { id: '29A-123.45', lat: 16.047079, lng: 108.206230, status: 'RENTING', safetyStatus: 'YELLOW', safetyLabel: 'Cảnh báo vàng / Mất tập trung nhẹ', type: 'Toyota Vios', driver: 'Nguyễn Văn A', speed: '52 km/h' },
-      { id: '51A-987.65', lat: 16.038000, lng: 108.212000, status: 'RENTING', safetyStatus: 'ORANGE', safetyLabel: 'Cảnh báo cam / Ngáp sâu liên tục', type: 'Mazda CX-5', driver: 'Trần Thị B', speed: '45 km/h' },
-      { id: '15A-456.78', lat: 16.035000, lng: 108.225000, status: 'RENTING', safetyStatus: 'GREEN', safetyLabel: 'Lái xe an toàn / Tỉnh táo', type: 'Kia K3', driver: 'Lê Văn C', speed: '58 km/h' },
-      { id: '43A-789.01', lat: 16.062000, lng: 108.218000, status: 'AVAILABLE', safetyStatus: 'GREEN', safetyLabel: 'An toàn / Sẵn sàng', type: 'VinFast VF8', driver: 'Hoàng Văn D', speed: '60 km/h' },
+      { id: '43A-112.22', lat: 16.054407, lng: 108.202167, gpsStatus: 'VALID', lastSeenAt: null, status: 'RENTING', safetyStatus: 'GREEN', safetyLabel: 'Lái xe an toàn / Tỉnh táo', type: 'Hyundai Accent', driver: 'Trần Văn Bình', speed: '' },
+      { id: '29A-123.45', lat: 16.047079, lng: 108.206230, gpsStatus: 'VALID', lastSeenAt: null, status: 'RENTING', safetyStatus: 'YELLOW', safetyLabel: 'Cảnh báo vàng / Mất tập trung nhẹ', type: 'Toyota Vios', driver: 'Nguyễn Văn A', speed: '' },
+      { id: '51A-987.65', lat: 16.038000, lng: 108.212000, gpsStatus: 'VALID', lastSeenAt: null, status: 'RENTING', safetyStatus: 'ORANGE', safetyLabel: 'Cảnh báo cam / Ngáp sâu liên tục', type: 'Mazda CX-5', driver: 'Trần Thị B', speed: '' },
+      { id: '15A-456.78', lat: 16.035000, lng: 108.225000, gpsStatus: 'VALID', lastSeenAt: null, status: 'RENTING', safetyStatus: 'GREEN', safetyLabel: 'Lái xe an toàn / Tỉnh táo', type: 'Kia K3', driver: 'Lê Văn C', speed: '' },
+      { id: '43A-789.01', lat: 16.062000, lng: 108.218000, gpsStatus: 'VALID', lastSeenAt: null, status: 'AVAILABLE', safetyStatus: 'GREEN', safetyLabel: 'An toàn / Sẵn sàng', type: 'VinFast VF8', driver: 'Hoàng Văn D', speed: '' },
     ],
     alerts: []
   },
@@ -146,8 +204,8 @@ const MOCK_DATA_BY_TENANT: Record<string, DashboardData> = {
       collection: '92%'
     },
     vehicles: [
-      { id: '51A-888.11', lat: 10.762622, lng: 106.660172, status: 'RENTING', safetyStatus: 'ORANGE', safetyLabel: 'Cảnh báo cam / Ngáp sâu kéo dài', type: 'Mercedes-Benz C200', driver: 'Phạm Văn D', speed: '50 km/h' },
-      { id: '51A-999.22', lat: 10.775000, lng: 106.700000, status: 'AVAILABLE', safetyStatus: 'GREEN', safetyLabel: 'Lái xe an toàn', type: 'Toyota Camry', driver: 'Hoàng Thị E', speed: '0 km/h' },
+      { id: '51A-888.11', lat: 10.762622, lng: 106.660172, gpsStatus: 'VALID', lastSeenAt: null, status: 'RENTING', safetyStatus: 'ORANGE', safetyLabel: 'Cảnh báo cam / Ngáp sâu kéo dài', type: 'Mercedes-Benz C200', driver: 'Phạm Văn D', speed: '' },
+      { id: '51A-999.22', lat: 10.775000, lng: 106.700000, gpsStatus: 'VALID', lastSeenAt: null, status: 'AVAILABLE', safetyStatus: 'GREEN', safetyLabel: 'Lái xe an toàn', type: 'Toyota Camry', driver: 'Hoàng Thị E', speed: '' },
     ],
     alerts: []
   },
@@ -163,7 +221,7 @@ const MOCK_DATA_BY_TENANT: Record<string, DashboardData> = {
       collection: '98%'
     },
     vehicles: [
-      { id: '29A-111.11', lat: 21.028511, lng: 105.804817, status: 'RENTING', safetyStatus: 'GREEN', safetyLabel: 'Lái xe an toàn', type: 'Honda CR-V', driver: 'Vũ Thị H', speed: '35 km/h' }
+      { id: '29A-111.11', lat: 21.028511, lng: 105.804817, gpsStatus: 'VALID', lastSeenAt: null, status: 'RENTING', safetyStatus: 'GREEN', safetyLabel: 'Lái xe an toàn', type: 'Honda CR-V', driver: 'Vũ Thị H', speed: '' }
     ],
     alerts: []
   }
@@ -171,6 +229,7 @@ const MOCK_DATA_BY_TENANT: Record<string, DashboardData> = {
 
 const VIETNAM_OVERVIEW_CENTER: [number, number] = [16.0471, 108.2068];
 const DEFAULT_DATA = MOCK_DATA_BY_TENANT['COMPANY_A'];
+const GPS_STALE_MS = 15 * 60 * 1000;
 
 const isValidGpsCoord = (lat?: number | null, lng?: number | null): boolean =>
   typeof lat === 'number' &&
@@ -182,6 +241,70 @@ const isValidGpsCoord = (lat?: number | null, lng?: number | null): boolean =>
   lat <= 90 &&
   lng >= -180 &&
   lng <= 180;
+
+const deriveGpsState = (
+  rawLat: number | null | undefined,
+  rawLng: number | null | undefined,
+  lastSeenAt: string | null | undefined,
+  serverStatus?: VehicleGpsStatus
+): { lat: number | null; lng: number | null; gpsStatus: VehicleGpsStatus } => {
+  if (rawLat === null || rawLat === undefined || rawLng === null || rawLng === undefined) {
+    return { lat: null, lng: null, gpsStatus: serverStatus === 'INVALID' ? 'INVALID' : 'NO_GPS' };
+  }
+  const lat = Number(rawLat);
+  const lng = Number(rawLng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return { lat: null, lng: null, gpsStatus: 'INVALID' };
+  }
+  if (lat === 0 && lng === 0) {
+    return { lat: null, lng: null, gpsStatus: 'NO_GPS' };
+  }
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return { lat: null, lng: null, gpsStatus: 'INVALID' };
+  }
+  if (serverStatus === 'VALID' || serverStatus === 'STALE') {
+    return { lat, lng, gpsStatus: serverStatus };
+  }
+  if (!lastSeenAt) {
+    return { lat, lng, gpsStatus: 'STALE' };
+  }
+  const seenMs = new Date(lastSeenAt).getTime();
+  if (Number.isNaN(seenMs)) {
+    return { lat, lng, gpsStatus: 'STALE' };
+  }
+  return {
+    lat,
+    lng,
+    gpsStatus: Date.now() - seenMs <= GPS_STALE_MS ? 'VALID' : 'STALE',
+  };
+};
+
+const formatGpsTimestampVN = (iso?: string | null, language: string = 'vi'): string => {
+  if (!iso) return language === 'vi' ? 'Chưa có thời gian cập nhật' : 'No update time';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) {
+    return language === 'vi' ? 'Chưa có thời gian cập nhật' : 'No update time';
+  }
+  const diffSec = Math.max(0, Math.floor((Date.now() - dt.getTime()) / 1000));
+  const timeText = dt.toLocaleString('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour12: false,
+  });
+  if (diffSec < 60) {
+    return `${timeText} (${language === 'vi' ? 'Vừa xong' : 'Just now'})`;
+  }
+  if (diffSec < 3600) {
+    const mins = Math.floor(diffSec / 60);
+    return `${timeText} (${language === 'vi' ? `${mins} phút trước` : `${mins}m ago`})`;
+  }
+  return timeText;
+};
 
 interface OverviewContractItem {
   tenantId?: string;
@@ -229,13 +352,13 @@ interface StatCardProps {
 export default function Overview() {
   const navigate = useNavigate();
   const { language, t } = useLanguage();
-  const [userRole] = useState(localStorage.getItem('userRole') || 'TENANT_STAFF');
-  const [tenantId] = useState(localStorage.getItem('tenantId') || 'COMPANY_A');
+  const [userRole, setUserRole] = useState(() => localStorage.getItem('userRole') || 'TENANT_STAFF');
+  const [tenantId, setTenantId] = useState(() => localStorage.getItem('tenantId') || 'COMPANY_A');
 
   // Kiểm tra quyền để hiển thị dữ liệu Doanh thu
   const isManager = isManagerRole(userRole);
 
-  const [activePanel, setActivePanel] = useState<'ALL' | 'RENTING' | 'AVAILABLE' | 'MAINTENANCE' | 'ALERTS' | null>(null);
+  const [activePanel, setActivePanel] = useState<'ALL' | 'RENTING' | 'AVAILABLE' | 'MAINTENANCE' | 'ALERTS' | 'NO_GPS' | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
 
   // Điều hướng thời gian xem Hiệu suất Doanh thu (Mặc định: tháng hiện tại, hỗ trợ quay lại các tháng trước)
@@ -266,39 +389,70 @@ export default function Overview() {
     });
   };
 
-  // Dữ liệu xe thực tế từ vehicleService & MOCK_DATA (không rò rỉ dữ liệu mẫu vào công ty mới/đang kết nối BE)
+  // Dữ liệu xe thực tế từ nguồn chuẩn TrackingService (/api/tracking/positions) & MOCK_DATA khi demo offline
   const isStrictEmptyTenant = hasRealTenantToken() || !MOCK_DATA_BY_TENANT[tenantId];
   const defaultTenantData = MOCK_DATA_BY_TENANT[tenantId] || DEFAULT_DATA;
-  const [mapCenter, setMapCenter] = useState<[number, number]>(
+  const [mapCenter] = useState<[number, number]>(
     isStrictEmptyTenant ? VIETNAM_OVERVIEW_CENTER : defaultTenantData.center
   );
-  const [mapZoom, setMapZoom] = useState<number>(isStrictEmptyTenant ? 6 : 13);
+  const [mapZoom] = useState<number>(isStrictEmptyTenant ? 6 : 13);
   const [vehicles, setVehicles] = useState<OverviewVehicle[]>(isStrictEmptyTenant ? [] : defaultTenantData.vehicles);
   const [alerts, setAlerts] = useState<OverviewAlert[]>(isStrictEmptyTenant ? [] : defaultTenantData.alerts);
   const [backendContracts, setBackendContracts] = useState<OverviewContractItem[] | null>(null);
   const [mapType, setMapType] = useState<'m' | 'y'>('m');
   const [backendSummary, setBackendSummary] = useState<BackendDashboardSummary | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [refreshKey, setRefreshKey] = useState(0);
+  const [fitTrigger, setFitTrigger] = useState(0);
+  const [focusTarget, setFocusTarget] = useState<{ lat: number; lng: number; seq: number } | null>(null);
+  const [resolvedAddressByGrid, setResolvedAddressByGrid] = useState<Record<string, string>>({});
   const [refreshToast, setRefreshToast] = useState<{ show: boolean; msg: string; type: 'success' | 'error' } | null>(null);
   const [safetyFilter, setSafetyFilter] = useState<'ALL' | 'RED' | 'ORANGE' | 'YELLOW' | 'GREEN'>('ALL');
+  const hasFittedInitialRef = useRef<boolean>(false);
+  const isFetchingRef = useRef<boolean>(false);
+  const geocodingInFlightRef = useRef<Set<string>>(new Set());
 
-  const fetchDashboardData = useCallback(async (isManual: boolean = false) => {
-    setIsLoading(true);
+  const ensureAddressForCoords = useCallback((lat: number | null, lng: number | null) => {
+    if (!isValidGpsCoord(lat, lng)) return;
+    const validLat = lat as number;
+    const validLng = lng as number;
+    const gKey = getCoordGridKey(validLat, validLng);
+    const cached = getCachedReverseAddress(validLat, validLng);
+    if (cached) {
+      setResolvedAddressByGrid((prev) => (prev[gKey] === cached ? prev : { ...prev, [gKey]: cached }));
+      return;
+    }
+    if (geocodingInFlightRef.current.has(gKey)) return;
+    geocodingInFlightRef.current.add(gKey);
+    void reverseGeocodeVietnamese(validLat, validLng)
+      .then((addr) => {
+        if (addr) {
+          setResolvedAddressByGrid((prev) => (prev[gKey] === addr ? prev : { ...prev, [gKey]: addr }));
+        }
+      })
+      .finally(() => {
+        geocodingInFlightRef.current.delete(gKey);
+      });
+  }, []);
+
+  const fetchDashboardData = useCallback(async (mode: 'initial' | 'background' | 'manual' = 'background') => {
+    if (isFetchingRef.current && mode === 'background') return;
+    isFetchingRef.current = true;
+    const isManual = mode === 'manual';
+    if (mode !== 'background') {
+      setIsLoading(true);
+    }
     try {
       const isRealToken = hasRealTenantToken();
       const demoTenantData = MOCK_DATA_BY_TENANT[tenantId];
       const normalizePlate = (p: string) => String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
-      // 1. Tải song song danh sách xe, tổng quan KPI, cảnh báo đang mở & hợp đồng từ Backend (khi dùng JWT thật)
-      const [fleetRes, summaryRes, alertsRes, contractsRes] = await Promise.allSettled([
-        vehicleService.getFleetList(tenantId),
+      // 1. Dùng CÙNG MỘT NGUỒN GPS chuẩn /api/tracking/positions với module Theo dõi & AI (không đọc tọa độ giả từ localStorage)
+      const [positionsRes, summaryRes, alertsRes, contractsRes] = await Promise.allSettled([
+        isRealToken ? trackingService.getPositions() : Promise.resolve(null),
         isRealToken ? dashboardService.getSummary() : Promise.resolve(null),
         isRealToken ? alertService.getAlerts('NEW') : Promise.resolve(null),
         isRealToken ? contractService.getAll() : Promise.resolve(null),
       ]);
-
-      const fleet = fleetRes.status === 'fulfilled' ? fleetRes.value : [];
 
       if (summaryRes.status === 'fulfilled' && summaryRes.value) {
         const data = summaryRes.value.data || summaryRes.value;
@@ -312,7 +466,7 @@ export default function Overview() {
         }
       }
 
-      // 2. Gom mức độ cảnh báo thực tế đang mở theo từng biển số xe (FE-H4: không tô màu giả bằng idx % 4)
+      // 2. Gom mức độ cảnh báo thực tế đang mở theo từng biển số xe
       const alertRankMap: Record<string, number> = { WARNING: 1, LOW: 1, MEDIUM: 2, DANGER: 2, HIGH: 3, CRITICAL: 3 };
       const alertSeverityByPlate = new Map<string, { safetyStatus: string; safetyLabel: string; rank: number }>();
 
@@ -325,19 +479,22 @@ export default function Overview() {
           const mappedAlerts: OverviewAlert[] = (rawAlerts as RawBackendAlert[]).map((a) => {
             const plate = a.vehiclePlate || a.vehicle?.licensePlate || 'Xe hệ thống';
             const sev = String(a.severityLevel || '').toUpperCase();
+            const typeUpper = String(a.alertType || '').toUpperCase();
             const rank = alertRankMap[sev] || 1;
             const safetyStatus =
               sev === 'CRITICAL' || sev === 'HIGH'
                 ? 'RED'
-                : sev === 'DANGER' || a.alertType === 'YAWN'
+                : sev === 'DANGER'
                   ? 'ORANGE'
                   : 'YELLOW';
             const safetyLabel =
               safetyStatus === 'RED'
                 ? 'Cảnh báo đỏ / Nguy cơ ngủ gật'
                 : safetyStatus === 'ORANGE'
-                  ? 'Cảnh báo cam / Ngáp sâu liên tục'
-                  : 'Cảnh báo vàng / Chú ý lái xe';
+                  ? 'Cảnh báo cam / Mệt mỏi tích lũy'
+                  : typeUpper === 'NO_FACE' || typeUpper === 'DISTRACTION'
+                    ? 'Cảnh báo vàng / Mất tập trung'
+                    : 'Cảnh báo vàng / Chú ý lái xe';
 
             const key = normalizePlate(plate);
             if (key) {
@@ -349,9 +506,25 @@ export default function Overview() {
 
             return {
               id: String(a.id || a.eventId || Math.random()),
-              type: a.alertType === 'DROWSINESS' ? 'Cảnh báo Ngủ gật' : a.alertType === 'YAWN' ? 'Cảnh báo Ngáp sâu' : (a.alertType || 'Cảnh báo an toàn'),
+              type:
+                typeUpper === 'DROWSINESS'
+                  ? 'Cảnh báo Ngủ gật'
+                  : typeUpper === 'YAWN'
+                    ? 'Cảnh báo Ngáp'
+                    : typeUpper === 'NO_FACE' || typeUpper === 'DISTRACTION'
+                      ? 'Cảnh báo Mất tập trung'
+                      : typeUpper === 'SLOW_BLINK'
+                        ? 'Cảnh báo Chớp mắt chậm'
+                        : (a.alertType || 'Cảnh báo an toàn'),
               vehicle: plate,
-              time: a.occurredAt ? new Date(a.occurredAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : 'Vừa xong',
+              time: a.occurredAt
+                ? new Date(a.occurredAt).toLocaleTimeString('vi-VN', {
+                    timeZone: 'Asia/Ho_Chi_Minh',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false,
+                  })
+                : 'Vừa xong',
               message: a.message || a.alertMessage || a.description || 'Phát hiện dấu hiệu rủi ro an toàn từ camera AI'
             };
           });
@@ -363,66 +536,76 @@ export default function Overview() {
         setAlerts([]);
       }
 
-      // 3. Ánh xạ đội xe & tính tâm bản đồ từ tọa độ GPS thực tế của doanh nghiệp (không ép Đà Nẵng)
-      if (fleet && fleet.length > 0) {
-        const mappedVehicles: OverviewVehicle[] = fleet.map((v) => {
-          const hasGps = isValidGpsCoord(v.lat, v.lng);
-          const lat = hasGps ? Number(v.lat) : (!isRealToken && demoTenantData ? demoTenantData.center[0] : 0);
-          const lng = hasGps ? Number(v.lng) : (!isRealToken && demoTenantData ? demoTenantData.center[1] : 0);
-          const isRenting = v.status === 'RENTED';
-          const isMaint = v.status === 'MAINTENANCE' || v.status === 'PENDING_INSPECTION';
+      // 3. Ánh xạ đội xe & tọa độ GPS thực tế từ /api/tracking/positions (không dùng tọa độ giả/mặc định)
+      if (isRealToken) {
+        const rawPositions =
+          positionsRes.status === 'fulfilled' && positionsRes.value
+            ? (positionsRes.value.data || positionsRes.value)
+            : null;
+        if (Array.isArray(rawPositions)) {
+          const mappedVehicles: OverviewVehicle[] = (rawPositions as LiveVehiclePosition[]).map((p) => {
+            const plate = String(p.plateNumber || '').trim().toUpperCase();
+            const gps = deriveGpsState(p.latitude, p.longitude, p.lastSeenAt, p.gpsStatus);
+            const isRenting = p.status === 'RENTED';
+            const isMaint = p.status === 'MAINTENANCE' || p.status === 'PENDING_INSPECTION';
 
-          const realAlert = alertSeverityByPlate.get(normalizePlate(v.plate || v.id));
-          const safetyStatus = realAlert ? realAlert.safetyStatus : 'GREEN';
-          const safetyLabel = realAlert
-            ? realAlert.safetyLabel
-            : isMaint
-              ? 'Đang bảo dưỡng định kỳ'
-              : isRenting
-                ? 'Lái xe an toàn / Tỉnh táo'
-                : 'Sẵn sàng vận hành';
+            const realAlert = alertSeverityByPlate.get(normalizePlate(plate));
+            const safetyStatus = realAlert ? realAlert.safetyStatus : 'GREEN';
+            const safetyLabel = realAlert
+              ? realAlert.safetyLabel
+              : isMaint
+                ? 'Đang bảo dưỡng định kỳ'
+                : isRenting
+                  ? 'Lái xe an toàn / Tỉnh táo'
+                  : 'Sẵn sàng vận hành';
 
-          return {
-            id: v.plate || v.id,
-            lat,
-            lng,
-            status: isRenting ? 'RENTING' : isMaint ? 'MAINTENANCE' : 'AVAILABLE',
-            safetyStatus,
-            safetyLabel,
-            type: `${v.brand} ${v.model}`,
-            driver: v.driver || 'Chưa xếp tài',
-            speed: v.speed || '0 km/h'
-          };
-        });
-        setVehicles(mappedVehicles);
+            const resolvedDriver =
+              (p.driverName && p.driverName.trim()) ||
+              p.currentContract?.customerName ||
+              (isRenting ? 'Đang vận hành' : 'Chưa xếp tài');
+            const resolvedType =
+              [p.make, p.model].filter((part) => part && part !== 'N/A').join(' ') || 'Xe giám sát AI';
 
-        const gpsVehicles = mappedVehicles.filter((mv) => isValidGpsCoord(mv.lat, mv.lng));
-        if (gpsVehicles.length > 0) {
-          const avgLat = gpsVehicles.reduce((sum, mv) => sum + mv.lat, 0) / gpsVehicles.length;
-          const avgLng = gpsVehicles.reduce((sum, mv) => sum + mv.lng, 0) / gpsVehicles.length;
-          setMapCenter([avgLat, avgLng]);
-          setMapZoom(13);
-        } else if (!isRealToken && demoTenantData) {
-          setMapCenter(demoTenantData.center);
-          setMapZoom(13);
-        } else {
-          setMapCenter(VIETNAM_OVERVIEW_CENTER);
-          setMapZoom(6);
+            return {
+              id: plate || `VEH-${p.id}`,
+              lat: gps.lat,
+              lng: gps.lng,
+              gpsStatus: gps.gpsStatus,
+              lastSeenAt: p.lastSeenAt || null,
+              movementStatus: p.movementStatus || 'STOPPED',
+              status: isRenting ? 'RENTING' : isMaint ? 'MAINTENANCE' : 'AVAILABLE',
+              safetyStatus,
+              safetyLabel,
+              type: resolvedType,
+              driver: resolvedDriver,
+              speed: ''
+            };
+          });
+
+          setVehicles(mappedVehicles);
+
+          // Tự động giải mã sẵn địa chỉ cho các xe đang có tọa độ hợp lệ (dùng chung cache với LiveTracking)
+          mappedVehicles.slice(0, 12).forEach((mv) => {
+            if (isValidGpsCoord(mv.lat, mv.lng)) {
+              ensureAddressForCoords(mv.lat, mv.lng);
+            }
+          });
+
+          if (!hasFittedInitialRef.current || isManual) {
+            hasFittedInitialRef.current = true;
+            setFitTrigger((k) => k + 1);
+          }
         }
       } else {
-        const fallbackList = !isRealToken && demoTenantData ? demoTenantData.vehicles : [];
+        const fallbackList = demoTenantData ? demoTenantData.vehicles : [];
         setVehicles(fallbackList);
-        if (!isRealToken && demoTenantData) {
-          setMapCenter(demoTenantData.center);
-          setMapZoom(13);
-        } else {
-          setMapCenter(VIETNAM_OVERVIEW_CENTER);
-          setMapZoom(6);
+        if (!hasFittedInitialRef.current || isManual) {
+          hasFittedInitialRef.current = true;
+          setFitTrigger((k) => k + 1);
         }
       }
 
       if (isManual) {
-        setRefreshKey(k => k + 1);
         setRefreshToast({
           show: true,
           msg: language === 'vi' ? 'Đã làm mới dữ liệu hệ thống thành công' : 'System data refreshed successfully',
@@ -441,33 +624,114 @@ export default function Overview() {
         setTimeout(() => setRefreshToast(null), 3000);
       }
     } finally {
-      setIsLoading(false);
+      isFetchingRef.current = false;
+      if (mode !== 'background') {
+        setIsLoading(false);
+      }
     }
-  }, [tenantId, language]);
+  }, [tenantId, language, ensureAddressForCoords]);
 
-  // Tải dữ liệu ban đầu và lắng nghe sự kiện đồng bộ
+  // Đồng bộ chuyển đổi tài khoản / doanh nghiệp mà không rò rỉ dữ liệu cũ
   useEffect(() => {
+    const syncTenantContext = () => {
+      const latestTenant = localStorage.getItem('tenantId') || 'COMPANY_A';
+      const latestRole = localStorage.getItem('userRole') || 'TENANT_STAFF';
+      setUserRole((prev) => (prev === latestRole ? prev : latestRole));
+      setTenantId((prev) => {
+        if (prev === latestTenant) return prev;
+        hasFittedInitialRef.current = false;
+        setVehicles([]);
+        setAlerts([]);
+        setBackendSummary(null);
+        setBackendContracts(null);
+        setResolvedAddressByGrid({});
+        setFocusTarget(null);
+        return latestTenant;
+      });
+    };
+
+    window.addEventListener('storage', syncTenantContext);
+    window.addEventListener('drivelinker:platform-sync', syncTenantContext);
+    return () => {
+      window.removeEventListener('storage', syncTenantContext);
+      window.removeEventListener('drivelinker:platform-sync', syncTenantContext);
+    };
+  }, []);
+
+  // Tải dữ liệu ban đầu, polling 5s nền đồng bộ 1:1 với Tracking và lắng nghe BroadcastChannel từ tab Camera giả lập
+  useEffect(() => {
+    hasFittedInitialRef.current = false;
     const initialTimer = window.setTimeout(() => {
-      void fetchDashboardData(false);
+      void fetchDashboardData('initial');
     }, 0);
+
+    const pollInterval = window.setInterval(() => {
+      void fetchDashboardData('background');
+    }, 5000);
 
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     const handleDataUpdate = () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
-        void fetchDashboardData(false);
-      }, 500);
+        void fetchDashboardData('background');
+      }, 400);
     };
+
+    const unsubscribeCamera = subscribeCameraSync((msg) => {
+      if (msg.type === 'CAMERA_FRAME' && msg.plate) {
+        const hasLiveCoords = isValidGpsCoord(msg.lat, msg.lng);
+        if (hasLiveCoords && msg.locationAddress) {
+          const gKey = getCoordGridKey(msg.lat as number, msg.lng as number);
+          const addr = msg.locationAddress;
+          setResolvedAddressByGrid((prev) => (prev[gKey] === addr ? prev : { ...prev, [gKey]: addr }));
+        } else if (hasLiveCoords) {
+          ensureAddressForCoords(msg.lat as number, msg.lng as number);
+        }
+
+        const liveSafety =
+          msg.alertLevel === 'RED'
+            ? 'RED'
+            : msg.alertLevel === 'ORANGE'
+              ? 'ORANGE'
+              : msg.alertLevel === 'YELLOW' || msg.alertLevel === 'UNKNOWN'
+                ? 'YELLOW'
+                : 'GREEN';
+
+        setVehicles((prev) =>
+          prev.map((v) => {
+            if (!matchesPlate(v.id, msg.plate)) return v;
+            return {
+              ...v,
+              ...(hasLiveCoords
+                ? {
+                    lat: msg.lat as number,
+                    lng: msg.lng as number,
+                    gpsStatus: 'VALID' as VehicleGpsStatus,
+                    lastSeenAt: new Date(msg.timestamp || Date.now()).toISOString(),
+                  }
+                : {}),
+              safetyStatus: liveSafety,
+            };
+          })
+        );
+      } else if (msg.type === 'CAMERA_ALERT_SAVED') {
+        void fetchDashboardData('background');
+      }
+    });
 
     window.addEventListener('dl_vehicles_updated', handleDataUpdate);
     window.addEventListener('drivelinker:platform-sync', handleDataUpdate);
+    window.addEventListener('focus', handleDataUpdate);
     return () => {
       window.clearTimeout(initialTimer);
+      window.clearInterval(pollInterval);
       if (debounceTimer) clearTimeout(debounceTimer);
+      unsubscribeCamera();
       window.removeEventListener('dl_vehicles_updated', handleDataUpdate);
       window.removeEventListener('drivelinker:platform-sync', handleDataUpdate);
+      window.removeEventListener('focus', handleDataUpdate);
     };
-  }, [fetchDashboardData]);
+  }, [fetchDashboardData, ensureAddressForCoords]);
 
   const kpiStats = useMemo(() => {
     if (backendSummary) {
@@ -600,28 +864,72 @@ export default function Overview() {
     };
   }, [tenantId, currentViewDate, vehicles, backendContracts, today]);
 
-  // Chỉ đưa xe có tọa độ GPS thực tế lên bản đồ Leaflet (tránh cắm marker tại (0, 0) hoặc Đà Nẵng giả)
-  const mapVehicles = useMemo(() => vehicles
-    .filter((vehicle) => vehicle.status !== 'MAINTENANCE' && isValidGpsCoord(vehicle.lat, vehicle.lng))
-    .filter((vehicle) => {
-      if (safetyFilter === 'ALL') return true;
-      if (safetyFilter === 'RED') return vehicle.safetyStatus === 'RED' || vehicle.safetyStatus === 'ALERT';
-      if (safetyFilter === 'ORANGE') return vehicle.safetyStatus === 'ORANGE';
-      if (safetyFilter === 'YELLOW') return vehicle.safetyStatus === 'YELLOW' || vehicle.safetyStatus === 'WARNING';
-      if (safetyFilter === 'GREEN') return vehicle.safetyStatus === 'GREEN' || (!['RED', 'ALERT', 'ORANGE', 'YELLOW', 'WARNING'].includes(vehicle.safetyStatus));
-      return true;
-    })
-    .map((vehicle) => ({
-      vehicle,
-      position: [vehicle.lat, vehicle.lng] as [number, number],
-      icon: createVehicleIcon(vehicle.safetyStatus || 'GREEN', vehicle.id)
-    })), [vehicles, safetyFilter]);
+  // Đếm phương tiện chưa có GPS hợp lệ (NO_GPS / INVALID)
+  const unlocatedCount = useMemo(
+    () => vehicles.filter((v) => v.gpsStatus === 'NO_GPS' || v.gpsStatus === 'INVALID').length,
+    [vehicles]
+  );
+
+  // Chỉ đưa các phương tiện có tọa độ GPS thực tế hợp lệ lên bản đồ (tuyệt đối không cắm marker khi NO_GPS/INVALID)
+  // Nếu nhiều xe trùng khít 1 điểm (<5m), tách nhẹ vị trí ghim hiển thị (~15m) để mọi biển số đều nhấn chọn được mà không sửa tọa độ thật
+  const mapVehicles = useMemo(() => {
+    const filtered = vehicles
+      .filter((vehicle) => (vehicle.gpsStatus === 'VALID' || vehicle.gpsStatus === 'STALE') && isValidGpsCoord(vehicle.lat, vehicle.lng))
+      .filter((vehicle) => {
+        if (safetyFilter === 'ALL') return true;
+        if (safetyFilter === 'RED') return vehicle.safetyStatus === 'RED' || vehicle.safetyStatus === 'ALERT';
+        if (safetyFilter === 'ORANGE') return vehicle.safetyStatus === 'ORANGE';
+        if (safetyFilter === 'YELLOW') return vehicle.safetyStatus === 'YELLOW' || vehicle.safetyStatus === 'WARNING';
+        if (safetyFilter === 'GREEN') return vehicle.safetyStatus === 'GREEN' || (!['RED', 'ALERT', 'ORANGE', 'YELLOW', 'WARNING'].includes(vehicle.safetyStatus));
+        return true;
+      });
+
+    const clusterBuckets = new Map<string, OverviewVehicle[]>();
+    filtered.forEach((v) => {
+      const key = `${(v.lat as number).toFixed(4)},${(v.lng as number).toFixed(4)}`;
+      const arr = clusterBuckets.get(key) || [];
+      arr.push(v);
+      clusterBuckets.set(key, arr);
+    });
+
+    return filtered.map((vehicle) => {
+      const exactLat = vehicle.lat as number;
+      const exactLng = vehicle.lng as number;
+      const key = `${exactLat.toFixed(4)},${exactLng.toFixed(4)}`;
+      const bucket = clusterBuckets.get(key) || [vehicle];
+      let displayLat = exactLat;
+      let displayLng = exactLng;
+
+      if (bucket.length > 1) {
+        const idx = bucket.findIndex((item) => item.id === vehicle.id);
+        const angle = (2 * Math.PI * idx) / bucket.length;
+        const radiusDeg = 0.00014; // ~15m chỉ tách visual marker khi 2+ xe đỗ trùng tọa độ
+        displayLat = exactLat + radiusDeg * Math.cos(angle);
+        displayLng = exactLng + radiusDeg * Math.sin(angle);
+      }
+
+      return {
+        vehicle,
+        position: [displayLat, displayLng] as [number, number],
+        icon: createVehicleIcon(vehicle.safetyStatus || 'GREEN', vehicle.id, vehicle.gpsStatus)
+      };
+    });
+  }, [vehicles, safetyFilter]);
+
+  const mapBoundsPoints = useMemo<[number, number][]>(
+    () =>
+      vehicles
+        .filter((v) => (v.gpsStatus === 'VALID' || v.gpsStatus === 'STALE') && isValidGpsCoord(v.lat, v.lng))
+        .map((v) => [v.lat as number, v.lng as number]),
+    [vehicles]
+  );
 
   const panelData = useMemo(() => {
     let data = vehicles;
     if (activePanel === 'RENTING') data = vehicles.filter((v) => v.status === 'RENTING');
     if (activePanel === 'AVAILABLE') data = vehicles.filter((v) => v.status === 'AVAILABLE');
     if (activePanel === 'MAINTENANCE') data = vehicles.filter((v) => v.status === 'MAINTENANCE');
+    if (activePanel === 'NO_GPS') data = vehicles.filter((v) => v.gpsStatus === 'NO_GPS' || v.gpsStatus === 'INVALID');
 
     if (searchTerm) {
       const query = searchTerm.toLowerCase();
@@ -664,7 +972,7 @@ export default function Overview() {
 
           <div className="flex items-center gap-2.5">
             <button
-              onClick={() => fetchDashboardData(true)}
+              onClick={() => fetchDashboardData('manual')}
               disabled={isLoading}
               className="bg-white hover:bg-slate-50 border border-slate-200/80 text-slate-700 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 shadow-xs transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer group"
             >
@@ -815,7 +1123,7 @@ export default function Overview() {
                   <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${
                     safetyFilter === 'ALL' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
                   }`}>
-                    {vehicles.filter(v => v.status !== 'MAINTENANCE').length}
+                    {mapVehicles.length}
                   </span>
                 </button>
 
@@ -898,37 +1206,72 @@ export default function Overview() {
                     {vehicles.filter((v) => v.safetyStatus === 'GREEN' || (!['RED', 'ALERT', 'ORANGE', 'YELLOW', 'WARNING'].includes(v.safetyStatus))).length}
                   </span>
                 </button>
+
+                {unlocatedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel('NO_GPS')}
+                    className="ml-auto inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 cursor-pointer transition-colors shrink-0"
+                    title={language === 'vi' ? 'Bấm để xem danh sách xe chưa có GPS hoặc tọa độ không hợp lệ' : 'View vehicles without valid GPS'}
+                  >
+                    <AlertTriangle className="w-3 h-3" />
+                    <span>{language === 'vi' ? 'Chưa định vị' : 'Unlocated'}: {unlocatedCount}</span>
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* Khung Bản đồ Google Maps phủ toàn bộ không gian còn lại */}
+            {/* Khung Bản đồ Google Maps phủ toàn bộ không gian còn lại (giữ nguyên mount để không mất zoom/pan khi poll GPS) */}
             <div className="flex-1 w-full h-full relative z-0">
-              {!isLoading && (
-                <MapContainer
-                  center={mapCenter}
-                  zoom={13}
-                  scrollWheelZoom={true}
-                  className="w-full h-full z-0"
-                  style={{ height: '100%', width: '100%' }}
-                >
-                  <MapUpdater center={mapCenter} zoom={mapZoom} refreshKey={refreshKey} />
-                  <TileLayer
-                    attribution='&copy; <a href="https://maps.google.com" target="_blank" rel="noopener noreferrer">Google Maps</a>'
-                    url={`https://{s}.google.com/vt/lyrs=${mapType}&x={x}&y={y}&z={z}`}
-                    subdomains={['mt0', 'mt1', 'mt2', 'mt3']}
-                    maxZoom={20}
-                  />
-                  {mapVehicles.map(({ vehicle, position, icon }) => (
+              <MapContainer
+                center={mapCenter}
+                zoom={mapZoom}
+                scrollWheelZoom={true}
+                className="w-full h-full z-0"
+                style={{ height: '100%', width: '100%' }}
+              >
+                <MapViewportController
+                  boundsPoints={mapBoundsPoints}
+                  defaultCenter={mapCenter}
+                  defaultZoom={mapZoom}
+                  fitTrigger={fitTrigger}
+                  focusTarget={focusTarget}
+                />
+                <TileLayer
+                  attribution='&copy; <a href="https://maps.google.com" target="_blank" rel="noopener noreferrer">Google Maps</a>'
+                  url={`https://{s}.google.com/vt/lyrs=${mapType}&x={x}&y={y}&z={z}`}
+                  subdomains={['mt0', 'mt1', 'mt2', 'mt3']}
+                  maxZoom={20}
+                />
+                {mapVehicles.map(({ vehicle, position, icon }) => {
+                  const hasCoords = isValidGpsCoord(vehicle.lat, vehicle.lng);
+                  const gKey = hasCoords ? getCoordGridKey(vehicle.lat as number, vehicle.lng as number) : '';
+                  const resolvedAddr = gKey ? resolvedAddressByGrid[gKey] : '';
+                  const vehicleStatusText =
+                    vehicle.status === 'RENTING'
+                      ? t('overview.kpiRenting')
+                      : vehicle.status === 'AVAILABLE'
+                        ? t('overview.kpiAvailable')
+                        : t('overview.kpiMaintenance');
+                  const movementText =
+                    vehicle.movementStatus === 'MOVING'
+                      ? (language === 'vi' ? 'Đang di chuyển' : 'Moving')
+                      : (language === 'vi' ? 'Đang dừng' : 'Stopped');
+
+                  return (
                     <Marker
                       key={vehicle.id}
                       position={position}
                       icon={icon}
+                      eventHandlers={{
+                        click: () => ensureAddressForCoords(vehicle.lat, vehicle.lng),
+                      }}
                     >
                       <Popup>
-                        <div className="font-sans pt-1 min-w-[210px]">
+                        <div className="font-sans pt-1 min-w-[240px] max-w-[290px]">
                           <div className="flex items-center justify-between border-b border-slate-100 pb-1.5 mb-2 pr-4">
                             <span className="font-black text-slate-900 text-sm font-mono tracking-tight">{vehicle.id}</span>
-                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full font-mono ${vehicle.safetyStatus === 'RED'
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${vehicle.safetyStatus === 'RED'
                               ? 'bg-rose-100 text-rose-700 animate-pulse'
                               : vehicle.safetyStatus === 'ORANGE'
                                 ? 'bg-orange-100 text-orange-800'
@@ -936,11 +1279,22 @@ export default function Overview() {
                                   ? 'bg-amber-100 text-amber-800'
                                   : 'bg-emerald-100 text-emerald-800'
                               }`}>
-                              {vehicle.speed}
+                              {vehicle.safetyStatus === 'RED'
+                                ? (language === 'vi' ? 'Cảnh báo đỏ' : 'RED')
+                                : vehicle.safetyStatus === 'ORANGE'
+                                  ? (language === 'vi' ? 'Cảnh báo cam' : 'ORANGE')
+                                  : vehicle.safetyStatus === 'YELLOW'
+                                    ? (language === 'vi' ? 'Cảnh báo vàng' : 'YELLOW')
+                                    : (language === 'vi' ? 'An toàn' : 'SAFE')}
                             </span>
                           </div>
-                          <div className="space-y-1 text-xs text-slate-600">
+                          <div className="space-y-1.5 text-xs text-slate-600">
                             <p>👤 {t('overview.driverLabel')}: <strong className="text-slate-800">{vehicle.driver}</strong></p>
+                            <p>
+                              🚗 {language === 'vi' ? 'Trạng thái xe' : 'Vehicle'}:{' '}
+                              <strong className="text-slate-800">{vehicleStatusText}</strong>
+                              <span className="text-slate-400"> · {movementText}</span>
+                            </p>
                             <p>
                               🚨 {t('overview.statusLabel')}:{' '}
                               <strong className={
@@ -952,16 +1306,31 @@ export default function Overview() {
                                       ? 'text-amber-600'
                                       : 'text-emerald-600'
                               }>
-                                {vehicle.safetyStatus === 'RED'
-                                  ? t('tracking.statusDrowsy')
-                                  : vehicle.safetyStatus === 'ORANGE'
-                                    ? (language === 'vi' ? 'Ngáp sâu / Cảnh báo cam' : 'Severe Yawn / Orange Alert')
-                                    : vehicle.safetyStatus === 'YELLOW'
-                                      ? t('tracking.statusDistracted')
-                                      : t('tracking.statusSafeNormal')}
+                                {vehicle.safetyLabel}
                               </strong>
                             </p>
-                            <p className="text-[11px] text-slate-500 font-mono">🚗 {t('overview.typeLabel')}: {vehicle.type}</p>
+                            <p className="text-[11px] text-slate-700 leading-snug">
+                              📍 {language === 'vi' ? 'Vị trí' : 'Location'}:{' '}
+                              <strong>
+                                {resolvedAddr ||
+                                  (hasCoords
+                                    ? `${(vehicle.lat as number).toFixed(5)}, ${(vehicle.lng as number).toFixed(5)}`
+                                    : (language === 'vi' ? 'Chưa xác định vị trí' : 'Location unknown'))}
+                              </strong>
+                            </p>
+                            {hasCoords && (
+                              <p className="text-[10px] text-slate-400 font-mono">
+                                GPS: {(vehicle.lat as number).toFixed(5)}, {(vehicle.lng as number).toFixed(5)} ·{' '}
+                                <span className={vehicle.gpsStatus === 'VALID' ? 'text-emerald-600 font-semibold' : 'text-amber-600 font-semibold'}>
+                                  {vehicle.gpsStatus === 'VALID'
+                                    ? (language === 'vi' ? 'GPS hợp lệ' : 'Valid GPS')
+                                    : (language === 'vi' ? 'GPS cũ (>15p)' : 'Stale GPS')}
+                                </span>
+                              </p>
+                            )}
+                            <p className="text-[10px] text-slate-500">
+                              🕒 {language === 'vi' ? 'Cập nhật GPS' : 'GPS Updated'}: {formatGpsTimestampVN(vehicle.lastSeenAt, language)}
+                            </p>
                           </div>
                           <button
                             type="button"
@@ -975,8 +1344,21 @@ export default function Overview() {
                         </div>
                       </Popup>
                     </Marker>
-                  ))}
-                </MapContainer>
+                  );
+                })}
+              </MapContainer>
+
+              {!isLoading && vehicles.length > 0 && mapVehicles.length === 0 && (
+                <div className="pointer-events-none absolute inset-x-4 bottom-4 z-[400] flex justify-center">
+                  <div className="pointer-events-auto bg-white/95 backdrop-blur-xs border border-amber-200 text-amber-900 px-3.5 py-2 rounded-xl shadow-md text-xs font-semibold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+                    <span>
+                      {language === 'vi'
+                        ? 'Hiện chưa có phương tiện nào có tọa độ GPS hợp lệ (hệ thống không đặt vị trí giả lập).'
+                        : 'No vehicles currently have valid GPS coordinates (no synthetic pins placed).'}
+                    </span>
+                  </div>
+                </div>
               )}
             </div>
           </div>
@@ -1280,29 +1662,63 @@ export default function Overview() {
                 ))
               )
             ) : (
-              panelData.map((v, idx) => (
-                <div key={`panel-v-${v.id}-${idx}`} className="p-4 border border-slate-200/80 rounded-xl bg-white hover:border-sky-300 hover:shadow-xs transition-all cursor-pointer group">
-                  <div className="flex justify-between items-start mb-2">
-                    <span className="font-mono font-bold text-slate-800 text-base group-hover:text-sky-600 transition-colors">{v.id}</span>
-                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${v.status === 'RENTING' ? 'bg-emerald-100 text-emerald-700' :
-                      v.status === 'AVAILABLE' ? 'bg-sky-100 text-sky-700' : 'bg-amber-100 text-amber-700'
-                      }`}>
-                      {v.status === 'RENTING' ? t('overview.kpiRenting') : v.status === 'AVAILABLE' ? t('overview.kpiAvailable') : t('overview.kpiMaintenance')}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-end text-xs text-slate-500">
-                    <div>
-                      <p className="font-medium text-slate-700">{v.type}</p>
-                      <p className="mt-0.5">{t('overview.driverLabel')} <span className="text-slate-800 font-semibold">{v.driver}</span></p>
+              panelData.map((v, idx) => {
+                const hasCoords = (v.gpsStatus === 'VALID' || v.gpsStatus === 'STALE') && isValidGpsCoord(v.lat, v.lng);
+                const gKey = hasCoords ? getCoordGridKey(v.lat as number, v.lng as number) : '';
+                const addr = gKey ? resolvedAddressByGrid[gKey] : '';
+                return (
+                  <div
+                    key={`panel-v-${v.id}-${idx}`}
+                    onClick={() => {
+                      if (hasCoords) {
+                        ensureAddressForCoords(v.lat, v.lng);
+                        setFocusTarget({ lat: v.lat as number, lng: v.lng as number, seq: Date.now() });
+                      }
+                    }}
+                    className="p-4 border border-slate-200/80 rounded-xl bg-white hover:border-sky-300 hover:shadow-xs transition-all cursor-pointer group"
+                  >
+                    <div className="flex justify-between items-start mb-2">
+                      <span className="font-mono font-bold text-slate-800 text-base group-hover:text-sky-600 transition-colors">{v.id}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          v.gpsStatus === 'VALID'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : v.gpsStatus === 'STALE'
+                              ? 'bg-slate-100 text-slate-600 border border-slate-200'
+                              : v.gpsStatus === 'INVALID'
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                : 'bg-amber-50 text-amber-800 border border-amber-200'
+                        }`}>
+                          {v.gpsStatus === 'VALID'
+                            ? (language === 'vi' ? 'GPS hợp lệ' : 'Valid GPS')
+                            : v.gpsStatus === 'STALE'
+                              ? (language === 'vi' ? 'GPS cũ' : 'Stale GPS')
+                              : v.gpsStatus === 'INVALID'
+                                ? (language === 'vi' ? 'Tọa độ lỗi' : 'Invalid GPS')
+                                : (language === 'vi' ? 'Chưa xác định vị trí' : 'No GPS')}
+                        </span>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${v.status === 'RENTING' ? 'bg-emerald-100 text-emerald-700' :
+                          v.status === 'AVAILABLE' ? 'bg-sky-100 text-sky-700' : 'bg-amber-100 text-amber-700'
+                          }`}>
+                          {v.status === 'RENTING' ? t('overview.kpiRenting') : v.status === 'AVAILABLE' ? t('overview.kpiAvailable') : t('overview.kpiMaintenance')}
+                        </span>
+                      </div>
                     </div>
-                    {v.status !== 'MAINTENANCE' && (
-                      <span className="text-[10px] font-mono font-bold text-slate-500 bg-slate-100 px-2 py-1 rounded">
-                        {v.speed}
-                      </span>
-                    )}
+                    <div className="space-y-1 text-xs text-slate-500">
+                      <p className="font-medium text-slate-700">{v.type}</p>
+                      <p>{t('overview.driverLabel')} <span className="text-slate-800 font-semibold">{v.driver}</span></p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        📍 {hasCoords
+                          ? (addr || `${(v.lat as number).toFixed(5)}, ${(v.lng as number).toFixed(5)}`)
+                          : (language === 'vi' ? 'Chưa xác định vị trí GPS' : 'GPS position unavailable')}
+                      </p>
+                      <p className="text-[10px] text-slate-400">
+                        🕒 {formatGpsTimestampVN(v.lastSeenAt, language)}
+                      </p>
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
 
             {/* Empty State */}

@@ -30,6 +30,7 @@ export interface Vehicle {
   speed?: string;
   lat?: number;
   lng?: number;
+  lastSeenAt?: string;
   gpsOnline?: boolean;
   cameraOnline?: boolean;
   tenantId: string;
@@ -480,6 +481,19 @@ class VehicleService {
               ? String(beVehicle.driverPhone || '').trim()
               : String(existing?.driverPhone || '');
 
+            const rawLat = typeof beVehicle.lastLatitude === 'number' ? beVehicle.lastLatitude : null;
+            const rawLng = typeof beVehicle.lastLongitude === 'number' ? beVehicle.lastLongitude : null;
+            const hasValidBeCoords =
+              rawLat !== null &&
+              rawLng !== null &&
+              Number.isFinite(rawLat) &&
+              Number.isFinite(rawLng) &&
+              !(rawLat === 0 && rawLng === 0) &&
+              rawLat >= -90 &&
+              rawLat <= 90 &&
+              rawLng >= -180 &&
+              rawLng <= 180;
+
             syncedForTenant.push({
               ...(existing || {}),
               id: plate,
@@ -495,9 +509,11 @@ class VehicleService {
               driver: resolvedDriver,
               driverPhone: resolvedPhone,
               speed: beVehicle.lastSpeed !== undefined ? `${String(beVehicle.lastSpeed)} km/h` : (existing?.speed || '0 km/h'),
-              lat: typeof beVehicle.lastLatitude === 'number' ? beVehicle.lastLatitude : existing?.lat,
-              lng: typeof beVehicle.lastLongitude === 'number' ? beVehicle.lastLongitude : existing?.lng,
-              gpsOnline: beVehicle.lastSeenAt ? true : (existing?.gpsOnline ?? false),
+              // Không giữ tọa độ giả/cũ từ localStorage khi Backend không có tọa độ GPS hợp lệ
+              lat: hasValidBeCoords ? rawLat : undefined,
+              lng: hasValidBeCoords ? rawLng : undefined,
+              lastSeenAt: beVehicle.lastSeenAt ? String(beVehicle.lastSeenAt) : undefined,
+              gpsOnline: Boolean(hasValidBeCoords && beVehicle.lastSeenAt),
               cameraOnline: beVehicle.status === 'RENTED' ? true : (existing?.cameraOnline ?? false),
               tenantId,
               createdAt: beVehicle.createdAt ? new Date(String(beVehicle.createdAt)).getTime() : (existing?.createdAt || Date.now()),

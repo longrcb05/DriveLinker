@@ -11,6 +11,7 @@ export interface AiResultRequest {
   mar?: number;
   fps?: number;
   alertLevel?: string;
+  vehiclePlate?: string;
   occurredAt: string | Date;
 }
 

@@ -51,6 +51,8 @@ export class AnalyticsService {
 
     const whereClause: any = {
       organizationId,
+      // Loại bỏ các cảnh báo tốc độ cũ khỏi phân tích theo yêu cầu nghiệp vụ mới
+      alertType: { notIn: ['SPEEDING', 'OVERSPEED'] },
     };
 
     if (date) {
@@ -75,6 +77,13 @@ export class AnalyticsService {
             model: true,
             brand: true,
             driverName: true,
+            rentalContracts: {
+              where: { status: 'ACTIVE' },
+              include: {
+                customer: { select: { fullName: true } },
+              },
+              take: 1,
+            },
           },
         },
         resolver: {
@@ -91,12 +100,17 @@ export class AnalyticsService {
 
     return alerts.map((alert) => {
       const resolvedAt = alert.resolvedAt as Date | null;
+      const activeCustomerName = alert.vehicle?.rentalContracts?.[0]?.customer?.fullName || null;
+      const resolvedDriver =
+        (alert.vehicle?.driverName && alert.vehicle.driverName.trim()) ||
+        activeCustomerName ||
+        null;
       return {
         id: Number(alert.id),
         eventId: alert.eventId,
         vehicleId: alert.vehicleId,
         plateNumber: alert.vehicle?.licensePlate || 'N/A',
-        driver: alert.vehicle?.driverName || null,
+        driver: resolvedDriver,
         vehicleModel: alert.vehicle
           ? `${(alert.vehicle as { brand: string | null; model: string | null }).brand || ''} ${(alert.vehicle as { brand: string | null; model: string | null }).model || ''}`.trim()
           : 'N/A',
@@ -122,7 +136,10 @@ export class AnalyticsService {
    * Tính toán chỉ số hiệu suất an toàn (KPIs).
    */
   static async getKpis(organizationId: number, date?: string) {
-    const whereClause: any = { organizationId };
+    const whereClause: any = {
+      organizationId,
+      alertType: { notIn: ['SPEEDING', 'OVERSPEED'] },
+    };
 
     if (date) {
       whereClause.occurredAt = buildDayRange(date);

@@ -4,6 +4,8 @@ import RoleGuard from '@/common/security/RoleGuard';
 import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import VehicleService from '@/vehicle/service/VehicleService';
 
+export const dynamic = 'force-dynamic';
+
 /**
  * POST /api/vehicles
  * Thêm phương tiện mới thuộc doanh nghiệp hiện tại.
@@ -29,7 +31,9 @@ export async function GET(request: NextRequest) {
   try {
     const user = await RoleGuard.requireAuth(request);
     const list = await VehicleService.getAllVehicle(user.organizationId);
-    return ApiResponse.success(list);
+    const res = ApiResponse.success(list);
+    res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    return res;
   } catch (error: unknown) {
     return handleApiError(error, 'Lỗi tải danh sách phương tiện.');
   }

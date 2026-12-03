@@ -40,7 +40,24 @@ export class AlertService {
       throw new AppError(`Thiết bị ${deviceId} chưa được gán xe hoặc doanh nghiệp.`, 400);
     }
 
-    const vehicle = device.vehicle;
+    // Nếu Camera AI gửi kèm vehiclePlate thuộc cùng doanh nghiệp, gắn cảnh báo vào đúng xe đó
+    let vehicle = device.vehicle;
+    const requestedPlate = String(parsed.vehiclePlate || '').trim();
+    if (requestedPlate) {
+      const normalizedReq = requestedPlate.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const normalizedDev = vehicle.licensePlate.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (normalizedReq && normalizedReq !== normalizedDev) {
+        const orgVehicles = await prisma.vehicle.findMany({
+          where: { organizationId: device.organizationId },
+        });
+        const matched = orgVehicles.find(
+          (v) => v.licensePlate.toUpperCase().replace(/[^A-Z0-9]/g, '') === normalizedReq
+        );
+        if (matched) {
+          vehicle = matched;
+        }
+      }
+    }
     const isCloudEnv = Boolean(process.env.VERCEL || process.env.RENDER);
 
     // Cập nhật bộ nhớ đệm trạng thái thời gian thực theo đúng thiết bị & doanh nghiệp
@@ -67,11 +84,51 @@ export class AlertService {
       await AiLiveStateManager.persistToDb(device.deviceCode);
     }
 
-    // Idempotency check: Tránh trùng lặp sự kiện
+    // Idempotency check: Tránh trùng lặp sự kiện theo eventId hoặc trong cửa sổ 3 giây cùng xe + cùng loại
     const existingAlert = await prisma.alert.findUnique({
       where: { eventId: parsed.eventId },
     });
     if (existingAlert) {
+      return;
+    }
+
+    const windowStart = new Date(occurredAtDate.getTime() - 3000);
+    const windowEnd = new Date(occurredAtDate.getTime() + 3000);
+    const nearDuplicate = await prisma.alert.findFirst({
+      where: {
+        organizationId: device.organizationId,
+        vehicleId: vehicle.id,
+        alertType: parsed.alertType,
+        occurredAt: { gte: windowStart, lte: windowEnd },
+      },
+      select: { id: true },
+    });
+    if (nearDuplicate) {
+      return;
+    }
+
+    const normalizedAlertType = String(parsed.alertType || '').trim().toUpperCase();
+    const isNoFaceDistraction =
+      normalizedAlertType === 'NO_FACE' ||
+      normalizedAlertType === 'UNKNOWN' ||
+      normalizedAlertType === 'DISTRACTION';
+
+    // Quy tắc nghiệp vụ: Mất tập trung (dựa trên không có khuôn mặt) CHỈ tính khi đang lái xe; khi dừng xe không ghi nhận
+    const explicitStopped =
+      parsed.isDriving === false ||
+      parsed.movementStatus === 'STOPPED' ||
+      parsed.movementStatus === 'PARKED';
+    const explicitMoving =
+      parsed.isDriving === true || parsed.movementStatus === 'MOVING';
+    const vehicleIsStopped =
+      explicitStopped ||
+      (!explicitMoving &&
+        (vehicle.movementStatus === 'STOPPED' || vehicle.movementStatus === 'PARKED'));
+
+    if (isNoFaceDistraction && vehicleIsStopped) {
+      console.log(
+        `[Alert] Bỏ qua cảnh báo Mất tập trung (${normalizedAlertType}) vì xe ${vehicle.licensePlate} đang dừng (${parsed.movementStatus || vehicle.movementStatus}).`
+      );
       return;
     }
 
@@ -80,6 +137,11 @@ export class AlertService {
       device.organizationId,
       'Cảnh báo'
     );
+
+    const hasValidAlertCoords =
+      typeof parsed.latitude === 'number' &&
+      typeof parsed.longitude === 'number' &&
+      !(parsed.latitude === 0 && parsed.longitude === 0);
 
     const savedAlert = await prisma.alert.create({
       data: {
@@ -90,12 +152,29 @@ export class AlertService {
         alertType: parsed.alertType,
         severityLevel: parsed.severityLevel,
         drowsinessScore: parsed.drowsinessScore ?? null,
-        latitude: parsed.latitude ?? vehicle.lastLatitude ?? null,
-        longitude: parsed.longitude ?? vehicle.lastLongitude ?? null,
+        latitude: hasValidAlertCoords ? parsed.latitude! : (vehicle.lastLatitude ?? null),
+        longitude: hasValidAlertCoords ? parsed.longitude! : (vehicle.lastLongitude ?? null),
         resolutionStatus: 'NEW',
         occurredAt: occurredAtDate,
       },
     });
+
+    if (hasValidAlertCoords || explicitMoving) {
+      try {
+        await prisma.vehicle.update({
+          where: { id: vehicle.id },
+          data: {
+            ...(hasValidAlertCoords
+              ? { lastLatitude: parsed.latitude!, lastLongitude: parsed.longitude! }
+              : {}),
+            ...(explicitMoving ? { movementStatus: 'MOVING' } : {}),
+            lastSeenAt: occurredAtDate,
+          },
+        });
+      } catch {
+        // Không chặn luồng lưu cảnh báo nếu cập nhật vị trí xe gặp lỗi thoáng qua
+      }
+    }
 
     const realtimeEvent = new RealtimeAlertEvent(
       savedAlert.id.toString(),
@@ -250,11 +329,163 @@ export class AlertService {
       },
     });
 
+    // Chuyển trạng thái cảnh báo từ NEW -> IN_PROGRESS khi điều hành viên đã tác động can thiệp
+    let nextStatus = existingAlert.resolutionStatus;
+    if (existingAlert.resolutionStatus === 'NEW') {
+      await prisma.alert.update({
+        where: { id: numericId },
+        data: { resolutionStatus: 'IN_PROGRESS' },
+      });
+      nextStatus = 'IN_PROGRESS';
+    }
+
     return {
       id: createdAction.id.toString(),
       alertId: existingAlert.id.toString(),
       action: createdAction.action,
-      resolutionStatus: existingAlert.resolutionStatus,
+      resolutionStatus: nextStatus,
+    };
+  }
+
+  /**
+   * Ghi nhận trực tiếp cảnh báo từ tab Camera giả lập (/camera) đã đăng nhập JWT:
+   * - Hoạt động cho MỌI xe thuộc doanh nghiệp đang đăng nhập (kể cả xe chưa gắn thiết bị phần cứng PI-001
+   *   hoặc doanh nghiệp mới không dùng chung thiết bị với org #1).
+   * - Idempotent tuyệt đối theo eventId và chống trùng lặp gần (3s cùng xe + cùng loại) khi HF Spaces
+   *   cũng đồng thời đẩy qua /api/iot/alerts.
+   */
+  public static async saveCameraAlertForOrg(
+    organizationId: number,
+    request: AlertRequest
+  ): Promise<{ saved: boolean; skipped?: boolean; alertId?: string; vehiclePlate?: string }> {
+    const parsed = alertPayloadSchema.parse(request);
+    const occurredAtDate = new Date(parsed.occurredAt);
+    if (Number.isNaN(occurredAtDate.getTime())) {
+      throw new AppError('Thời gian occurredAt không hợp lệ.', 400);
+    }
+
+    const requestedPlate = String(parsed.vehiclePlate || '').trim();
+    const normalizedReq = requestedPlate.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+    const orgVehicles = await prisma.vehicle.findMany({
+      where: { organizationId },
+      orderBy: { id: 'asc' },
+    });
+
+    const vehicle =
+      (normalizedReq
+        ? orgVehicles.find(
+            (v) => v.licensePlate.toUpperCase().replace(/[^A-Z0-9]/g, '') === normalizedReq
+          )
+        : undefined) || orgVehicles[0];
+
+    if (!vehicle) {
+      throw new AppError('Không tìm thấy phương tiện thuộc doanh nghiệp để ghi nhận cảnh báo.', 404);
+    }
+
+    const normalizedAlertType = String(parsed.alertType || '').trim().toUpperCase();
+    const isNoFaceDistraction =
+      normalizedAlertType === 'NO_FACE' ||
+      normalizedAlertType === 'UNKNOWN' ||
+      normalizedAlertType === 'DISTRACTION';
+
+    const explicitStopped =
+      parsed.isDriving === false ||
+      parsed.movementStatus === 'STOPPED' ||
+      parsed.movementStatus === 'PARKED';
+    const explicitMoving =
+      parsed.isDriving === true || parsed.movementStatus === 'MOVING';
+    const vehicleIsStopped =
+      explicitStopped ||
+      (!explicitMoving &&
+        (vehicle.movementStatus === 'STOPPED' || vehicle.movementStatus === 'PARKED'));
+
+    if (isNoFaceDistraction && vehicleIsStopped) {
+      return { saved: false, skipped: true, vehiclePlate: vehicle.licensePlate };
+    }
+
+    // 1. Idempotency chuẩn theo eventId
+    const existingById = await prisma.alert.findUnique({
+      where: { eventId: parsed.eventId },
+    });
+    if (existingById) {
+      return {
+        saved: false,
+        skipped: true,
+        alertId: existingById.id.toString(),
+        vehiclePlate: vehicle.licensePlate,
+      };
+    }
+
+    // 2. Chống ghi đúp trong cửa sổ 3 giây cho cùng xe & cùng loại cảnh báo (tránh trùng giữa HF IoT & FE Bridge)
+    const windowStart = new Date(occurredAtDate.getTime() - 3000);
+    const windowEnd = new Date(occurredAtDate.getTime() + 3000);
+    const nearDuplicate = await prisma.alert.findFirst({
+      where: {
+        organizationId,
+        vehicleId: vehicle.id,
+        alertType: parsed.alertType,
+        occurredAt: { gte: windowStart, lte: windowEnd },
+      },
+      select: { id: true },
+    });
+    if (nearDuplicate) {
+      return {
+        saved: false,
+        skipped: true,
+        alertId: nearDuplicate.id.toString(),
+        vehiclePlate: vehicle.licensePlate,
+      };
+    }
+
+    const activeSession = await resolveOrCreateMonitoringSession(
+      vehicle.id,
+      organizationId,
+      'Cảnh báo'
+    );
+
+    const hasValidCoords =
+      typeof parsed.latitude === 'number' &&
+      typeof parsed.longitude === 'number' &&
+      !(parsed.latitude === 0 && parsed.longitude === 0);
+
+    const savedAlert = await prisma.alert.create({
+      data: {
+        eventId: parsed.eventId,
+        organizationId,
+        vehicleId: vehicle.id,
+        monitoringSessionId: activeSession.id,
+        alertType: parsed.alertType,
+        severityLevel: parsed.severityLevel,
+        drowsinessScore: parsed.drowsinessScore ?? null,
+        latitude: hasValidCoords ? parsed.latitude! : (vehicle.lastLatitude ?? null),
+        longitude: hasValidCoords ? parsed.longitude! : (vehicle.lastLongitude ?? null),
+        resolutionStatus: 'NEW',
+        occurredAt: occurredAtDate,
+      },
+    });
+
+    if (hasValidCoords || explicitMoving) {
+      try {
+        await prisma.vehicle.update({
+          where: { id: vehicle.id },
+          data: {
+            ...(hasValidCoords
+              ? { lastLatitude: parsed.latitude!, lastLongitude: parsed.longitude! }
+              : {}),
+            ...(explicitMoving ? { movementStatus: 'MOVING' } : {}),
+            lastSeenAt: occurredAtDate,
+          },
+        });
+      } catch {
+        // Không làm gián đoạn luồng ghi nhận cảnh báo
+      }
+    }
+
+    return {
+      saved: true,
+      alertId: savedAlert.id.toString(),
+      vehiclePlate: vehicle.licensePlate,
     };
   }
 }

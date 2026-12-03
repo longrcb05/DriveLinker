@@ -333,10 +333,9 @@ def _chup_anh_bang_chung(frame, reason_text, warning_level, timestamp_str, displ
     if face_box is not None:
         draw_smart_face_box(evidence_frame, face_box, label=box_label or format_vietnamese_label(reason_text, warning_level), color=lbl_color)
 
-    # 3. Lấy thông tin xe từ Config
+    # 3. Lấy thông tin xe từ Config (đã loại bỏ dòng tốc độ theo yêu cầu, giữ nguyên định vị GPS)
     bien_so  = getattr(Config, 'BIEN_SO_XE', 'CHUA_GAN_XE')
     dinh_vi  = getattr(Config, 'DINH_VI',    'N/A')
-    toc_do   = getattr(Config, 'TOC_DO',     'N/A')
 
     # 4. Danh sách các dòng chú thích sẽ in lên ảnh (nền hoàn toàn trong suốt)
     lines = [
@@ -344,7 +343,6 @@ def _chup_anh_bang_chung(frame, reason_text, warning_level, timestamp_str, displ
         f"VI PHAM      : {reason_text}",
         f"THOI GIAN    : {display_time}",
         f"BIEN SO XE   : {bien_so}",
-        f"TOC DO       : {toc_do}",
         f"DINH VI      : {dinh_vi}",
     ]
 
@@ -703,6 +701,18 @@ if __name__ == "__main__":
                             ts_missing = time.strftime("%Y%m%d_%H%M%S")
                             disp_missing = time.strftime("%d/%m/%Y %H:%M:%S")
                             missing_reason = f"KHONG_THAY_KHUON_MAT_{missing_duration:.1f}s"
+                            reason_vn = f"Camera không thấy khuôn mặt ({missing_duration:.1f}s)"
+                            missing_eid = None
+                            if _iot_client:
+                                missing_eid = _iot_client.enqueue_alert(
+                                    "NO_FACE",
+                                    "WARNING",
+                                    drowsiness_score=0,
+                                    reason=reason_vn,
+                                    folder="Unknown",
+                                    ear=0.0,
+                                    mar=0.0,
+                                )
                             img_unknown = _chup_anh_bang_chung(
                                 frame         = display_frame,
                                 reason_text   = missing_reason,
@@ -712,8 +722,9 @@ if __name__ == "__main__":
                                 face_box      = None,
                                 box_label     = None,
                                 iot_kwargs    = {
+                                    "alert_event_id": missing_eid,
                                     "folder": "Unknown",
-                                    "reason": f"Camera không thấy khuôn mặt ({missing_duration:.1f}s)",
+                                    "reason": reason_vn,
                                     "drowsiness_score": 0,
                                     "ear": 0.0,
                                     "mar": 0.0,
@@ -897,7 +908,15 @@ if __name__ == "__main__":
                 iot_ev_kwargs = None
                 if _iot_client:
                     sev = "CRITICAL" if v_level == "Danger" else ("DANGER" if v_level == "Orange" else "WARNING")
-                    atype = "YAWN" if "NGAP" in str(v_reason).upper() else "DROWSINESS"
+                    upper_reason = str(v_reason).upper()
+                    if "CHOP MAT" in upper_reason or "SLOW_BLINK" in upper_reason:
+                        atype = "SLOW_BLINK"
+                    elif "NGAP" in upper_reason or "YAWN" in upper_reason:
+                        atype = "YAWN"
+                    elif ("GUC DAU" in upper_reason or "CUI DAU" in upper_reason) and ("NHAM MAT" not in upper_reason and "NGU GAT" not in upper_reason):
+                        atype = "HEAD_DROP"
+                    else:
+                        atype = "DROWSINESS"
                     folder_name = "CanhBaoDo" if v_level == "Danger" else ("CanhBaoCam" if v_level == "Orange" else "CanhBaoVang")
                     cur_ear = ear_val_float if 'ear_val_float' in locals() else (ear[2] if 'ear' in locals() and isinstance(ear, (tuple, list)) else (ear if 'ear' in locals() else None))
                     cur_mar = mar if 'mar' in locals() else None
@@ -951,8 +970,14 @@ if __name__ == "__main__":
                 if _iot_client:
                     cur_ear = ear_val_float if 'ear_val_float' in locals() else (ear[2] if 'ear' in locals() and isinstance(ear, (tuple, list)) else (ear if 'ear' in locals() else None))
                     cur_mar = mar if 'mar' in locals() else None
+                    upper_danger = str(violation_reason).upper()
+                    danger_atype = (
+                        "HEAD_DROP"
+                        if ("GUC DAU" in upper_danger and "NHAM MAT" not in upper_danger and "NGU GAT" not in upper_danger)
+                        else "DROWSINESS"
+                    )
                     eid = _iot_client.enqueue_alert(
-                        "DROWSINESS",
+                        danger_atype,
                         "CRITICAL",
                         drowsiness_score=fatigue_manager.score,
                         reason=violation_reason,

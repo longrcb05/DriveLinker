@@ -11,6 +11,11 @@ export interface AlertRequest {
   longitude?: number;
   reason?: string;
   folder?: string;
+  ear?: number;
+  mar?: number;
+  vehiclePlate?: string;
+  isDriving?: boolean;
+  movementStatus?: 'MOVING' | 'STOPPED' | 'PARKED';
   occurredAt: string | Date;
 }
 

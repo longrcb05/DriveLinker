@@ -72,6 +72,8 @@ export interface AiEvidenceItem {
   timestamp?: number;
   mtimeMs?: number;
   speed: string;
+  latitude?: number | null;
+  longitude?: number | null;
   location: string;
   duration?: string;
   actionTaken: string;
@@ -959,9 +961,23 @@ export default function LiveTracking() {
               const vehicleAlerts = foundAlert?.list || [];
               const evidences: AiEvidenceItem[] = vehicleAlerts.map((a) => {
                 const sevRaw = String(a.severityLevel || '').toUpperCase();
+                const typeUpper = String(a.alertType || '').toUpperCase();
+                const isNoFace =
+                  typeUpper === 'NO_FACE' ||
+                  typeUpper === 'UNKNOWN' ||
+                  typeUpper === 'DISTRACTION' ||
+                  typeUpper.includes('KHONG_THAY_KHUON_MAT');
                 const sev = sevRaw === 'CRITICAL' || sevRaw === 'HIGH' ? 'HIGH' : sevRaw === 'DANGER' || sevRaw === 'MEDIUM' ? 'MEDIUM' : 'LOW';
                 const aLevel: AiEvidenceItem['alertLevel'] =
-                  sev === 'HIGH' ? 'RED' : a.alertType === 'YAWN' || sevRaw === 'DANGER' ? 'ORANGE' : sev === 'MEDIUM' ? 'YELLOW' : 'SAFE';
+                  isNoFace
+                    ? 'UNKNOWN'
+                    : sev === 'HIGH'
+                      ? 'RED'
+                      : a.alertType === 'YAWN' || sevRaw === 'DANGER'
+                        ? 'ORANGE'
+                        : sev === 'MEDIUM' || sevRaw === 'WARNING'
+                          ? 'YELLOW'
+                          : 'SAFE';
                 return {
                   id: String(a.id || a.eventId || Math.random()),
                   image: a.evidenceImageUrl || '',
@@ -969,19 +985,22 @@ export default function LiveTracking() {
                     ? new Date(a.occurredAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
                     : '--:--:--',
                   date: a.occurredAt ? String(a.occurredAt).slice(0, 10) : 'Hôm nay',
-                  type: a.alertType === 'DROWSINESS' ? 'DROWSY' : a.alertType === 'YAWN' ? 'YAWN' : 'SLOW_BLINK',
-                  typeName:
-                    a.alertType === 'DROWSINESS'
+                  type: isNoFace ? 'NO_FACE' : a.alertType === 'DROWSINESS' ? 'DROWSY' : a.alertType === 'YAWN' ? 'YAWN' : 'SLOW_BLINK',
+                  typeName: isNoFace
+                    ? 'Mất tập trung - Không thấy khuôn mặt'
+                    : a.alertType === 'DROWSINESS'
                       ? 'Cảnh báo ngủ gật (AI DMS)'
                       : a.alertType === 'YAWN'
                         ? 'Ngáp sâu liên tục'
-                        : (a.alertType || 'Cảnh báo an toàn'),
+                        : a.alertType === 'SLOW_BLINK'
+                          ? 'Chớp mắt chậm'
+                          : (a.alertType || 'Cảnh báo an toàn'),
                   severity: sev,
                   alertLevel: aLevel,
-                  ear: sev === 'HIGH' ? 0.14 : 0.25,
-                  mar: a.alertType === 'YAWN' ? 0.72 : 0.24,
-                  speed: `${Number(p.speed || 0)} km/h`,
-                  location: p.latitude && p.longitude ? `${Number(p.latitude).toFixed(4)}, ${Number(p.longitude).toFixed(4)}` : 'Đang cập nhật GPS',
+                  ear: isNoFace ? 0 : sev === 'HIGH' ? 0.14 : 0.25,
+                  mar: isNoFace ? 0 : a.alertType === 'YAWN' ? 0.72 : 0.24,
+                  speed: '',
+                  location: p.latitude && p.longitude ? `${Number(p.latitude).toFixed(4)}, ${Number(p.longitude).toFixed(4)}` : '',
                   actionTaken: a.resolutionNote || a.resolutionStatus || 'Chờ xử lý',
                 };
               });
@@ -1154,10 +1173,11 @@ export default function LiveTracking() {
     return () => window.clearTimeout(timer);
   }, [plateParam, vehicles]);
 
-  // Reset ảnh xem trước và hiệu ứng cảnh báo mới khi chuyển phương tiện
+  // Reset ảnh xem trước, ảnh bằng chứng cũ và hiệu ứng cảnh báo mới ngay khi chuyển phương tiện để không lẫn ảnh/địa chỉ giữa các camera
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setPreviewEvidence(null);
+      setRealAiEvidence(null);
       setIsNewAlertFlash(false);
     }, 0);
     return () => window.clearTimeout(timer);
@@ -1168,14 +1188,41 @@ export default function LiveTracking() {
     return vehicles.find(v => v.id === selectedVehicleId) || vehicles[0];
   }, [vehicles, selectedVehicleId]);
 
-  // Chuyển đổi tọa độ GPS của xe đang chọn sang địa chỉ thực tế (có cache RAM + localStorage, không gọi lặp)
+  // Bằng chứng hình ảnh đang hiển thị của ĐÚNG xe đang chọn (không bao giờ lấy ảnh từ camera xe khác)
+  const currentEvidence = useMemo(() => {
+    const plate = activeVehicle?.plate || '';
+    const belongsToActive = (ev: AiEvidenceItem | null | undefined) => {
+      if (!ev) return false;
+      if (!plate || !ev.licensePlate) return true;
+      return matchesPlate(ev.licensePlate, plate);
+    };
+    if (previewEvidence && belongsToActive(previewEvidence)) return previewEvidence;
+    if (realAiEvidence?.recent && belongsToActive(realAiEvidence.recent)) return realAiEvidence.recent;
+    if (realAiEvidence && (!realAiEvidence.items || realAiEvidence.items.length === 0)) {
+      return null;
+    }
+    return belongsToActive(activeVehicle?.recentEvidence) ? (activeVehicle?.recentEvidence || null) : null;
+  }, [previewEvidence, realAiEvidence, activeVehicle]);
+
+  // Tọa độ hiển thị hợp nhất của thanh địa chỉ phía trên: luôn ưu tiên tọa độ gắn với ảnh camera đang hiển thị rồi mới tới tọa độ xe
+  const activeHeaderCoords = useMemo<{ lat: number; lng: number } | null>(() => {
+    if (currentEvidence && isValidGpsCoords(currentEvidence.latitude, currentEvidence.longitude)) {
+      return { lat: currentEvidence.latitude as number, lng: currentEvidence.longitude as number };
+    }
+    if (activeVehicle && isValidGpsCoords(activeVehicle.lat, activeVehicle.lng)) {
+      return { lat: activeVehicle.lat, lng: activeVehicle.lng };
+    }
+    return null;
+  }, [currentEvidence, activeVehicle]);
+
+  // Chuyển đổi tọa độ GPS của ảnh camera / xe đang chọn sang địa chỉ thực tế (có cache RAM + localStorage, không gọi lặp)
   useEffect(() => {
-    if (!activeVehicle || !isValidGpsCoords(activeVehicle.lat, activeVehicle.lng)) return;
-    const gridKey = getCoordGridKey(activeVehicle.lat, activeVehicle.lng);
+    if (!activeHeaderCoords) return;
+    const gridKey = getCoordGridKey(activeHeaderCoords.lat, activeHeaderCoords.lng);
     if (resolvedAddressByGrid[gridKey]) return;
 
     let active = true;
-    const cached = getCachedReverseAddress(activeVehicle.lat, activeVehicle.lng);
+    const cached = getCachedReverseAddress(activeHeaderCoords.lat, activeHeaderCoords.lng);
     if (cached) {
       const timer = window.setTimeout(() => {
         if (active) {
@@ -1188,7 +1235,7 @@ export default function LiveTracking() {
       };
     }
 
-    void reverseGeocodeVietnamese(activeVehicle.lat, activeVehicle.lng).then((addr) => {
+    void reverseGeocodeVietnamese(activeHeaderCoords.lat, activeHeaderCoords.lng).then((addr) => {
       if (active && addr) {
         setResolvedAddressByGrid((prev) => ({ ...prev, [gridKey]: addr }));
       }
@@ -1196,7 +1243,7 @@ export default function LiveTracking() {
     return () => {
       active = false;
     };
-  }, [activeVehicle, resolvedAddressByGrid]);
+  }, [activeHeaderCoords, resolvedAddressByGrid]);
 
   // Đồng bộ thời gian thực 2 chiều giữa tab Hệ thống (/tracking) và tab Camera giả lập (/camera)
   useEffect(() => {
@@ -1368,9 +1415,13 @@ export default function LiveTracking() {
 
           const shouldUseEvidenceMetrics = isBrandNewEvidence || !hasLiveTelemetryForPlate;
 
+          const hasEvidenceCoords = isValidGpsCoords(incomingRecent.latitude, incomingRecent.longitude);
+
           return {
             ...v,
             status: shouldUseEvidenceMetrics ? evidenceStatus : v.status,
+            lat: hasEvidenceCoords ? (incomingRecent.latitude as number) : v.lat,
+            lng: hasEvidenceCoords ? (incomingRecent.longitude as number) : v.lng,
             currentEar:
               shouldUseEvidenceMetrics && typeof incomingRecent.ear === 'number'
                 ? incomingRecent.ear
@@ -1548,17 +1599,6 @@ export default function LiveTracking() {
       }
     };
   }, []);
-
-  // Bằng chứng hình ảnh đang hiển thị (ưu tiên ảnh preview, ảnh thực tế quét từ AI, hoặc ảnh mặc định)
-  const currentEvidence = useMemo(() => {
-    if (previewEvidence) return previewEvidence;
-    if (realAiEvidence?.recent) return realAiEvidence.recent;
-    // Nếu xe đang chọn không có ảnh thực tế (do AI chỉ gắn trên xe đang giám sát), trả về null để hiển thị empty state
-    if (realAiEvidence && (!realAiEvidence.items || realAiEvidence.items.length === 0)) {
-      return null;
-    }
-    return activeVehicle?.recentEvidence || null;
-  }, [previewEvidence, realAiEvidence, activeVehicle]);
 
   // Trạng thái 4 mức thời gian thực của xe đang chọn (khớp 100% với thẻ danh sách bên trái)
   const activeVehicleLiveAlertLevel: 'RED' | 'ORANGE' | 'YELLOW' | 'SAFE' = useMemo(() => {
@@ -2265,14 +2305,13 @@ export default function LiveTracking() {
                     <span className="text-[11px] text-slate-400 truncate">· {v.model}</span>
                   </div>
 
-                  {/* Hàng 3: Thông số nhanh */}
+                  {/* Hàng 3: Thông số nhanh (EAR / MAR, đã bỏ tốc độ theo yêu cầu) */}
                   <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500 font-mono tabular-nums">
                     <div className="flex items-center gap-2">
-                      <span>{v.speed} km/h</span>
-                      <span className="text-slate-300">|</span>
                       <span>
                         EAR <strong className={v.currentEar < 0.25 ? 'text-rose-600' : 'text-slate-700'}>{v.currentEar.toFixed(2)}</strong>
                       </span>
+                      <span className="text-slate-300">|</span>
                       <span>
                         MAR <strong className={v.currentMar >= 0.85 ? 'text-orange-600' : 'text-slate-700'}>{v.currentMar.toFixed(2)}</strong>
                       </span>
@@ -2327,25 +2366,28 @@ export default function LiveTracking() {
                     <Phone className="w-3 h-3 text-slate-400" />
                     {activeVehicle.driverPhone}
                   </span>
-                  <span className="font-mono">{activeVehicle.speed} km/h</span>
                   {(() => {
-                    const hasCoords = isValidGpsCoords(activeVehicle.lat, activeVehicle.lng);
-                    const gridKey = hasCoords ? getCoordGridKey(activeVehicle.lat, activeVehicle.lng) : '';
+                    const hasCoords = Boolean(activeHeaderCoords);
+                    const gridKey = activeHeaderCoords ? getCoordGridKey(activeHeaderCoords.lat, activeHeaderCoords.lng) : '';
                     const resolvedAddr = gridKey ? resolvedAddressByGrid[gridKey] : '';
-                    const rawLoc = activeVehicle.recentEvidence?.location || '';
-                    const looksLikeRawCoords = /^-?\d+\.\d+\s*,\s*-?\d+\.\d+$/.test(rawLoc.trim());
+                    const rawLoc = (currentEvidence?.location || activeVehicle.recentEvidence?.location || '').trim();
+                    const isGenericOrRawCoords =
+                      !rawLoc ||
+                      rawLoc === 'Tọa độ GPS Trạm Giám Sát' ||
+                      rawLoc === 'Đang cập nhật GPS' ||
+                      /^-?\d+\.\d+\s*,\s*-?\d+\.\d+$/.test(rawLoc);
                     const displayLoc =
                       resolvedAddr ||
-                      (!looksLikeRawCoords && rawLoc ? rawLoc : '') ||
-                      (hasCoords
-                        ? `Đang xác định địa chỉ (${activeVehicle.lat.toFixed(4)}, ${activeVehicle.lng.toFixed(4)})`
+                      (!isGenericOrRawCoords ? rawLoc : '') ||
+                      (hasCoords && activeHeaderCoords
+                        ? `Đang xác định địa chỉ (${activeHeaderCoords.lat.toFixed(4)}, ${activeHeaderCoords.lng.toFixed(4)})`
                         : 'Chưa xác định vị trí');
                     return (
                       <span
-                        className="inline-flex items-center gap-1 truncate max-w-[340px]"
+                        className="inline-flex items-center gap-1 truncate max-w-[380px]"
                         title={
-                          hasCoords
-                            ? `${displayLoc} · GPS: ${activeVehicle.lat.toFixed(5)}, ${activeVehicle.lng.toFixed(5)}`
+                          hasCoords && activeHeaderCoords
+                            ? `${displayLoc} · GPS: ${activeHeaderCoords.lat.toFixed(5)}, ${activeHeaderCoords.lng.toFixed(5)}`
                             : displayLoc
                         }
                       >

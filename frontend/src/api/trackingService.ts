@@ -9,6 +9,8 @@ export interface TrackingKpi {
   activeAlertsCount: number;
 }
 
+export type VehicleGpsStatus = 'VALID' | 'STALE' | 'NO_GPS' | 'INVALID';
+
 export interface LiveVehiclePosition {
   id: number;
   plateNumber: string;
@@ -22,6 +24,8 @@ export interface LiveVehiclePosition {
   movementStatus: string;
   latitude: number | null;
   longitude: number | null;
+  gpsStatus?: VehicleGpsStatus;
+  gpsAgeSeconds?: number | null;
   speed: number;
   heading: number;
   lastSeenAt: string | null;
@@ -49,6 +53,17 @@ export const trackingService = {
 
   getPositions: async () => {
     const res = await axiosClient.get('/tracking/positions');
+    return res.data;
+  },
+
+  updateCameraGps: async (payload: {
+    vehiclePlate: string;
+    latitude: number;
+    longitude: number;
+    movementStatus?: 'MOVING' | 'STOPPED' | 'PARKED';
+    recordedAt?: string;
+  }) => {
+    const res = await axiosClient.post('/tracking/camera-gps', payload);
     return res.data;
   },
 
