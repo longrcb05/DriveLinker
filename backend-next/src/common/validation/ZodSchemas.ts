@@ -3,17 +3,17 @@ import { z } from 'zod';
 export const telemetryPayloadSchema = z.object({
   eventId: z.string().trim().min(1, 'Thiếu eventId').max(50, 'eventId tối đa 50 ký tự'),
   latitude: z
-    .number({ invalid_type_error: 'Vĩ độ (latitude) phải là số' })
+    .number({ error: 'Vĩ độ (latitude) phải là số' })
     .finite('Vĩ độ không hợp lệ')
     .min(-90, 'Vĩ độ phải >= -90')
     .max(90, 'Vĩ độ phải <= 90'),
   longitude: z
-    .number({ invalid_type_error: 'Kinh độ (longitude) phải là số' })
+    .number({ error: 'Kinh độ (longitude) phải là số' })
     .finite('Kinh độ không hợp lệ')
     .min(-180, 'Kinh độ phải >= -180')
     .max(180, 'Kinh độ phải <= 180'),
   speed: z
-    .number({ invalid_type_error: 'Tốc độ phải là số' })
+    .number({ error: 'Tốc độ phải là số' })
     .finite('Tốc độ không hợp lệ')
     .min(0, 'Tốc độ không được âm')
     .max(300, 'Tốc độ không được vượt quá 300 km/h')
@@ -25,7 +25,7 @@ export const telemetryPayloadSchema = z.object({
 export const aiResultPayloadSchema = z.object({
   eventId: z.string().trim().min(1, 'Thiếu eventId').max(50, 'eventId tối đa 50 ký tự'),
   drowsinessScore: z
-    .number({ invalid_type_error: 'drowsinessScore phải là số' })
+    .number({ error: 'drowsinessScore phải là số' })
     .finite()
     .min(0, 'drowsinessScore phải >= 0')
     .max(100, 'drowsinessScore phải <= 100')
@@ -42,7 +42,7 @@ export const aiResultPayloadSchema = z.object({
 
 export const priceRequestPayloadSchema = z.object({
   proposedPrice: z
-    .number({ invalid_type_error: 'Giá đề xuất phải là số' })
+    .number({ error: 'Giá đề xuất phải là số' })
     .finite('Giá đề xuất không hợp lệ')
     .positive('Giá đề xuất phải lớn hơn 0')
     .max(10_000_000_000, 'Giá đề xuất vượt quá giới hạn 10 tỷ VNĐ'),

@@ -4,28 +4,14 @@ import RoleGuard from '@/common/security/RoleGuard';
 import JwtService from '@/common/security/JwtService';
 import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import { parsePositiveIntId } from '@/common/validation/InputValidator';
-import { execSync } from 'child_process';
-import os from 'os';
 import prisma from '@/lib/prisma';
 import AiLiveStateManager from '@/ai/service/AiLiveStateManager';
+import AiProcessService from '@/ai/service/AiProcessService';
 
 /**
  * GET /api/ai/status
- * Kiểm tra trạng thái hoạt động thực tế của tiến trình DriverLinkerAI (Online / Offline)
- * kết hợp với bộ nhớ đệm trạng thái thời gian thực (Telemetry, Alert, Evidence)
- * cô lập theo doanh nghiệp của tài khoản đang đăng nhập.
+ * Kiểm tra trạng thái hoạt động thực tế của DriverLinkerAI và trả về trạng thái live theo doanh nghiệp.
  */
-const globalForAiProc = globalThis as unknown as {
-  __aiOsProcessCache?: { isRunning: boolean; pid: number | null; checkedAt: number };
-};
-
-function getOsProcessCache() {
-  if (!globalForAiProc.__aiOsProcessCache) {
-    globalForAiProc.__aiOsProcessCache = { isRunning: false, pid: null, checkedAt: 0 };
-  }
-  return globalForAiProc.__aiOsProcessCache;
-}
-
 export async function GET(request: NextRequest) {
   try {
     const user = await RoleGuard.requireAuth(request);
@@ -47,7 +33,11 @@ export async function GET(request: NextRequest) {
       orderBy: { id: 'asc' },
     });
 
-    const localAiDeviceCode = (process.env.LOCAL_AI_DEVICE_CODE || process.env.DEFAULT_DEVICE_CODE || 'PI-001').trim();
+    const localAiDeviceCode = (
+      process.env.LOCAL_AI_DEVICE_CODE ||
+      process.env.DEFAULT_DEVICE_CODE ||
+      'PI-001'
+    ).trim();
     const ownsLocalAiDevice = Boolean(device && device.deviceCode === localAiDeviceCode);
     const isCloudEnv = Boolean(process.env.VERCEL || process.env.RENDER);
 
@@ -57,47 +47,9 @@ export async function GET(request: NextRequest) {
     if (device && AiLiveStateManager.isTelemetryFresh(device.deviceCode)) {
       isRunning = true;
     } else if (!isCloudEnv && ownsLocalAiDevice) {
-      const now = Date.now();
-      const cachedOsProcessCheck = getOsProcessCache();
-      if (now - cachedOsProcessCheck.checkedAt < 4000) {
-        isRunning = cachedOsProcessCheck.isRunning;
-        pid = cachedOsProcessCheck.pid;
-      } else {
-        if (os.platform() === 'win32') {
-          try {
-            const output = execSync(
-              'powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name=\'python.exe\' OR Name=\'pythonw.exe\'\\" | Where-Object { $_.CommandLine -match \'main\\.py\' } | Select-Object -First 1 -ExpandProperty ProcessId"',
-              {
-                encoding: 'utf8',
-                stdio: ['pipe', 'pipe', 'ignore'],
-                timeout: 1800,
-              }
-            ).trim();
-            const parsedPid = parseInt(output, 10);
-            if (!Number.isNaN(parsedPid) && parsedPid > 0) {
-              isRunning = true;
-              pid = parsedPid;
-            }
-          } catch {
-            // Bỏ qua lỗi nếu kiểm tra tiến trình gặp trục trặc
-          }
-        } else {
-          try {
-            const output = execSync(`pgrep -f "DriverLinkerAI.*main.py"`, {
-              encoding: 'utf8',
-              stdio: ['pipe', 'pipe', 'ignore'],
-              timeout: 3000,
-            }).trim();
-            if (output) {
-              isRunning = true;
-              pid = parseInt(output.split('\n')[0], 10);
-            }
-          } catch {
-            // Không tìm thấy tiến trình
-          }
-        }
-        globalForAiProc.__aiOsProcessCache = { isRunning, pid, checkedAt: now };
-      }
+      const proc = AiProcessService.getCachedLocalStatus();
+      isRunning = proc.isRunning;
+      pid = proc.pid;
     }
 
     const liveState = await AiLiveStateManager.getLiveState(isRunning, pid, {

@@ -115,11 +115,13 @@ try {
       `Phải chặn đường dẫn độc hại: ${folder}/${file}`
     );
   }
-  // Kiểm tra EvidenceController thực tế trên Backend có kiểm tra path traversal
-  const evidenceCtrlPath = path.join(ROOT_DIR, 'backend-next', 'src', 'tracking', 'controller', 'EvidenceController.ts');
-  assert(fs.existsSync(evidenceCtrlPath), 'EvidenceController.ts phải tồn tại');
-  const evidenceCtrlSrc = fs.readFileSync(evidenceCtrlPath, 'utf8');
-  assert(evidenceCtrlSrc.includes('..') || evidenceCtrlSrc.includes('path.basename'), 'EvidenceController phải có lớp chặn path traversal');
+  // Kiểm tra EvidenceService & route handler thực tế trên Backend có kiểm tra path traversal
+  const evidenceServicePath = path.join(ROOT_DIR, 'backend-next', 'src', 'tracking', 'service', 'EvidenceService.ts');
+  const evidenceRoutePath = path.join(ROOT_DIR, 'backend-next', 'src', 'app', 'api', 'tracking', 'ai-evidence', 'file', 'route.ts');
+  assert(fs.existsSync(evidenceServicePath), 'EvidenceService.ts phải tồn tại');
+  assert(fs.existsSync(evidenceRoutePath), 'tracking/ai-evidence/file/route.ts phải tồn tại');
+  const evidenceServiceSrc = fs.readFileSync(evidenceServicePath, 'utf8');
+  assert(evidenceServiceSrc.includes('..') || evidenceServiceSrc.includes('path.basename'), 'EvidenceService phải có lớp chặn path traversal');
   console.log('✅ PASS: Tất cả các ca tấn công Path Traversal đều bị chặn.\n');
 
   // TC-5: Kiểm tra scripts/run-all.js cú pháp + bộ lọc LISTENING PID (AI-M2)
