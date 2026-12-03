@@ -51,27 +51,27 @@ export interface WakeLockSentinelLike {
 }
 
 const STREAM_PROFILES: Record<AdaptiveTier, AdaptiveStreamProfile> = {
-  // Tối ưu kích thước gói JPEG (~8-15KB) khớp trực tiếp với MediaPipe & YOLO imgsz=320:
-  // Giảm 4x dung lượng upload sang HF Spaces nhưng giữ nguyên độ chính xác EAR/MAR/Pitch và tốc độ cao gấp 3-5x.
+  // Đồng bộ chuẩn 640x480 giống hệt Localhost (không thu nhỏ ảnh khi deploy);
+  // Chỉ hạ nhẹ xuống 512x384 / 480x360 khi mạng di động 3G/chập chờn cực yếu (và server luôn xuất bằng chứng chuẩn 640x480).
   HIGH: {
     tier: 'HIGH',
-    width: 400,
-    height: 300,
-    jpegQuality: 0.62,
-    intervalMs: 40,
+    width: 640,
+    height: 480,
+    jpegQuality: 0.78,
+    intervalMs: 45,
   },
   MEDIUM: {
     tier: 'MEDIUM',
-    width: 320,
-    height: 240,
-    jpegQuality: 0.56,
-    intervalMs: 55,
+    width: 512,
+    height: 384,
+    jpegQuality: 0.70,
+    intervalMs: 60,
   },
   LOW: {
     tier: 'LOW',
-    width: 256,
-    height: 192,
-    jpegQuality: 0.48,
+    width: 480,
+    height: 360,
+    jpegQuality: 0.62,
     intervalMs: 90,
   },
 };

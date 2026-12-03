@@ -25,13 +25,24 @@
  */
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useLanguage } from '../context/languageStore';
 import { matchesPlate } from '../services/vehicleService';
 import { trackingService } from '../api/trackingService';
 import { alertService } from '../api/dashboardService';
 import { hasRealTenantToken, isKnownDemoTenant } from '../api/axiosClient';
 import { getErrorMessage } from '../utils/errorUtils';
+import {
+  CAMERA_WINDOW_NAME,
+  broadcastCameraSync,
+  subscribeCameraSync,
+} from '../utils/cameraTabSync';
+import {
+  getCachedReverseAddress,
+  getCoordGridKey,
+  isValidGpsCoords,
+  reverseGeocodeVietnamese,
+} from '../utils/reverseGeocode';
 import {
   ChevronRight, Search, Camera,
   AlertTriangle, Clock, X,
@@ -692,7 +703,6 @@ const resolveImageUrl = (imgUrl?: string | null): string => {
 
 export default function LiveTracking() {
   const { language, t } = useLanguage();
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const plateParam = searchParams.get('plate');
 
@@ -849,6 +859,10 @@ export default function LiveTracking() {
   const [cabinAlarmAlert, setCabinAlarmAlert] = useState<string | null>(null);
   // Ghi nhớ khóa cảnh báo đỏ đã được người dùng chủ động đóng để không tự bật lại sau mỗi chu kỳ polling
   const [dismissedEmergencyKey, setDismissedEmergencyKey] = useState<string | null>(null);
+  // Tham chiếu tab Camera giả lập mở song song (tránh đè tab hiện tại & tránh mở trùng tab)
+  const cameraWindowRef = useRef<Window | null>(null);
+  // Bộ nhớ tạm địa chỉ thực tế đã Reverse Geocoding theo ô lưới GPS (tọa độ gốc vẫn giữ nguyên trong state/DB)
+  const [resolvedAddressByGrid, setResolvedAddressByGrid] = useState<Record<string, string>>({});
 
   // Cập nhật danh sách xe khi chuyển đổi tenant
   useEffect(() => {
@@ -1028,7 +1042,14 @@ export default function LiveTracking() {
                 lng: typeof p.longitude === 'number' ? p.longitude : 0,
                 currentEar: recentEv.ear ?? 0.3,
                 currentMar: recentEv.mar ?? 0.16,
-                lastSeen: p.lastSeenAt ? new Date(p.lastSeenAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : 'Vừa xong',
+                lastSeen: p.lastSeenAt
+                  ? new Date(p.lastSeenAt).toLocaleTimeString('vi-VN', {
+                      timeZone: 'Asia/Ho_Chi_Minh',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: false,
+                    })
+                  : 'Vừa xong',
                 lastUpdatedAt: !isNaN(parsedSeen) ? parsedSeen : now,
                 recentEvidence: recentEv,
                 historyEvidences: evidences,
@@ -1146,6 +1167,117 @@ export default function LiveTracking() {
   const activeVehicle = useMemo<LiveVehicle | undefined>(() => {
     return vehicles.find(v => v.id === selectedVehicleId) || vehicles[0];
   }, [vehicles, selectedVehicleId]);
+
+  // Chuyển đổi tọa độ GPS của xe đang chọn sang địa chỉ thực tế (có cache RAM + localStorage, không gọi lặp)
+  useEffect(() => {
+    if (!activeVehicle || !isValidGpsCoords(activeVehicle.lat, activeVehicle.lng)) return;
+    const gridKey = getCoordGridKey(activeVehicle.lat, activeVehicle.lng);
+    if (resolvedAddressByGrid[gridKey]) return;
+
+    let active = true;
+    const cached = getCachedReverseAddress(activeVehicle.lat, activeVehicle.lng);
+    if (cached) {
+      const timer = window.setTimeout(() => {
+        if (active) {
+          setResolvedAddressByGrid((prev) => (prev[gridKey] ? prev : { ...prev, [gridKey]: cached }));
+        }
+      }, 0);
+      return () => {
+        active = false;
+        window.clearTimeout(timer);
+      };
+    }
+
+    void reverseGeocodeVietnamese(activeVehicle.lat, activeVehicle.lng).then((addr) => {
+      if (active && addr) {
+        setResolvedAddressByGrid((prev) => ({ ...prev, [gridKey]: addr }));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeVehicle, resolvedAddressByGrid]);
+
+  // Đồng bộ thời gian thực 2 chiều giữa tab Hệ thống (/tracking) và tab Camera giả lập (/camera)
+  useEffect(() => {
+    const unsubscribe = subscribeCameraSync((msg) => {
+      if (msg.type === 'CAMERA_STARTED') {
+        setAiServiceStatus((prev) => ({
+          ...(prev || { online: true }),
+          online: true,
+          vehiclePlate: msg.plate || prev?.vehiclePlate,
+          deviceCode: msg.deviceCode || prev?.deviceCode,
+        }));
+      } else if (msg.type === 'CAMERA_STOPPED') {
+        setAiServiceStatus((prev) => (prev ? { ...prev, online: false } : { online: false }));
+      } else if (msg.type === 'CAMERA_FRAME') {
+        const liveLevel: 'SAFE' | 'YELLOW' | 'ORANGE' | 'RED' =
+          msg.alertLevel === 'RED'
+            ? 'RED'
+            : msg.alertLevel === 'ORANGE'
+              ? 'ORANGE'
+              : msg.alertLevel === 'YELLOW'
+                ? 'YELLOW'
+                : 'SAFE';
+        setAiServiceStatus((prev) => ({
+          ...(prev || { online: true }),
+          online: true,
+          vehiclePlate: msg.plate || prev?.vehiclePlate,
+          deviceCode: msg.deviceCode || prev?.deviceCode,
+          liveAlertLevel: liveLevel,
+          latestTelemetry: {
+            drowsinessScore: msg.score,
+            eyeStatus: msg.ear !== null && msg.ear <= 0.21 ? 'CLOSED' : 'OPEN',
+            headPoseStatus: msg.pitch !== null && msg.pitch > 18 ? 'DROPPED' : 'NORMAL',
+            alertLevel: liveLevel,
+            ear: msg.ear ?? undefined,
+            mar: msg.mar ?? undefined,
+            fps: msg.fps,
+            occurredAt: new Date(msg.timestamp).toISOString(),
+            updatedAt: msg.timestamp,
+          },
+        }));
+
+        if (msg.locationAddress && isValidGpsCoords(msg.lat, msg.lng)) {
+          const gKey = getCoordGridKey(msg.lat as number, msg.lng as number);
+          const addrText = msg.locationAddress;
+          setResolvedAddressByGrid((prev) => (prev[gKey] === addrText ? prev : { ...prev, [gKey]: addrText }));
+        }
+
+        if (msg.plate) {
+          const nextStatus: LiveVehicle['status'] =
+            msg.alertLevel === 'RED'
+              ? 'ALERT_RED'
+              : msg.alertLevel === 'ORANGE'
+                ? 'ALERT_ORANGE'
+                : msg.alertLevel === 'YELLOW'
+                  ? 'WARNING_YELLOW'
+                  : 'NORMAL';
+          setVehicles((prev) =>
+            prev.map((v) => {
+              if (!matchesPlate(v.plate, msg.plate)) return v;
+              return {
+                ...v,
+                status: nextStatus,
+                currentEar: typeof msg.ear === 'number' ? msg.ear : v.currentEar,
+                currentMar: typeof msg.mar === 'number' ? msg.mar : v.currentMar,
+                lat: isValidGpsCoords(msg.lat, msg.lng) ? (msg.lat as number) : v.lat,
+                lng: isValidGpsCoords(msg.lat, msg.lng) ? (msg.lng as number) : v.lng,
+                lastSeen: 'Vừa xong',
+                lastUpdatedAt: msg.timestamp,
+              };
+            })
+          );
+        }
+      }
+    });
+
+    // Kiểm tra xem tab Camera có đang mở sẵn ở nền không
+    broadcastCameraSync({ type: 'COMMAND_PING_CAMERA', sentAt: Date.now() });
+    return () => {
+      unsubscribe();
+    };
+  }, []);
 
   /**
    * Hook đồng bộ hình ảnh thực tế từ 3 thư mục gốc của DriverLinkerAI:
@@ -1714,7 +1846,47 @@ export default function LiveTracking() {
     }, 4500);
   };
 
-  // Bật / tắt nhanh Camera (local gọi /api/ai/control; Cloud mở thẳng /camera đồng bộ để tránh Chrome chặn popup)
+  // Mở tab giả lập Camera song song (KHÔNG đè tab /tracking hiện tại, tái sử dụng cùng 1 tab tránh mở trùng lặp)
+  const openParallelCameraTab = () => {
+    const params = new URLSearchParams();
+    if (activeVehicle?.plate) {
+      params.set('plate', activeVehicle.plate);
+    }
+    if (activeVehicle?.deviceCode) {
+      params.set('deviceCode', activeVehicle.deviceCode);
+    }
+    const queryStr = params.toString();
+    const cameraUrl = queryStr ? `/camera?${queryStr}` : '/camera';
+
+    // Không truyền 'noopener' vì theo chuẩn HTML window.open(..., 'noopener') luôn trả null khiến fallback đè tab hiện tại!
+    const existingWin = cameraWindowRef.current;
+    if (existingWin && !existingWin.closed) {
+      try {
+        if (existingWin.location.pathname !== '/camera' || existingWin.location.search !== (queryStr ? `?${queryStr}` : '')) {
+          existingWin.location.href = cameraUrl;
+        }
+        existingWin.focus();
+        return;
+      } catch {
+        // Nếu không truy cập được location, mở lại theo tên cửa sổ cố định bên dưới
+      }
+    }
+
+    const opened = window.open(cameraUrl, CAMERA_WINDOW_NAME);
+    if (opened) {
+      cameraWindowRef.current = opened;
+      opened.focus();
+    } else {
+      setCabinAlarmAlert(
+        'Trình duyệt đang chặn mở tab mới. Hãy cho phép Pop-up cho trang này để mở tab Camera song song.'
+      );
+      setTimeout(() => setCabinAlarmAlert(null), 5000);
+    }
+  };
+
+  // Bật / tắt nhanh Camera:
+  // - Trên Deploy (hoặc chế độ Cloud): luôn mở tab Camera giả lập riêng để theo dõi song song, bấm Tắt sẽ gửi lệnh dừng từ xa qua BroadcastChannel.
+  // - Trên Localhost: vẫn giữ nguyên luồng điều khiển /api/ai/control ổn định, đồng thời hỗ trợ mở tab song song khi server trả mode === 'cloud'.
   const handleToggleCamera = async () => {
     if (isTogglingCamera) return;
     const isCurrentlyOnline = Boolean(aiServiceStatus?.online);
@@ -1725,23 +1897,16 @@ export default function LiveTracking() {
 
     if (isCloudBrowser) {
       if (nextAction === 'start') {
-        const params = new URLSearchParams();
-        if (activeVehicle?.plate) {
-          params.set('plate', activeVehicle.plate);
-        }
-        if (activeVehicle?.deviceCode) {
-          params.set('deviceCode', activeVehicle.deviceCode);
-        }
-        const queryStr = params.toString();
-        const cameraUrl = queryStr ? `/camera?${queryStr}` : '/camera';
-        const popup = window.open(cameraUrl, '_blank', 'noopener,noreferrer');
-        if (!popup) {
-          // Fallback nếu trình duyệt chặn tab mới: điều hướng bằng React Router
-          navigate(cameraUrl);
-        }
+        openParallelCameraTab();
       } else {
-        setCabinAlarmAlert('Camera đang chạy ở tab/thiết bị riêng (/camera). Hãy bấm "Tắt Camera" trên tab Camera đó.');
-        setTimeout(() => setCabinAlarmAlert(null), 4500);
+        broadcastCameraSync({
+          type: 'COMMAND_STOP_CAMERA',
+          plate: activeVehicle?.plate,
+          sentAt: Date.now(),
+        });
+        setAiServiceStatus((prev) => (prev ? { ...prev, online: false } : { online: false }));
+        setCabinAlarmAlert('Đã gửi lệnh tắt Camera sang tab giả lập.');
+        setTimeout(() => setCabinAlarmAlert(null), 3500);
       }
       return;
     }
@@ -1752,18 +1917,14 @@ export default function LiveTracking() {
       const data = res?.data;
       if (data?.mode === 'cloud') {
         if (nextAction === 'start') {
-          const params = new URLSearchParams();
-          if (activeVehicle?.plate) params.set('plate', activeVehicle.plate);
-          if (activeVehicle?.deviceCode) params.set('deviceCode', activeVehicle.deviceCode);
-          const q = params.toString();
-          window.open(
-            q ? `/camera?${q}` : '/camera',
-            '_blank',
-            'noopener,noreferrer'
-          );
+          openParallelCameraTab();
         } else {
-          setCabinAlarmAlert(data?.message || 'Vui lòng đóng tab Camera độc lập đang mở để tắt Camera.');
-          setTimeout(() => setCabinAlarmAlert(null), 4000);
+          broadcastCameraSync({
+            type: 'COMMAND_STOP_CAMERA',
+            plate: activeVehicle?.plate,
+            sentAt: Date.now(),
+          });
+          setAiServiceStatus((prev) => (prev ? { ...prev, online: false } : { online: false }));
         }
       } else {
         setAiServiceStatus(prev => ({
@@ -2111,10 +2272,32 @@ export default function LiveTracking() {
                     {activeVehicle.driverPhone}
                   </span>
                   <span className="font-mono">{activeVehicle.speed} km/h</span>
-                  <span className="inline-flex items-center gap-1 truncate max-w-[260px]">
-                    <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                    <span className="truncate">{activeVehicle.recentEvidence?.location || 'Trạm Giám Sát'}</span>
-                  </span>
+                  {(() => {
+                    const hasCoords = isValidGpsCoords(activeVehicle.lat, activeVehicle.lng);
+                    const gridKey = hasCoords ? getCoordGridKey(activeVehicle.lat, activeVehicle.lng) : '';
+                    const resolvedAddr = gridKey ? resolvedAddressByGrid[gridKey] : '';
+                    const rawLoc = activeVehicle.recentEvidence?.location || '';
+                    const looksLikeRawCoords = /^-?\d+\.\d+\s*,\s*-?\d+\.\d+$/.test(rawLoc.trim());
+                    const displayLoc =
+                      resolvedAddr ||
+                      (!looksLikeRawCoords && rawLoc ? rawLoc : '') ||
+                      (hasCoords
+                        ? `Đang xác định địa chỉ (${activeVehicle.lat.toFixed(4)}, ${activeVehicle.lng.toFixed(4)})`
+                        : 'Chưa xác định vị trí');
+                    return (
+                      <span
+                        className="inline-flex items-center gap-1 truncate max-w-[340px]"
+                        title={
+                          hasCoords
+                            ? `${displayLoc} · GPS: ${activeVehicle.lat.toFixed(5)}, ${activeVehicle.lng.toFixed(5)}`
+                            : displayLoc
+                        }
+                      >
+                        <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                        <span className="truncate">{displayLoc}</span>
+                      </span>
+                    );
+                  })()}
                 </div>
               </div>
             </div>

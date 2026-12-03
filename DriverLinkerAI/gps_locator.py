@@ -17,6 +17,125 @@ _gps_coords_cache = None
 _gps_cache_expires_at = 0.0
 _gps_lock = threading.Lock()
 
+# Cache Reverse Geocoding theo ô lưới ~11m (4 chữ số thập phân) để tránh gọi Nominatim lặp lại
+_geocode_cache = {}
+_geocode_lock = threading.Lock()
+_last_geocode_request_at = 0.0
+GEOCODE_CACHE_TTL_SECONDS = 21600.0  # 6 giờ cho địa chỉ đã phân giải thành công
+GEOCODE_FAIL_TTL_SECONDS = 120.0     # 2 phút nếu tạm thời lỗi mạng
+GEOCODE_MAX_ENTRIES = 500
+GEOCODE_MIN_INTERVAL_SECONDS = 1.1
+
+
+def _format_vietnam_address(addr: dict, display_name: str = "") -> str:
+    """
+    Chuẩn hóa địa chỉ thực tế theo cấu trúc:
+    Số nhà (nếu có), Tên đường, Phường/Xã, Tỉnh/Thành phố.
+    """
+    if not isinstance(addr, dict):
+        addr = {}
+
+    house = str(addr.get("house_number") or "").strip()
+    road = str(
+        addr.get("road")
+        or addr.get("pedestrian")
+        or addr.get("residential")
+        or addr.get("highway")
+        or ""
+    ).strip()
+    street = f"{house} {road}".strip() if (house and road) else (road or house)
+
+    ward = str(
+        addr.get("quarter")
+        or addr.get("suburb")
+        or addr.get("village")
+        or addr.get("hamlet")
+        or addr.get("town")
+        or addr.get("city_district")
+        or ""
+    ).strip()
+
+    city = str(
+        addr.get("city")
+        or addr.get("state")
+        or addr.get("province")
+        or addr.get("county")
+        or ""
+    ).strip()
+
+    parts = []
+    for part in (street, ward, city):
+        if part and part not in parts:
+            parts.append(part)
+
+    if parts:
+        return ", ".join(parts)
+
+    if display_name:
+        fallback_parts = [p.strip() for p in str(display_name).split(",") if p.strip()]
+        # Bỏ mã bưu chính và tên quốc gia cuối cùng nếu có quá 3 thành phần
+        filtered = [p for p in fallback_parts if not p.isdigit() and p.lower() not in ("việt nam", "vietnam")]
+        if filtered:
+            return ", ".join(filtered[:4])
+    return ""
+
+
+def reverse_geocode_address(lat: float, lon: float) -> str:
+    """
+    Chuyển đổi tọa độ GPS (lat, lon) sang địa chỉ thực tế có dấu tiếng Việt,
+    kèm bộ nhớ đệm theo ô lưới ~11m và giới hạn tần suất gọi API Nominatim.
+    Trả về chuỗi địa chỉ thực tế hoặc "" nếu không xác định được.
+    """
+    global _last_geocode_request_at
+    try:
+        lat_f = float(lat)
+        lon_f = float(lon)
+    except (TypeError, ValueError):
+        return ""
+
+    if not (-90.0 <= lat_f <= 90.0 and -180.0 <= lon_f <= 180.0) or (lat_f == 0.0 and lon_f == 0.0):
+        return ""
+
+    grid_key = f"{lat_f:.4f},{lon_f:.4f}"
+    now = time.monotonic()
+
+    with _geocode_lock:
+        cached = _geocode_cache.get(grid_key)
+        if cached is not None and now < cached[1]:
+            return cached[0]
+        wait_needed = GEOCODE_MIN_INTERVAL_SECONDS - (now - _last_geocode_request_at)
+        if wait_needed > 0:
+            time.sleep(min(wait_needed, 1.5))
+        _last_geocode_request_at = time.monotonic()
+
+    resolved = ""
+    try:
+        url = (
+            f"https://nominatim.openstreetmap.org/reverse?"
+            f"lat={lat_f:.6f}&lon={lon_f:.6f}&format=jsonv2&addressdetails=1&zoom=18&accept-language=vi"
+        )
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "DriveLinker-DMS/2.0 (telematics-reverse-geocoder)",
+                "Accept-Language": "vi,en;q=0.8",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=5) as response:
+            data = json.loads(response.read().decode("utf-8"))
+            resolved = _format_vietnam_address(data.get("address", {}), data.get("display_name", ""))
+    except Exception:
+        resolved = ""
+
+    ttl = GEOCODE_CACHE_TTL_SECONDS if resolved else GEOCODE_FAIL_TTL_SECONDS
+    with _geocode_lock:
+        if len(_geocode_cache) >= GEOCODE_MAX_ENTRIES:
+            oldest_key = next(iter(_geocode_cache))
+            _geocode_cache.pop(oldest_key, None)
+        _geocode_cache[grid_key] = (resolved, time.monotonic() + ttl)
+
+    return resolved
+
 
 def get_last_coordinates():
     """Trả về tuple (lat, lon) hợp lệ gần nhất nếu đã xác định được GPS, ngược lại None."""
@@ -92,29 +211,9 @@ def _get_gps_ip():
 
 def _reverse_geocode(lat, lon):
     """
-    Chuyển tọa độ GPS sang tên địa điểm ngắn gọn qua Nominatim HTTPS.
+    Chuyển tọa độ GPS sang địa chỉ thực tế (Số nhà, Tên đường, Phường/Xã, Tỉnh/Thành phố) qua Nominatim HTTPS có cache.
     """
-    try:
-        url = f"https://nominatim.openstreetmap.org/reverse?lat={lat}&lon={lon}&format=json&zoom=12"
-        req = urllib.request.Request(url, headers={"User-Agent": "DriveLinkerAI/1.0"})
-        with urllib.request.urlopen(req, timeout=5) as response:
-            data = json.loads(response.read().decode("utf-8"))
-            addr = data.get("address", {})
-            district = addr.get("suburb", addr.get("town", addr.get("village", "")))
-            city = addr.get("city", addr.get("state", ""))
-            if district and city:
-                return f"{district}, {city}"
-            if city:
-                return city
-            if district:
-                return district
-            display = data.get("display_name", "")
-            if display:
-                parts = display.split(",")
-                return ", ".join(p.strip() for p in parts[:3])
-    except Exception:
-        pass
-    return ""
+    return reverse_geocode_address(lat, lon)
 
 
 def get_location(force_refresh: bool = False):
