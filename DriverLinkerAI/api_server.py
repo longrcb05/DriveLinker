@@ -98,7 +98,12 @@ def _init_models() -> None:
             try:
                 _yolo_model = YOLO(candidate)
                 _yolo_model_name = os.path.basename(candidate)
-                print(f"✅ [CloudAI] Đã nạp YOLO model: {candidate}")
+                # Warmup 1 khung ảnh rỗng ở imgsz=320 trên CPU để khung hình đầu tiên của tài xế không bị trễ cold-start
+                try:
+                    _yolo_model(np.zeros((240, 320, 3), dtype=np.uint8), imgsz=320, conf=0.5, max_det=1, verbose=False, device="cpu")
+                except Exception:
+                    pass
+                print(f"✅ [CloudAI] Đã nạp & warmup YOLO model (imgsz=320, cpu): {candidate}")
                 break
             except Exception as exc:
                 print(f"⚠️ [CloudAI] Lỗi nạp YOLO {candidate}: {exc}")
@@ -390,9 +395,14 @@ class CloudCameraSession:
         self.best_head_box: Optional[List[int]] = None
         self.max_pitch_val = -999.0
 
-        # FPS thực tế (EMA) & đồng bộ IoT định kỳ
+        # FPS thực tế (EMA), bộ đếm cadence YOLO & đồng bộ IoT định kỳ
         self.prev_mono = time.monotonic()
         self.fps = 0.0
+        self.frame_seq = 0
+        self.yolo_every_n = max(1, int(os.getenv("YOLO_EVERY_N_FRAMES", "5")))
+        self.cached_yolo_box: Optional[List[int]] = None
+        self.cached_yolo_label: Optional[str] = None
+        self.cached_yolo_conf = 0.0
         self.last_iot_ai_sync = 0.0
         self.last_iot_gps_sync = 0.0
         self.last_lat: Optional[float] = None
@@ -437,9 +447,14 @@ class CloudCameraSession:
             self.min_ear_val = 999.0
             self.max_mar_val = -1.0
             self.max_pitch_val = -999.0
+            self.frame_seq = 0
+            self.cached_yolo_box = None
+            self.cached_yolo_label = None
+            self.cached_yolo_conf = 0.0
 
     def process_frame(self, frame: np.ndarray, plate_override: str = "", device_override: str = "") -> Dict[str, Any]:
         with self.lock:
+            t_proc_start = time.monotonic()
             if plate_override.strip():
                 self.plate = plate_override.strip().upper()
             if device_override.strip():
@@ -447,6 +462,7 @@ class CloudCameraSession:
 
             current_loop_time = time.time()
             self.last_active = current_loop_time
+            self.frame_seq += 1
             now_mono = time.monotonic()
             dt_mono = now_mono - self.prev_mono
             if dt_mono > 0.0005:
@@ -471,11 +487,25 @@ class CloudCameraSession:
 
             rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             with _model_lock:
-                # 1. YOLO detection — ép device="cpu" để tương thích tuyệt đối với HF ZeroGPU (tránh lỗi CUDA in main process)
-                if _yolo_model is not None:
+                # 1. Chạy MediaPipe FaceLandmarker TRƯỚC (~12-20ms CPU) để trích xuất EAR/MAR/Pitch tức thời
+                results_mp = None
+                if _face_landmarker is not None:
+                    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
+                    results_mp = _face_landmarker.detect(mp_image)
+
+                mp_has_face = bool(results_mp and results_mp.face_landmarks)
+
+                # 2. YOLO best.pt tối ưu tốc độ trên HF CPU: imgsz=320 (nhanh gấp 4x so với 640)
+                #    + chạy định kỳ mỗi N=5 khung (hoặc ngay lập tức khi MediaPipe không thấy mặt)
+                should_run_yolo = (
+                    _yolo_model is not None
+                    and ((self.frame_seq % self.yolo_every_n == 1) or (not mp_has_face and self.frame_seq % 2 == 1))
+                )
+                if should_run_yolo and _yolo_model is not None:
                     try:
                         results = _yolo_model(
                             frame,
+                            imgsz=320,
                             conf=yolo_conf_thresh,
                             max_det=1,
                             verbose=False,
@@ -483,23 +513,32 @@ class CloudCameraSession:
                         )
                         max_w = fw * getattr(Config, "MAX_BOX_WIDTH_RATIO", 0.70)
                         max_h = fh * getattr(Config, "MAX_BOX_HEIGHT_RATIO", 0.80)
+                        found_box = None
+                        found_label = None
+                        found_conf = 0.0
                         for r in results:
                             if len(r.boxes) > 0:
                                 b = r.boxes[0]
                                 bx1, by1, bx2, by2 = map(int, b.xyxy[0])
                                 bw, bh = bx2 - bx1, by2 - by1
                                 if 30 < bw < max_w and 30 < bh < max_h:
-                                    best_yolo_box = [bx1, by1, bx2, by2]
-                                    best_yolo_label = _yolo_model.names[int(b.cls[0])]
-                                    best_yolo_conf = float(b.conf[0])
+                                    found_box = [bx1, by1, bx2, by2]
+                                    found_label = _yolo_model.names[int(b.cls[0])]
+                                    found_conf = float(b.conf[0])
+                        self.cached_yolo_box = found_box
+                        self.cached_yolo_label = found_label
+                        self.cached_yolo_conf = found_conf
                     except Exception as yolo_exc:
                         print(f"⚠️ [CloudAI] YOLO frame inference skipped: {yolo_exc}")
 
-                # 2. MediaPipe FaceLandmarker
-                results_mp = None
-                if _face_landmarker is not None:
-                    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
-                    results_mp = _face_landmarker.detect(mp_image)
+                if mp_has_face:
+                    best_yolo_box = self.cached_yolo_box
+                    best_yolo_label = self.cached_yolo_label
+                    best_yolo_conf = self.cached_yolo_conf
+                elif should_run_yolo:
+                    best_yolo_box = self.cached_yolo_box
+                    best_yolo_label = self.cached_yolo_label
+                    best_yolo_conf = self.cached_yolo_conf
 
             raw_face_box: Optional[List[int]] = None
             fm = self.fatigue_manager
@@ -593,31 +632,22 @@ class CloudCameraSession:
                         self.last_face_missing_evidence_time = current_loop_time
                         disp_missing = time.strftime("%d/%m/%Y %H:%M:%S")
                         missing_reason = f"KHONG_THAY_KHUON_MAT_{missing_duration:.1f}s"
-                        jpg_bytes, folder_name, file_name = build_evidence_jpeg(
-                            frame_bgr=frame,
+                        reason_vn = f"Camera không thấy khuôn mặt ({missing_duration:.1f}s)"
+                        evidence_captured = self._dispatch_evidence_render_async(
+                            frame_bgr=frame.copy(),
                             reason_text=missing_reason,
+                            backend_reason=reason_vn,
                             warning_level="Unknown",
                             display_time=disp_missing,
-                            plate=self.plate,
                             speed_text=speed_text,
                             location_text=location_text,
                             face_box=None,
+                            box_label=None,
+                            drowsiness_score=0,
+                            ear=0.0,
+                            mar=0.0,
+                            alert_event_id=None,
                         )
-                        if jpg_bytes:
-                            self._push_evidence_to_backend(
-                                jpg_bytes=jpg_bytes,
-                                file_name=file_name,
-                                folder=folder_name,
-                                reason=f"Camera không thấy khuôn mặt ({missing_duration:.1f}s)",
-                                drowsiness_score=0,
-                                ear=0.0,
-                                mar=0.0,
-                            )
-                            evidence_captured = {
-                                "folder": folder_name,
-                                "reason": f"Camera không thấy khuôn mặt ({missing_duration:.1f}s)",
-                                "fileName": file_name,
-                            }
 
             # 3. Quản lý trạng thái & âm thanh cảnh báo (y hệt main.py dòng 729-855)
             status, _color, should_alert, violation_reason = fm.get_status(current_loop_time)
@@ -714,16 +744,10 @@ class CloudCameraSession:
 
                 disp_time = time.strftime("%d/%m/%Y %H:%M:%S")
                 box_vn = format_vietnamese_label(v_reason, v_level)
-                jpg_bytes, folder_name, file_name = build_evidence_jpeg(
-                    frame_bgr=target_frame,
-                    reason_text=v_reason,
-                    warning_level=v_level,
-                    display_time=disp_time,
-                    plate=self.plate,
-                    speed_text=speed_text,
-                    location_text=location_text,
-                    face_box=target_box,
-                    box_label=box_vn,
+                folder_name = (
+                    "CanhBaoVang"
+                    if v_level == "Warning"
+                    else ("CanhBaoCam" if v_level == "Orange" else ("Unknown" if v_level == "Unknown" else "CanhBaoDo"))
                 )
                 sev = "CRITICAL" if v_level == "Danger" else ("DANGER" if v_level == "Orange" else "WARNING")
                 atype = "YAWN" if "NGAP" in str(v_reason).upper() else "DROWSINESS"
@@ -736,18 +760,21 @@ class CloudCameraSession:
                     ear=ear_val_float,
                     mar=mar,
                 )
-                if jpg_bytes:
-                    self._push_evidence_to_backend(
-                        jpg_bytes=jpg_bytes,
-                        file_name=file_name,
-                        alert_event_id=eid,
-                        folder=folder_name,
-                        reason=v_reason,
-                        drowsiness_score=fm.score,
-                        ear=ear_val_float,
-                        mar=mar,
-                    )
-                    evidence_captured = {"folder": folder_name, "reason": v_reason, "fileName": file_name}
+                evidence_captured = self._dispatch_evidence_render_async(
+                    frame_bgr=target_frame.copy(),
+                    reason_text=v_reason,
+                    backend_reason=v_reason,
+                    warning_level=v_level,
+                    display_time=disp_time,
+                    speed_text=speed_text,
+                    location_text=location_text,
+                    face_box=list(target_box) if target_box else None,
+                    box_label=box_vn,
+                    drowsiness_score=fm.score,
+                    ear=ear_val_float,
+                    mar=mar,
+                    alert_event_id=eid,
+                )
                 self.last_evidence_time = current_loop_time
 
             # Dự phòng khẩn cấp tại mốc vừa lên Danger (1.5s ngủ gật / 0.7s gục đầu)
@@ -761,17 +788,6 @@ class CloudCameraSession:
                 target_frame = self.best_eye_frame if self.best_eye_frame is not None else frame
                 target_box = self.best_eye_box if self.best_eye_box is not None else smoothed_face_box
                 box_vn = format_vietnamese_label(violation_reason, status)
-                jpg_bytes, folder_name, file_name = build_evidence_jpeg(
-                    frame_bgr=target_frame,
-                    reason_text=violation_reason,
-                    warning_level=status,
-                    display_time=disp_time,
-                    plate=self.plate,
-                    speed_text=speed_text,
-                    location_text=location_text,
-                    face_box=target_box,
-                    box_label=box_vn,
-                )
                 eid = self._push_alert_to_backend(
                     alert_type="DROWSINESS",
                     severity_level="CRITICAL",
@@ -781,18 +797,21 @@ class CloudCameraSession:
                     ear=ear_val_float,
                     mar=mar,
                 )
-                if jpg_bytes:
-                    self._push_evidence_to_backend(
-                        jpg_bytes=jpg_bytes,
-                        file_name=file_name,
-                        alert_event_id=eid,
-                        folder="CanhBaoDo",
-                        reason=violation_reason,
-                        drowsiness_score=fm.score,
-                        ear=ear_val_float,
-                        mar=mar,
-                    )
-                    evidence_captured = {"folder": "CanhBaoDo", "reason": violation_reason, "fileName": file_name}
+                evidence_captured = self._dispatch_evidence_render_async(
+                    frame_bgr=target_frame.copy(),
+                    reason_text=violation_reason,
+                    backend_reason=violation_reason,
+                    warning_level=status,
+                    display_time=disp_time,
+                    speed_text=speed_text,
+                    location_text=location_text,
+                    face_box=list(target_box) if target_box else None,
+                    box_label=box_vn,
+                    drowsiness_score=fm.score,
+                    ear=ear_val_float,
+                    mar=mar,
+                    alert_event_id=eid,
+                )
                 self.last_evidence_time = current_loop_time
 
             # 5. Đẩy AI results định kỳ 1s hoặc khi đổi trạng thái lên Render /api/iot/ai-results
@@ -905,8 +924,75 @@ class CloudCameraSession:
                 "evidenceCaptured": evidence_captured,
                 "plate": self.plate,
                 "deviceCode": self.device_code,
+                "serverMs": round((time.monotonic() - t_proc_start) * 1000.0, 1),
                 "timestamp": int(current_loop_time * 1000),
             }
+
+    def _dispatch_evidence_render_async(
+        self,
+        frame_bgr: np.ndarray,
+        reason_text: str,
+        backend_reason: str,
+        warning_level: str,
+        display_time: str,
+        speed_text: str,
+        location_text: str,
+        face_box: Optional[List[int]],
+        box_label: Optional[str],
+        drowsiness_score: int,
+        ear: Optional[float],
+        mar: Optional[float],
+        alert_event_id: Optional[str],
+    ) -> Dict[str, str]:
+        """Vẽ ảnh bằng chứng + mã hóa JPEG + đẩy lên Render ở luồng nền để không làm khựng WebSocket realtime."""
+        if warning_level == "Warning":
+            folder_name, level_lbl = "CanhBaoVang", "VANG"
+        elif warning_level == "Orange":
+            folder_name, level_lbl = "CanhBaoCam", "CAM"
+        elif warning_level == "Unknown":
+            folder_name, level_lbl = "Unknown", "UNKNOWN"
+        else:
+            folder_name, level_lbl = "CanhBaoDo", "DO"
+
+        safe_name = (
+            reason_text.replace(" ", "_")
+            .replace("/", "_")
+            .replace("(", "")
+            .replace(")", "")
+            .replace("|", "_")
+        )
+        file_name = f"{level_lbl}_{safe_name}_{time.strftime('%Y%m%d_%H%M%S')}.jpg"
+        plate_snapshot = self.plate
+
+        def _worker() -> None:
+            try:
+                jpg_bytes, rendered_folder, _ = build_evidence_jpeg(
+                    frame_bgr=frame_bgr,
+                    reason_text=reason_text,
+                    warning_level=warning_level,
+                    display_time=display_time,
+                    plate=plate_snapshot,
+                    speed_text=speed_text,
+                    location_text=location_text,
+                    face_box=face_box,
+                    box_label=box_label,
+                )
+                if jpg_bytes:
+                    self._push_evidence_to_backend(
+                        jpg_bytes=jpg_bytes,
+                        file_name=file_name,
+                        folder=rendered_folder,
+                        reason=backend_reason,
+                        drowsiness_score=drowsiness_score,
+                        ear=ear,
+                        mar=mar,
+                        alert_event_id=alert_event_id,
+                    )
+            except Exception as exc:
+                print(f"⚠️ [CloudAI] Async evidence worker error: {exc}")
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"folder": folder_name, "reason": backend_reason, "fileName": file_name}
 
     def _push_alert_to_backend(
         self,

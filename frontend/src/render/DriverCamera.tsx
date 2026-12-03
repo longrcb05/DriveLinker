@@ -254,6 +254,10 @@ export default function DriverCamera() {
     height: DISPLAY_HEIGHT,
   });
   const frameSentAtRef = useRef<number>(0);
+  const latestResultRef = useRef<CloudAiFrameResult | null>(null);
+  const targetBoxRef = useRef<[number, number, number, number] | null>(null);
+  const smoothedBoxRef = useRef<[number, number, number, number] | null>(null);
+  const hudRafRef = useRef<number | null>(null);
 
   const geoWatchIdRef = useRef<number | null>(null);
   const lastGpsPushAtRef = useRef<number>(0);
@@ -568,8 +572,11 @@ export default function DriverCamera() {
     };
   }, [setSearchParams]);
 
-  // Vẽ HUD & khung mặt trên video (tự động ánh xạ tọa độ từ khung adaptive về 640x480)
-  const drawOverlay = (result: CloudAiFrameResult) => {
+  // Vẽ HUD & khung mặt mượt 60 FPS (nội suy EMA tọa độ khung mặt để không bị giật cục theo độ trễ mạng Cloud)
+  const drawOverlay = (
+    result: CloudAiFrameResult,
+    interpolatedBox: [number, number, number, number] | null
+  ) => {
     const canvas = overlayCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -670,7 +677,7 @@ export default function DriverCamera() {
 
     drawOutlinedText(
       ctx,
-      formatDateTimeVN(result.timestamp),
+      formatDateTimeVN(Date.now()),
       16,
       yCursor,
       '#f8fafc',
@@ -692,18 +699,49 @@ export default function DriverCamera() {
       );
     }
 
-    if (result.faceBox && result.faceBox.length === 4) {
-      const scaledBox = scaleFaceBoxToDisplay(
-        result.faceBox,
-        lastSentDimsRef.current.width,
-        lastSentDimsRef.current.height,
-        DISPLAY_WIDTH,
-        DISPLAY_HEIGHT
-      );
-      if (scaledBox) {
-        drawSmartFaceBox(ctx, scaledBox, statusColor, result.boxLabel || result.reason || 'Tỉnh táo');
-      }
+    if (interpolatedBox && interpolatedBox.length === 4) {
+      drawSmartFaceBox(ctx, interpolatedBox, statusColor, result.boxLabel || result.reason || 'Tỉnh táo');
     }
+  };
+
+  const stopHudLoop = () => {
+    if (hudRafRef.current !== null) {
+      cancelAnimationFrame(hudRafRef.current);
+      hudRafRef.current = null;
+    }
+    latestResultRef.current = null;
+    targetBoxRef.current = null;
+    smoothedBoxRef.current = null;
+  };
+
+  const startHudLoop = () => {
+    if (hudRafRef.current !== null) return;
+    const renderTick = () => {
+      if (!isRunningRef.current) {
+        hudRafRef.current = null;
+        return;
+      }
+      const res = latestResultRef.current;
+      if (res) {
+        const target = targetBoxRef.current;
+        if (!target) {
+          smoothedBoxRef.current = null;
+        } else if (!smoothedBoxRef.current) {
+          smoothedBoxRef.current = [...target];
+        } else {
+          const alpha = 0.35;
+          smoothedBoxRef.current = [
+            Math.round(smoothedBoxRef.current[0] + (target[0] - smoothedBoxRef.current[0]) * alpha),
+            Math.round(smoothedBoxRef.current[1] + (target[1] - smoothedBoxRef.current[1]) * alpha),
+            Math.round(smoothedBoxRef.current[2] + (target[2] - smoothedBoxRef.current[2]) * alpha),
+            Math.round(smoothedBoxRef.current[3] + (target[3] - smoothedBoxRef.current[3]) * alpha),
+          ];
+        }
+        drawOverlay(res, smoothedBoxRef.current);
+      }
+      hudRafRef.current = requestAnimationFrame(renderTick);
+    };
+    hudRafRef.current = requestAnimationFrame(renderTick);
   };
 
   const stopGeolocation = () => {
@@ -767,6 +805,7 @@ export default function DriverCamera() {
     isRunningRef.current = false;
     stopAllAudio();
     stopGeolocation();
+    stopHudLoop();
     clearFrameLoop();
     clearReconnectTimer();
     reconnectAttemptRef.current = 0;
@@ -799,75 +838,84 @@ export default function DriverCamera() {
   };
 
   /**
-   * Vòng lặp gửi khung hình thích ứng cho Mobile & Desktop:
-   * - Tự đọc kích thước thực tế (Portrait / Landscape) từ videoRef và cắt trung tâm không méo tỷ lệ.
-   * - Tự điều chỉnh độ phân giải & chất lượng JPEG theo EMA RTT thực tế của mạng di động.
-   * - Tự giải phóng khóa nếu gói mạng 4G bị treo quá 6 giây.
+   * Gửi ngay 1 khung hình tối ưu kích thước (~8-15KB) sang HF AI Server:
+   * - Gọi tức thì sau khi nhận phản hồi từ server (không chờ timer chết 100-220ms giữa các khung).
+   * - Tự cắt trung tâm bảo toàn tỷ lệ trên điện thoại dọc & tự nén theo EMA RTT.
    */
-  const scheduleAdaptiveFrameLoop = () => {
+  const dispatchSingleFrame = () => {
+    if (!isRunningRef.current) return;
+    const profile = adaptiveCtrlRef.current.getProfile();
+    const video = videoRef.current;
+    const ws = wsRef.current;
+    const now = Date.now();
+
+    if (awaitingReplyRef.current && now - frameSentAtRef.current > STALLED_FRAME_TIMEOUT_MS) {
+      awaitingReplyRef.current = false;
+      adaptiveCtrlRef.current.recordFrameRtt(STALLED_FRAME_TIMEOUT_MS);
+    }
+
+    if (
+      !video ||
+      !ws ||
+      ws.readyState !== WebSocket.OPEN ||
+      video.readyState < 2 ||
+      video.videoWidth <= 0 ||
+      video.videoHeight <= 0 ||
+      awaitingReplyRef.current
+    ) {
+      return;
+    }
+
+    if (!captureCanvasRef.current) {
+      captureCanvasRef.current = document.createElement('canvas');
+    }
+    const cap = captureCanvasRef.current;
+    if (cap.width !== profile.width || cap.height !== profile.height) {
+      cap.width = profile.width;
+      cap.height = profile.height;
+    }
+    const ctx = cap.getContext('2d');
+    if (!ctx) return;
+
+    const crop = computeAspectPreservingCrop(
+      video.videoWidth,
+      video.videoHeight,
+      profile.width,
+      profile.height
+    );
+    ctx.drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, profile.width, profile.height);
+    awaitingReplyRef.current = true;
+    frameSentAtRef.current = now;
+    lastSentDimsRef.current = { width: profile.width, height: profile.height };
+
+    cap.toBlob(
+      (blob) => {
+        if (blob && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          wsRef.current.send(blob);
+        } else {
+          awaitingReplyRef.current = false;
+        }
+      },
+      'image/jpeg',
+      profile.jpegQuality
+    );
+  };
+
+  const scheduleAdaptiveFrameLoop = (delayOverrideMs?: number) => {
     clearFrameLoop();
-    const tick = () => {
-      if (!isRunningRef.current) return;
-      const profile = adaptiveCtrlRef.current.getProfile();
+    if (!isRunningRef.current) return;
+    const delay =
+      typeof delayOverrideMs === 'number'
+        ? Math.max(0, delayOverrideMs)
+        : adaptiveCtrlRef.current.getProfile().intervalMs;
 
-      const video = videoRef.current;
-      const ws = wsRef.current;
-      const now = Date.now();
-
-      // Watchdog chống treo mạng 4G nếu server không kịp phản hồi 1 khung
-      if (awaitingReplyRef.current && now - frameSentAtRef.current > STALLED_FRAME_TIMEOUT_MS) {
-        awaitingReplyRef.current = false;
-        adaptiveCtrlRef.current.recordFrameRtt(STALLED_FRAME_TIMEOUT_MS);
+    frameLoopTimerRef.current = setTimeout(() => {
+      dispatchSingleFrame();
+      // Watchdog nhẹ 450ms để tự khôi phục nếu video chưa sẵn sàng hoặc 1 gói mạng bị treo
+      if (isRunningRef.current) {
+        scheduleAdaptiveFrameLoop(450);
       }
-
-      if (
-        video &&
-        ws &&
-        ws.readyState === WebSocket.OPEN &&
-        video.readyState >= 2 &&
-        video.videoWidth > 0 &&
-        video.videoHeight > 0 &&
-        !awaitingReplyRef.current
-      ) {
-        if (!captureCanvasRef.current) {
-          captureCanvasRef.current = document.createElement('canvas');
-        }
-        const cap = captureCanvasRef.current;
-        if (cap.width !== profile.width || cap.height !== profile.height) {
-          cap.width = profile.width;
-          cap.height = profile.height;
-        }
-        const ctx = cap.getContext('2d');
-        if (ctx) {
-          const crop = computeAspectPreservingCrop(
-            video.videoWidth,
-            video.videoHeight,
-            profile.width,
-            profile.height
-          );
-          ctx.drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, profile.width, profile.height);
-          awaitingReplyRef.current = true;
-          frameSentAtRef.current = now;
-          lastSentDimsRef.current = { width: profile.width, height: profile.height };
-
-          cap.toBlob(
-            (blob) => {
-              if (blob && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-                wsRef.current.send(blob);
-              } else {
-                awaitingReplyRef.current = false;
-              }
-            },
-            'image/jpeg',
-            profile.jpegQuality
-          );
-        }
-      }
-
-      frameLoopTimerRef.current = setTimeout(tick, profile.intervalMs);
-    };
-
-    frameLoopTimerRef.current = setTimeout(tick, adaptiveCtrlRef.current.getProfile().intervalMs);
+    }, delay);
   };
 
   const connectAiWebSocket = () => {
@@ -888,27 +936,41 @@ export default function DriverCamera() {
       setReconnectingMsg(null);
       setErrorMsg(null);
       startGeolocation();
-      scheduleAdaptiveFrameLoop();
+      startHudLoop();
+      // Bắn ngay khung đầu tiên không chờ trễ
+      scheduleAdaptiveFrameLoop(0);
     };
 
     ws.onmessage = (event) => {
       const rtt = Date.now() - frameSentAtRef.current;
       awaitingReplyRef.current = false;
-      if (frameSentAtRef.current > 0 && rtt > 0) {
-        adaptiveCtrlRef.current.recordFrameRtt(rtt);
-      }
+      const profile =
+        frameSentAtRef.current > 0 && rtt > 0
+          ? adaptiveCtrlRef.current.recordFrameRtt(rtt)
+          : adaptiveCtrlRef.current.getProfile();
 
       try {
         const data: CloudAiFrameResult & { error?: string } = JSON.parse(event.data);
         if (data.status === 'error') {
           setErrorMsg(`Lỗi xử lý khung hình: ${data.error || 'Không rõ nguyên nhân'}`);
+          scheduleAdaptiveFrameLoop(250);
           return;
         }
         if (data.status === 'ok') {
           setErrorMsg(null);
           frameCounterRef.current += 1;
+          latestResultRef.current = data;
+          targetBoxRef.current =
+            data.faceBox && data.faceBox.length === 4
+              ? scaleFaceBoxToDisplay(
+                  data.faceBox,
+                  lastSentDimsRef.current.width,
+                  lastSentDimsRef.current.height,
+                  DISPLAY_WIDTH,
+                  DISPLAY_HEIGHT
+                )
+              : null;
           setLastResult(data);
-          drawOverlay(data);
 
           const soundType: CloudSoundType =
             data.soundType ||
@@ -932,6 +994,10 @@ export default function DriverCamera() {
       } catch {
         // Bỏ qua gói không phải JSON
       }
+
+      // Zero dead-wait: gửi khung tiếp theo ngay lập tức (chỉ giữ sàn tối thiểu nếu mạng siêu nhanh)
+      const remainingFloor = Math.max(0, profile.intervalMs - Math.max(0, rtt));
+      scheduleAdaptiveFrameLoop(remainingFloor);
     };
 
     ws.onerror = () => {
