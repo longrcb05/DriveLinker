@@ -1,1 +1,91 @@
 @import "tailwindcss";
+
+/* Mobile Navigation Drawer (Top-layer <dialog> + CSS Scroll Snap + Scroll-driven backdrop) */
+.MobileDrawer {
+  --drawer-width: min(17.5rem, 82dvw, 100dvw - 24px);
+  --drawer-backdrop: 0;
+
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  overflow: visible;
+}
+
+.MobileDrawer::backdrop {
+  background: #020617;
+  opacity: calc(var(--drawer-backdrop) * 0.55);
+}
+
+.MobileDrawer-scroller {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--drawer-width) 100%;
+  overflow-x: scroll;
+  overscroll-behavior: none;
+  scrollbar-width: none;
+  scroll-snap-type: x mandatory;
+}
+
+.MobileDrawer-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .MobileDrawer-scroller {
+    scroll-behavior: smooth;
+  }
+}
+
+.MobileDrawer-scroller::after {
+  content: '';
+  scroll-snap-align: end;
+  scroll-initial-target: nearest;
+}
+
+.MobileDrawer-sheet {
+  display: flex;
+  flex-direction: column;
+  height: 100svh;
+  background: #0f172a;
+  color: #cbd5e1;
+  overflow-y: auto;
+  scroll-snap-align: start;
+  scrollbar-width: none;
+}
+
+.MobileDrawer-sheet::-webkit-scrollbar {
+  display: none;
+}
+
+@supports (animation-timeline: scroll()) {
+  .MobileDrawer {
+    timeline-scope: --mobile-drawer-fade;
+    animation: mobile-drawer-backdrop-fade linear both;
+    animation-timeline: --mobile-drawer-fade;
+  }
+
+  .MobileDrawer-scroller {
+    scroll-timeline: --mobile-drawer-fade x;
+  }
+
+  @property --drawer-backdrop {
+    syntax: '<number>';
+    inherits: true;
+    initial-value: 0;
+  }
+
+  @keyframes mobile-drawer-backdrop-fade {
+    0% {
+      --drawer-backdrop: 1;
+    }
+    100% {
+      --drawer-backdrop: 0;
+    }
+  }
+}

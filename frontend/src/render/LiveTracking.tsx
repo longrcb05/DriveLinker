@@ -71,6 +71,7 @@ export interface LiveVehicle {
   id: string;
   tenantId?: string;
   plate: string;
+  deviceCode?: string;
   model: string;
   driver: string;
   driverPhone: string;
@@ -617,6 +618,10 @@ interface RawTrackingPosition {
   lastSeenAt?: string;
   currentEar?: number;
   currentMar?: number;
+  device?: {
+    deviceCode?: string;
+    serialNumber?: string;
+  } | null;
   currentContract?: {
     customerName?: string;
     customerPhone?: string;
@@ -975,6 +980,11 @@ export default function LiveTracking() {
               };
 
               const resolvedModel = [p.make, p.model].filter(Boolean).join(' ') || existing?.model || 'Xe giám sát AI';
+              const resolvedDeviceCode = String(
+                p.device?.deviceCode || p.device?.serialNumber || existing?.deviceCode || ''
+              )
+                .trim()
+                .toUpperCase();
               const resolvedDriver =
                 (p.driverName && p.driverName.trim()) ||
                 p.currentContract?.customerName ||
@@ -987,6 +997,7 @@ export default function LiveTracking() {
               if (existing) {
                 return {
                   ...existing,
+                  deviceCode: resolvedDeviceCode || existing.deviceCode,
                   model: resolvedModel,
                   driver: resolvedDriver,
                   driverPhone: resolvedDriverPhone,
@@ -1006,6 +1017,7 @@ export default function LiveTracking() {
                 id: plate,
                 tenantId,
                 plate,
+                deviceCode: resolvedDeviceCode || undefined,
                 model: resolvedModel,
                 driver: resolvedDriver,
                 driverPhone: resolvedDriverPhone,
@@ -1717,8 +1729,8 @@ export default function LiveTracking() {
         if (activeVehicle?.plate) {
           params.set('plate', activeVehicle.plate);
         }
-        if (aiServiceStatus?.deviceCode) {
-          params.set('deviceCode', aiServiceStatus.deviceCode);
+        if (activeVehicle?.deviceCode) {
+          params.set('deviceCode', activeVehicle.deviceCode);
         }
         const queryStr = params.toString();
         const cameraUrl = queryStr ? `/camera?${queryStr}` : '/camera';
@@ -1742,7 +1754,7 @@ export default function LiveTracking() {
         if (nextAction === 'start') {
           const params = new URLSearchParams();
           if (activeVehicle?.plate) params.set('plate', activeVehicle.plate);
-          if (aiServiceStatus?.deviceCode) params.set('deviceCode', aiServiceStatus.deviceCode);
+          if (activeVehicle?.deviceCode) params.set('deviceCode', activeVehicle.deviceCode);
           const q = params.toString();
           window.open(
             q ? `/camera?${q}` : '/camera',
@@ -1881,12 +1893,12 @@ export default function LiveTracking() {
       {/* =========================================================================
           2. KHÔNG GIAN LÀM VIỆC CHÍNH: CỘT TRÁI (LIST XE) + CỘT PHẢI (AI DMS & 3 FOLDER)
           ========================================================================= */}
-      <div className="flex-1 flex gap-4 p-4 overflow-hidden min-h-0">
+      <div className="flex-1 flex flex-col lg:flex-row gap-4 p-3 sm:p-4 overflow-y-auto lg:overflow-hidden min-h-0">
 
         {/* -------------------------------------------------------------
             CỘT BÊN TRÁI: DANH SÁCH XE (TỐI GIẢN, DỄ QUÉT NHANH)
             ------------------------------------------------------------- */}
-        <aside className="w-72 lg:w-[304px] bg-white rounded-xl border border-slate-200/80 flex flex-col shrink-0 overflow-hidden">
+        <aside className="w-full lg:w-[304px] max-h-72 lg:max-h-none bg-white rounded-xl border border-slate-200/80 flex flex-col shrink-0 overflow-hidden">
           {/* Header Danh sách xe */}
           <div className="p-3.5 border-b border-slate-100 shrink-0 space-y-2.5">
             <div className="flex items-center justify-between">
