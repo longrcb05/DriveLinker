@@ -1,11 +1,54 @@
-import { NextRequest } from 'next/server';
-import EvidenceController from '@/tracking/controller/EvidenceController';
+import { NextRequest, NextResponse } from 'next/server';
+import { AuthError } from '@/common/security/RoleGuard';
+import JwtService from '@/common/security/JwtService';
+import EvidenceService from '@/tracking/service/EvidenceService';
 
 /**
- * GET /api/tracking/ai-evidence/file?folder=CanhBaoVang&file=...
- * API stream dữ liệu nhị phân của file ảnh bằng chứng về cho giao diện Frontend hiển thị,
- * đảm bảo an toàn, không lộ đường dẫn ổ đĩa vật lý và chống cache lỗi.
+ * GET /api/tracking/ai-evidence/file?id=<dbId> hoặc ?folder=CanhBaoVang&file=...
+ * Stream dữ liệu nhị phân của file ảnh bằng chứng cho Frontend hiển thị.
  */
 export async function GET(request: NextRequest) {
-  return EvidenceController.streamEvidenceFile(request);
+  try {
+    const { searchParams } = new URL(request.url);
+    const token =
+      JwtService.getTokenFromHeader(request.headers.get('authorization')) ||
+      searchParams.get('token')?.trim() ||
+      null;
+
+    if (!token) {
+      throw new AuthError('Chưa xác thực để tải ảnh bằng chứng.', 401);
+    }
+
+    const authCtx = await JwtService.verifyEvidenceToken(token);
+    if (!authCtx) {
+      throw new AuthError('Token tải ảnh bằng chứng không hợp lệ hoặc đã hết hạn.', 401);
+    }
+
+    const id = searchParams.get('id') || '';
+    const folder = searchParams.get('folder') || '';
+    const file = searchParams.get('file') || '';
+
+    if (!id && !(folder && file)) {
+      return new NextResponse('Thiếu tham số id hoặc folder/file', { status: 400 });
+    }
+
+    const { buffer, contentType } = id
+      ? await EvidenceService.streamEvidenceById(id, authCtx.organizationId)
+      : await EvidenceService.streamEvidenceFile(folder, file, authCtx.organizationId);
+
+    return new NextResponse(buffer, {
+      status: 200,
+      headers: {
+        'Content-Type': contentType,
+        'Cache-Control': 'private, max-age=3600',
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof AuthError) {
+      return new NextResponse(error.message, { status: error.status });
+    }
+    const status = typeof (error as any)?.status === 'number' ? (error as any).status : 404;
+    const message = error instanceof Error ? error.message : 'Không tìm thấy file ảnh';
+    return new NextResponse(message, { status });
+  }
 }

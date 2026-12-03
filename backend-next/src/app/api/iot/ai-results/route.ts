@@ -1,7 +1,21 @@
 import { NextRequest } from 'next/server';
-import AiResultController from '@/ai/controller/AiResultController';
+import ApiResponse from '@/common/response/ApiResponse';
+import DeviceAuthenticationFilter from '@/common/security/DeviceAuthenticationFilter';
+import { handleApiError } from '@/common/errors/ApiErrorHandler';
+import AiResultService from '@/ai/service/AiResultService';
 
+/**
+ * POST /api/iot/ai-results
+ * Tiếp nhận kết quả phân tích AI từ thiết bị Edge IoT.
+ */
 export async function POST(request: NextRequest) {
-  return AiResultController.receiveAiResult(request);
-}
+  try {
+    const deviceContext = await DeviceAuthenticationFilter.authenticate(request);
+    const body = await request.json();
 
+    await AiResultService.saveAiResult(body, deviceContext);
+    return ApiResponse.success('Đã ghi nhận kết quả AI thành công');
+  } catch (error: unknown) {
+    return handleApiError(error, 'Lỗi tiếp nhận kết quả AI.');
+  }
+}
