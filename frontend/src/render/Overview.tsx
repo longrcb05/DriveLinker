@@ -450,7 +450,7 @@ export default function Overview() {
       const [positionsRes, summaryRes, alertsRes, contractsRes] = await Promise.allSettled([
         isRealToken ? trackingService.getPositions() : Promise.resolve(null),
         isRealToken ? dashboardService.getSummary() : Promise.resolve(null),
-        isRealToken ? alertService.getAlerts('NEW') : Promise.resolve(null),
+        isRealToken ? alertService.getAlerts('OPEN') : Promise.resolve(null),
         isRealToken ? contractService.getAll() : Promise.resolve(null),
       ]);
 

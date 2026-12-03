@@ -704,6 +704,12 @@ if __name__ == "__main__":
                             reason_vn = f"Camera không thấy khuôn mặt ({missing_duration:.1f}s)"
                             missing_eid = None
                             if _iot_client:
+                                cur_coords = None
+                                try:
+                                    from gps_locator import get_last_coordinates
+                                    cur_coords = get_last_coordinates()
+                                except Exception:
+                                    cur_coords = None
                                 missing_eid = _iot_client.enqueue_alert(
                                     "NO_FACE",
                                     "WARNING",
@@ -712,6 +718,11 @@ if __name__ == "__main__":
                                     folder="Unknown",
                                     ear=0.0,
                                     mar=0.0,
+                                    vehicle_plate=getattr(Config, 'BIEN_SO_XE', None),
+                                    latitude=cur_coords[0] if cur_coords else None,
+                                    longitude=cur_coords[1] if cur_coords else None,
+                                    is_driving=True,
+                                    movement_status="MOVING",
                                 )
                             img_unknown = _chup_anh_bang_chung(
                                 frame         = display_frame,

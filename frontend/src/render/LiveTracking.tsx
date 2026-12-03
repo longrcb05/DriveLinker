@@ -890,7 +890,7 @@ export default function LiveTracking() {
         const [posRes, , alertRes] = await Promise.allSettled([
           trackingService.getPositions(),
           trackingService.getKpi(),
-          alertService.getAlerts('NEW')
+          alertService.getAlerts('OPEN')
         ]);
 
         if (!isMounted) return;

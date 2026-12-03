@@ -327,8 +327,11 @@ class IoTClient:
             "latitude": round(lat_f, 6),
             "longitude": round(lon_f, 6),
             "speed": round(spd_f, 1),
+            "movementStatus": "MOVING",
             "recordedAt": recorded_at or datetime.now(timezone.utc).isoformat(),
         }
+        if self.vehicle_plate and self.vehicle_plate != "CHUA_GAN_XE":
+            payload["vehiclePlate"] = self.vehicle_plate[:30]
         self._enqueue("/api/iot/telemetry", payload, priority=False)
         return eid
 
@@ -395,6 +398,11 @@ class IoTClient:
         folder: Optional[str] = None,
         ear: Optional[float] = None,
         mar: Optional[float] = None,
+        vehicle_plate: Optional[str] = None,
+        latitude: Optional[float] = None,
+        longitude: Optional[float] = None,
+        is_driving: Optional[bool] = None,
+        movement_status: Optional[str] = None,
     ) -> str:
         eid = event_id or f"ALT-{uuid.uuid4().hex[:16]}"
         payload: Dict[str, Any] = {
@@ -419,6 +427,21 @@ class IoTClient:
                 payload["mar"] = round(float(mar), 2)
             except Exception:
                 pass
+        resolved_plate = (vehicle_plate or self.vehicle_plate or "").strip()
+        if resolved_plate and resolved_plate != "CHUA_GAN_XE":
+            payload["vehiclePlate"] = resolved_plate[:30]
+        if latitude is not None and longitude is not None:
+            try:
+                lat_f, lon_f = float(latitude), float(longitude)
+                if -90.0 <= lat_f <= 90.0 and -180.0 <= lon_f <= 180.0 and not (lat_f == 0.0 and lon_f == 0.0):
+                    payload["latitude"] = round(lat_f, 6)
+                    payload["longitude"] = round(lon_f, 6)
+            except Exception:
+                pass
+        if is_driving is not None:
+            payload["isDriving"] = bool(is_driving)
+        if movement_status:
+            payload["movementStatus"] = str(movement_status).upper()
 
         self._enqueue("/api/iot/alerts", payload, priority=True)
         return eid

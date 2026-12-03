@@ -32,7 +32,11 @@ export class DashboardService {
         where: { organizationId: orgId, status: 'ACTIVE' },
       }),
       prisma.alert.count({
-        where: { organizationId: orgId, resolutionStatus: 'NEW' },
+        where: {
+          organizationId: orgId,
+          resolutionStatus: { in: ['NEW', 'IN_PROGRESS'] },
+          alertType: { notIn: ['SPEEDING', 'OVERSPEED'] },
+        },
       }),
     ]);
 
