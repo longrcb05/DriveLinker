@@ -198,10 +198,18 @@ export class AlertService {
     organizationId: number,
     statusFilter?: string
   ): Promise<AlertDetailResponse[]> {
-    const whereCondition: any = { organizationId };
+    const whereCondition: any = {
+      organizationId,
+      alertType: { notIn: ['SPEEDING', 'OVERSPEED'] },
+    };
 
     if (statusFilter && statusFilter.trim() !== '') {
-      whereCondition.resolutionStatus = statusFilter.trim();
+      const normalizedStatus = statusFilter.trim().toUpperCase();
+      if (normalizedStatus === 'OPEN' || normalizedStatus === 'ACTIVE') {
+        whereCondition.resolutionStatus = { in: ['NEW', 'IN_PROGRESS'] };
+      } else if (normalizedStatus !== 'ALL') {
+        whereCondition.resolutionStatus = normalizedStatus;
+      }
     }
 
     const list = await prisma.alert.findMany({

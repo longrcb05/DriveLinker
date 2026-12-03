@@ -87,7 +87,8 @@ export class TrackingService {
     const activeAlertsCount = await prisma.alert.count({
       where: {
         organizationId,
-        resolutionStatus: 'NEW',
+        resolutionStatus: { in: ['NEW', 'IN_PROGRESS'] },
+        alertType: { notIn: ['SPEEDING', 'OVERSPEED'] },
       },
     });
 
