@@ -19,7 +19,7 @@ import os
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import cv2
@@ -37,10 +37,39 @@ from ultralytics import YOLO
 from canhbao import WarningLogger
 from config import BASE_DIR, Config, resolve_ai_path
 from fatigue_manager import FatigueManager
+from gps_locator import reverse_geocode_address
 from iot_client import load_ai_env
 from utils import calculate_ear, calculate_head_pitch, calculate_mar
 
 load_ai_env()
+
+# Tối ưu số luồng OpenCV trên môi trường container CPU (tránh thread contention trên HF Spaces)
+try:
+    cv2.setNumThreads(2)
+except Exception:
+    pass
+
+# Nguồn thời gian thống nhất múi giờ Việt Nam (UTC+7) cho toàn bộ ảnh bằng chứng, tên file & API
+VN_TZ = timezone(timedelta(hours=7))
+STANDARD_EVIDENCE_WIDTH = 640
+STANDARD_EVIDENCE_HEIGHT = 480
+
+
+def now_vn() -> datetime:
+    """Trả về datetime hiện tại chuẩn múi giờ Việt Nam (UTC+7) bất kể server container đặt UTC+0."""
+    return datetime.now(VN_TZ)
+
+
+def format_vn_display(dt: datetime) -> str:
+    return dt.astimezone(VN_TZ).strftime("%d/%m/%Y %H:%M:%S")
+
+
+def format_vn_filename(dt: datetime) -> str:
+    return dt.astimezone(VN_TZ).strftime("%Y%m%d_%H%M%S")
+
+
+def to_utc_iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat()
 
 # ============================================================
 # Cấu hình kết nối Backend (Render) & Font tiếng Việt
@@ -74,6 +103,7 @@ def _load_vietnamese_font(size: int = 16) -> ImageFont.ImageFont:
 
 
 VIETNAMESE_FONT = _load_vietnamese_font(15)
+EVIDENCE_META_FONT = _load_vietnamese_font(14)
 
 
 # ============================================================
@@ -253,32 +283,62 @@ def build_evidence_jpeg(
     location_text: str,
     face_box: Optional[List[int]] = None,
     box_label: Optional[str] = None,
+    event_dt: Optional[datetime] = None,
 ) -> tuple[bytes, str, str]:
-    """Tạo ảnh bằng chứng có khung mặt HUD + 6 dòng metadata giống hệt _chup_anh_bang_chung trong main.py."""
+    """
+    Tạo ảnh bằng chứng chuẩn kích thước 640x480 giống hệt Localhost main.py:
+    - Bảo đảm độ phân giải đầu ra luôn đúng 640x480 (không bị thu nhỏ trên Deploy).
+    - Vẽ khung mặt góc chữ L + nhãn tiếng Việt có dấu + 6 dòng metadata bằng font TrueType tiếng Việt sắc nét.
+    - Tên file và thời gian dùng đúng múi giờ Việt Nam (UTC+7).
+    """
     if warning_level == "Warning":
         folder_name = "CanhBaoVang"
         level_lbl = "VANG"
-        lbl_color = (0, 255, 255)
+        lbl_color_bgr = (0, 255, 255)
+        lbl_color_rgb = (255, 255, 0)
     elif warning_level == "Orange":
         folder_name = "CanhBaoCam"
         level_lbl = "CAM"
-        lbl_color = (0, 165, 255)
+        lbl_color_bgr = (0, 165, 255)
+        lbl_color_rgb = (255, 165, 0)
     elif warning_level == "Unknown":
         folder_name = "Unknown"
         level_lbl = "UNKNOWN"
-        lbl_color = (220, 140, 255)
+        lbl_color_bgr = (220, 140, 255)
+        lbl_color_rgb = (255, 140, 220)
     else:
         folder_name = "CanhBaoDo"
         level_lbl = "DO"
-        lbl_color = (0, 0, 255)
+        lbl_color_bgr = (0, 0, 255)
+        lbl_color_rgb = (255, 59, 69)
 
-    evidence_frame = frame_bgr.copy()
-    if face_box is not None:
+    src_h, src_w = frame_bgr.shape[:2]
+    scaled_box = list(face_box) if face_box is not None else None
+    if src_w != STANDARD_EVIDENCE_WIDTH or src_h != STANDARD_EVIDENCE_HEIGHT:
+        interp = cv2.INTER_CUBIC if src_w < STANDARD_EVIDENCE_WIDTH else cv2.INTER_AREA
+        evidence_frame = cv2.resize(
+            frame_bgr,
+            (STANDARD_EVIDENCE_WIDTH, STANDARD_EVIDENCE_HEIGHT),
+            interpolation=interp,
+        )
+        if scaled_box is not None and src_w > 0 and src_h > 0:
+            sx = STANDARD_EVIDENCE_WIDTH / float(src_w)
+            sy = STANDARD_EVIDENCE_HEIGHT / float(src_h)
+            scaled_box = [
+                int(round(scaled_box[0] * sx)),
+                int(round(scaled_box[1] * sy)),
+                int(round(scaled_box[2] * sx)),
+                int(round(scaled_box[3] * sy)),
+            ]
+    else:
+        evidence_frame = frame_bgr.copy()
+
+    if scaled_box is not None:
         draw_smart_face_box(
             evidence_frame,
-            face_box,
+            scaled_box,
             label=box_label or format_vietnamese_label(reason_text, warning_level),
-            color=lbl_color,
+            color=lbl_color_bgr,
         )
 
     lines = [
@@ -289,13 +349,17 @@ def build_evidence_jpeg(
         f"TOC DO       : {speed_text}",
         f"DINH VI      : {location_text}",
     ]
-    font = cv2.FONT_HERSHEY_SIMPLEX
-    for i, line in enumerate(lines):
-        y = 8 + 24 * i + 16
-        color = lbl_color if i == 0 else (255, 255, 255)
-        cv2.putText(evidence_frame, line, (8, y), font, 0.55, color, 1, cv2.LINE_AA)
 
-    ok, buf = cv2.imencode(".jpg", evidence_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
+    # Vẽ 6 dòng metadata bằng Pillow TrueType để hiển thị đầy đủ tiếng Việt có dấu (địa chỉ phường/xã/thành phố)
+    pil_img = Image.fromarray(cv2.cvtColor(evidence_frame, cv2.COLOR_BGR2RGB))
+    draw = ImageDraw.Draw(pil_img)
+    for i, line in enumerate(lines):
+        y = 10 + 22 * i
+        fill_rgb = lbl_color_rgb if i == 0 else (255, 255, 255)
+        draw.text((10, y), line, font=EVIDENCE_META_FONT, fill=fill_rgb, stroke_width=1, stroke_fill=(0, 0, 0))
+    evidence_frame = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+
+    ok, buf = cv2.imencode(".jpg", evidence_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 86])
     jpeg_bytes = buf.tobytes() if ok else b""
 
     safe_name = (
@@ -305,7 +369,7 @@ def build_evidence_jpeg(
         .replace(")", "")
         .replace("|", "_")
     )
-    ts_str = time.strftime("%Y%m%d_%H%M%S")
+    ts_str = format_vn_filename(event_dt or now_vn())
     file_name = f"{level_lbl}_{safe_name}_{ts_str}.jpg"
     return jpeg_bytes, folder_name, file_name
 
@@ -408,6 +472,8 @@ class CloudCameraSession:
         self.last_lat: Optional[float] = None
         self.last_lng: Optional[float] = None
         self.last_speed: float = 0.0
+        self.last_address: str = ""
+        self._last_geocoded_grid: str = ""
 
     def update_gps(self, lat: float, lng: float, speed: float = 0.0) -> None:
         if not (-90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0) or (lat == 0.0 and lng == 0.0):
@@ -415,6 +481,20 @@ class CloudCameraSession:
         self.last_lat = round(float(lat), 6)
         self.last_lng = round(float(lng), 6)
         self.last_speed = max(0.0, round(float(speed), 1))
+
+        # Chuyển đổi tọa độ GPS sang địa chỉ thực tế trong luồng nền (kèm cache ô lưới ~11m)
+        grid_key = f"{self.last_lat:.4f},{self.last_lng:.4f}"
+        if grid_key != self._last_geocoded_grid:
+            self._last_geocoded_grid = grid_key
+            lat_snap, lng_snap = self.last_lat, self.last_lng
+
+            def _resolve_addr() -> None:
+                addr = reverse_geocode_address(lat_snap, lng_snap)
+                if addr:
+                    self.last_address = addr
+
+            threading.Thread(target=_resolve_addr, daemon=True).start()
+
         now = time.time()
         if now - self.last_iot_gps_sync >= 10.0:
             self.last_iot_gps_sync = now
@@ -426,7 +506,7 @@ class CloudCameraSession:
                     "latitude": self.last_lat,
                     "longitude": self.last_lng,
                     "speed": self.last_speed,
-                    "recordedAt": datetime.now(timezone.utc).isoformat(),
+                    "recordedAt": to_utc_iso(now_vn()),
                 },
             )
 
@@ -460,7 +540,8 @@ class CloudCameraSession:
             if device_override.strip():
                 self.device_code = device_override.strip().upper()
 
-            current_loop_time = time.time()
+            event_dt = now_vn()
+            current_loop_time = event_dt.timestamp()
             self.last_active = current_loop_time
             self.frame_seq += 1
             now_mono = time.monotonic()
@@ -485,7 +566,13 @@ class CloudCameraSession:
             best_yolo_conf = 0.0
             yolo_conf_thresh = getattr(Config, "YOLO_CONF_THRESHOLD", 0.45)
 
-            rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            # Giữ nguyên ảnh gốc 640x480 cho Peak Frame & Bằng chứng;
+            # MediaPipe dùng bản xem 320x240 để giảm 4x chi phí copy/chuyển màu (landmark chuẩn hóa [0..1] giữ nguyên độ chính xác 100%)
+            if fw > 360:
+                mp_input_bgr = cv2.resize(frame, (320, int(round(320 * fh / float(fw)))), interpolation=cv2.INTER_LINEAR)
+            else:
+                mp_input_bgr = frame
+            rgb_frame = cv2.cvtColor(mp_input_bgr, cv2.COLOR_BGR2RGB)
             with _model_lock:
                 # 1. Chạy MediaPipe FaceLandmarker TRƯỚC (~12-20ms CPU) để trích xuất EAR/MAR/Pitch tức thời
                 results_mp = None
@@ -543,11 +630,12 @@ class CloudCameraSession:
             raw_face_box: Optional[List[int]] = None
             fm = self.fatigue_manager
             speed_text = f"{self.last_speed:.0f} km/h" if self.last_speed > 0 else getattr(Config, "TOC_DO", "0 km/h")
-            location_text = (
-                f"{self.last_lat:.5f}, {self.last_lng:.5f}"
-                if self.last_lat is not None and self.last_lng is not None
-                else getattr(Config, "DINH_VI", "N/A")
-            )
+            if self.last_address:
+                location_text = self.last_address
+            elif self.last_lat is not None and self.last_lng is not None:
+                location_text = f"{self.last_lat:.5f}, {self.last_lng:.5f}"
+            else:
+                location_text = "Chưa xác định vị trí"
 
             if results_mp and results_mp.face_landmarks:
                 face_detected = True
@@ -630,7 +718,7 @@ class CloudCameraSession:
                     self.is_face_missing_alerting = True
                     if current_loop_time - self.last_face_missing_evidence_time >= 5.0:
                         self.last_face_missing_evidence_time = current_loop_time
-                        disp_missing = time.strftime("%d/%m/%Y %H:%M:%S")
+                        disp_missing = format_vn_display(event_dt)
                         missing_reason = f"KHONG_THAY_KHUON_MAT_{missing_duration:.1f}s"
                         reason_vn = f"Camera không thấy khuôn mặt ({missing_duration:.1f}s)"
                         evidence_captured = self._dispatch_evidence_render_async(
@@ -647,6 +735,7 @@ class CloudCameraSession:
                             ear=0.0,
                             mar=0.0,
                             alert_event_id=None,
+                            event_dt=event_dt,
                         )
 
             # 3. Quản lý trạng thái & âm thanh cảnh báo (y hệt main.py dòng 729-855)
@@ -742,7 +831,7 @@ class CloudCameraSession:
                 if target_box is None:
                     target_box = smoothed_face_box
 
-                disp_time = time.strftime("%d/%m/%Y %H:%M:%S")
+                disp_time = format_vn_display(event_dt)
                 box_vn = format_vietnamese_label(v_reason, v_level)
                 folder_name = (
                     "CanhBaoVang"
@@ -759,6 +848,7 @@ class CloudCameraSession:
                     folder=folder_name,
                     ear=ear_val_float,
                     mar=mar,
+                    event_dt=event_dt,
                 )
                 evidence_captured = self._dispatch_evidence_render_async(
                     frame_bgr=target_frame.copy(),
@@ -774,6 +864,7 @@ class CloudCameraSession:
                     ear=ear_val_float,
                     mar=mar,
                     alert_event_id=eid,
+                    event_dt=event_dt,
                 )
                 self.last_evidence_time = current_loop_time
 
@@ -784,7 +875,7 @@ class CloudCameraSession:
                 and violation_reason
                 and (current_loop_time - self.last_evidence_time > 2.0)
             ):
-                disp_time = time.strftime("%d/%m/%Y %H:%M:%S")
+                disp_time = format_vn_display(event_dt)
                 target_frame = self.best_eye_frame if self.best_eye_frame is not None else frame
                 target_box = self.best_eye_box if self.best_eye_box is not None else smoothed_face_box
                 box_vn = format_vietnamese_label(violation_reason, status)
@@ -796,6 +887,7 @@ class CloudCameraSession:
                     folder="CanhBaoDo",
                     ear=ear_val_float,
                     mar=mar,
+                    event_dt=event_dt,
                 )
                 evidence_captured = self._dispatch_evidence_render_async(
                     frame_bgr=target_frame.copy(),
@@ -811,6 +903,7 @@ class CloudCameraSession:
                     ear=ear_val_float,
                     mar=mar,
                     alert_event_id=eid,
+                    event_dt=event_dt,
                 )
                 self.last_evidence_time = current_loop_time
 
@@ -832,7 +925,7 @@ class CloudCameraSession:
                     "headPoseStatus": head_st,
                     "alertLevel": live_level,
                     "fps": round(self.fps, 1) if self.fps > 0 else None,
-                    "occurredAt": datetime.now(timezone.utc).isoformat(),
+                    "occurredAt": to_utc_iso(event_dt),
                 }
                 if self.plate:
                     ai_payload["vehiclePlate"] = self.plate[:30]
@@ -924,6 +1017,10 @@ class CloudCameraSession:
                 "evidenceCaptured": evidence_captured,
                 "plate": self.plate,
                 "deviceCode": self.device_code,
+                "locationAddress": self.last_address or None,
+                "lat": self.last_lat,
+                "lng": self.last_lng,
+                "displayTimeVN": format_vn_display(event_dt),
                 "serverMs": round((time.monotonic() - t_proc_start) * 1000.0, 1),
                 "timestamp": int(current_loop_time * 1000),
             }
@@ -943,8 +1040,9 @@ class CloudCameraSession:
         ear: Optional[float],
         mar: Optional[float],
         alert_event_id: Optional[str],
+        event_dt: Optional[datetime] = None,
     ) -> Dict[str, str]:
-        """Vẽ ảnh bằng chứng + mã hóa JPEG + đẩy lên Render ở luồng nền để không làm khựng WebSocket realtime."""
+        """Vẽ ảnh bằng chứng 640x480 + mã hóa JPEG + đẩy lên Render ở luồng nền để không làm khựng WebSocket realtime."""
         if warning_level == "Warning":
             folder_name, level_lbl = "CanhBaoVang", "VANG"
         elif warning_level == "Orange":
@@ -961,7 +1059,8 @@ class CloudCameraSession:
             .replace(")", "")
             .replace("|", "_")
         )
-        file_name = f"{level_lbl}_{safe_name}_{time.strftime('%Y%m%d_%H%M%S')}.jpg"
+        captured_dt = event_dt or now_vn()
+        file_name = f"{level_lbl}_{safe_name}_{format_vn_filename(captured_dt)}.jpg"
         plate_snapshot = self.plate
 
         def _worker() -> None:
@@ -976,6 +1075,7 @@ class CloudCameraSession:
                     location_text=location_text,
                     face_box=face_box,
                     box_label=box_label,
+                    event_dt=captured_dt,
                 )
                 if jpg_bytes:
                     self._push_evidence_to_backend(
@@ -1003,6 +1103,7 @@ class CloudCameraSession:
         folder: str,
         ear: Optional[float],
         mar: Optional[float],
+        event_dt: Optional[datetime] = None,
     ) -> str:
         eid = f"ALT-{uuid.uuid4().hex[:16]}"
         payload: Dict[str, Any] = {
@@ -1012,7 +1113,7 @@ class CloudCameraSession:
             "drowsinessScore": max(0, min(100, int(drowsiness_score))),
             "reason": str(reason)[:100],
             "folder": str(folder)[:50],
-            "occurredAt": datetime.now(timezone.utc).isoformat(),
+            "occurredAt": to_utc_iso(event_dt or now_vn()),
         }
         if ear is not None:
             payload["ear"] = round(float(ear), 2)
@@ -1167,38 +1268,78 @@ async def websocket_detect(
     deviceCode: str = Query(""),
     sessionId: Optional[str] = Query(None),
 ):
+    """
+    WebSocket realtime áp dụng cơ chế Latest-Frame-Wins (chống dồn ứ hàng đợi):
+    - Một task đọc liên tục từ socket và chỉ giữ lại khung hình mới nhất nếu worker đang bận.
+    - Xử lý lệnh JSON (gps, reset) tức thì song song mà không bị nghẽn bởi khung hình cũ.
+    """
     await websocket.accept()
     sid = (sessionId or "").strip() or str(uuid.uuid4())
     session = get_or_create_session(sid, plate, deviceCode)
-    try:
-        while True:
-            msg = await websocket.receive()
-            if msg.get("type") == "websocket.disconnect":
+
+    latest_frame: List[Optional[bytes]] = [None]
+    frame_ready = asyncio.Event()
+    disconnected = asyncio.Event()
+
+    async def _receiver() -> None:
+        try:
+            while True:
+                msg = await websocket.receive()
+                if msg.get("type") == "websocket.disconnect":
+                    break
+                if msg.get("bytes"):
+                    # Ghi đè khung cũ chưa kịp xử lý -> luôn xử lý khung tươi nhất (giảm tối đa độ trễ)
+                    latest_frame[0] = msg["bytes"]
+                    frame_ready.set()
+                elif msg.get("text"):
+                    try:
+                        cmd = json.loads(msg["text"])
+                        if isinstance(cmd, dict):
+                            cmd_type = cmd.get("type")
+                            if cmd_type == "gps":
+                                session.update_gps(
+                                    float(cmd.get("lat", 0)),
+                                    float(cmd.get("lng", 0)),
+                                    float(cmd.get("speed", 0)),
+                                )
+                            elif cmd_type == "reset":
+                                session.reset()
+                                await websocket.send_json({"status": "reset_ok"})
+                    except Exception:
+                        pass
+        except WebSocketDisconnect:
+            pass
+        finally:
+            disconnected.set()
+            frame_ready.set()
+
+    async def _processor() -> None:
+        while not disconnected.is_set():
+            await frame_ready.wait()
+            frame_ready.clear()
+            frame_bytes = latest_frame[0]
+            latest_frame[0] = None
+            if frame_bytes is None or disconnected.is_set():
+                continue
+            result = await asyncio.to_thread(
+                process_frame_bytes, frame_bytes, sid, plate, deviceCode
+            )
+            if disconnected.is_set():
                 break
-            if msg.get("bytes"):
-                frame_bytes = msg["bytes"]
-                result = await asyncio.to_thread(
-                    process_frame_bytes, frame_bytes, sid, plate, deviceCode
-                )
-                await websocket.send_json(result)
-            elif msg.get("text"):
-                try:
-                    cmd = json.loads(msg["text"])
-                    if isinstance(cmd, dict):
-                        cmd_type = cmd.get("type")
-                        if cmd_type == "gps":
-                            session.update_gps(
-                                float(cmd.get("lat", 0)),
-                                float(cmd.get("lng", 0)),
-                                float(cmd.get("speed", 0)),
-                            )
-                        elif cmd_type == "reset":
-                            session.reset()
-                            await websocket.send_json({"status": "reset_ok"})
-                except Exception:
-                    pass
+            await websocket.send_json(result)
+
+    recv_task = asyncio.create_task(_receiver())
+    proc_task = asyncio.create_task(_processor())
+    try:
+        await asyncio.gather(recv_task, proc_task)
     except WebSocketDisconnect:
         pass
+    finally:
+        disconnected.set()
+        frame_ready.set()
+        for t in (recv_task, proc_task):
+            if not t.done():
+                t.cancel()
 
 
 @app.post("/api/analyze-frame")

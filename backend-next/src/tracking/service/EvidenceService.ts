@@ -284,7 +284,7 @@ export class EvidenceService {
         (ev, idx) => `
         <tr>
           <td>${idx + 1}</td>
-          <td>${escapeHtml(new Date(ev.occurredAt).toLocaleString('vi-VN'))}</td>
+          <td>${escapeHtml(new Date(ev.occurredAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }))}</td>
           <td>${escapeHtml(ev.alertType)}</td>
           <td>${escapeHtml(ev.severityLevel)}</td>
           <td>${ev.drowsinessScore ?? '-'}</td>
@@ -313,7 +313,7 @@ export class EvidenceService {
   <div class="meta">
     <div><strong>Xe:</strong> ${escapeHtml(data.vehicle.licensePlate)} (${escapeHtml(data.vehicle.brand)} ${escapeHtml(data.vehicle.model)})</div>
     <div><strong>Khách hàng:</strong> ${escapeHtml(data.customer.fullName)} - ${escapeHtml(data.customer.phone)}</div>
-    <div><strong>Thời gian thuê:</strong> ${escapeHtml(new Date(data.startTime).toLocaleDateString('vi-VN'))} → ${escapeHtml(new Date(data.endTime).toLocaleDateString('vi-VN'))}</div>
+    <div><strong>Thời gian thuê:</strong> ${escapeHtml(new Date(data.startTime).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }))} → ${escapeHtml(new Date(data.endTime).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }))}</div>
     <div><strong>Tổng số vi phạm ghi nhận:</strong> ${data.totalViolations}</div>
   </div>
   <table>
@@ -615,8 +615,8 @@ export class EvidenceService {
             const tsMatch = baseNameNoExt.match(/_(\d{8})_(\d{6})$/);
 
             let occurredDate = st.mtime;
-            let displayTime = st.mtime.toLocaleTimeString('vi-VN');
-            let displayDate = st.mtime.toLocaleDateString('vi-VN');
+            let displayTime = st.mtime.toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour12: false });
+            let displayDate = st.mtime.toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
 
             if (tsMatch) {
               const y = tsMatch[1].slice(0, 4);
@@ -625,7 +625,7 @@ export class EvidenceService {
               const hh = tsMatch[2].slice(0, 2);
               const mm = tsMatch[2].slice(2, 4);
               const ss = tsMatch[2].slice(4, 6);
-              const parsedDate = new Date(`${y}-${m}-${d}T${hh}:${mm}:${ss}`);
+              const parsedDate = new Date(`${y}-${m}-${d}T${hh}:${mm}:${ss}+07:00`);
               if (!isNaN(parsedDate.getTime())) {
                 occurredDate = parsedDate;
                 displayTime = `${hh}:${mm}:${ss}`;

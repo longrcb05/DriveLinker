@@ -15,6 +15,15 @@ import {
   type WakeLockSentinelLike,
 } from '../utils/mobileCameraEngine';
 import {
+  broadcastCameraSync,
+  subscribeCameraSync,
+} from '../utils/cameraTabSync';
+import {
+  getCachedReverseAddress,
+  isValidGpsCoords,
+  reverseGeocodeVietnamese,
+} from '../utils/reverseGeocode';
+import {
   ArrowLeft,
   Truck,
   Video,
@@ -26,6 +35,7 @@ import {
   Flame,
   RotateCcw,
   RefreshCw,
+  MapPin,
   UserX,
 } from 'lucide-react';
 
@@ -76,6 +86,11 @@ export interface CloudAiFrameResult {
   evidenceCaptured?: CloudEvidenceCapture | null;
   plate?: string;
   deviceCode?: string;
+  locationAddress?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  displayTimeVN?: string;
+  serverMs?: number;
   timestamp: number;
 }
 
@@ -119,8 +134,25 @@ function resolveWsEndpoint(plate: string, deviceCode: string, sessionId: string)
 
 function formatDateTimeVN(tsMs?: number): string {
   const d = tsMs ? new Date(tsMs) : new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).formatToParts(d);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value || '00';
+    return `${get('day')}/${get('month')}/${get('year')} ${get('hour')}:${get('minute')}:${get('second')}`;
+  } catch {
+    // Fallback thủ công UTC+7 nếu trình duyệt cũ không hỗ trợ timeZone
+    const vn = new Date(d.getTime() + 7 * 3600 * 1000);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${pad(vn.getUTCDate())}/${pad(vn.getUTCMonth() + 1)}/${vn.getUTCFullYear()} ${pad(vn.getUTCHours())}:${pad(vn.getUTCMinutes())}:${pad(vn.getUTCSeconds())}`;
+  }
 }
 
 function getStatusHudColor(alertLevel: CloudAiFrameResult['alertLevel'], state?: string): string {
@@ -235,6 +267,11 @@ export default function DriverCamera() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<CloudAiFrameResult | null>(null);
   const [evidenceFeed, setEvidenceFeed] = useState<SessionEvidenceItem[]>([]);
+  const [resolvedAddress, setResolvedAddress] = useState<string>('');
+  const [currentCoords, setCurrentCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const resolvedAddressRef = useRef<string>('');
+  const currentCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const lastTabBroadcastAtRef = useRef<number>(0);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -677,7 +714,7 @@ export default function DriverCamera() {
 
     drawOutlinedText(
       ctx,
-      formatDateTimeVN(Date.now()),
+      result.displayTimeVN || formatDateTimeVN(result.timestamp || Date.now()),
       16,
       yCursor,
       '#f8fafc',
@@ -757,6 +794,27 @@ export default function DriverCamera() {
     try {
       geoWatchIdRef.current = navigator.geolocation.watchPosition(
         (pos) => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          if (!isValidGpsCoords(lat, lng)) return;
+
+          currentCoordsRef.current = { lat, lng };
+          setCurrentCoords({ lat, lng });
+
+          // Chuyển đổi tọa độ GPS sang địa chỉ thực tế tiếng Việt (có cache ô lưới ~11m)
+          const cachedAddr = getCachedReverseAddress(lat, lng);
+          if (cachedAddr) {
+            resolvedAddressRef.current = cachedAddr;
+            setResolvedAddress(cachedAddr);
+          } else {
+            void reverseGeocodeVietnamese(lat, lng).then((addr) => {
+              if (addr) {
+                resolvedAddressRef.current = addr;
+                setResolvedAddress(addr);
+              }
+            });
+          }
+
           const now = Date.now();
           if (now - lastGpsPushAtRef.current < 2000) return;
           lastGpsPushAtRef.current = now;
@@ -769,8 +827,8 @@ export default function DriverCamera() {
             ws.send(
               JSON.stringify({
                 type: 'gps',
-                lat: pos.coords.latitude,
-                lng: pos.coords.longitude,
+                lat,
+                lng,
                 speed: speedKmh,
               })
             );
@@ -801,6 +859,11 @@ export default function DriverCamera() {
   };
 
   const stopCamera = (isManual = true) => {
+    const wasRunning = isRunningRef.current;
+    const prevSession = sessionIdRef.current;
+    const prevPlate = activePlateRef.current;
+    const prevDevice = activeDeviceRef.current;
+
     manualStopRef.current = isManual;
     isRunningRef.current = false;
     stopAllAudio();
@@ -809,6 +872,16 @@ export default function DriverCamera() {
     clearFrameLoop();
     clearReconnectTimer();
     reconnectAttemptRef.current = 0;
+
+    if (wasRunning && prevSession) {
+      broadcastCameraSync({
+        type: 'CAMERA_STOPPED',
+        sessionId: prevSession,
+        plate: prevPlate,
+        deviceCode: prevDevice,
+        sentAt: Date.now(),
+      });
+    }
 
     if (wakeLockRef.current) {
       void releaseScreenWakeLock(wakeLockRef.current);
@@ -935,6 +1008,13 @@ export default function DriverCamera() {
       setWsConnected(true);
       setReconnectingMsg(null);
       setErrorMsg(null);
+      broadcastCameraSync({
+        type: 'CAMERA_STARTED',
+        sessionId: sessionIdRef.current,
+        plate: activePlateRef.current,
+        deviceCode: activeDeviceRef.current,
+        sentAt: Date.now(),
+      });
       startGeolocation();
       startHudLoop();
       // Bắn ngay khung đầu tiên không chờ trễ
@@ -971,6 +1051,34 @@ export default function DriverCamera() {
                 )
               : null;
           setLastResult(data);
+          if (data.locationAddress && data.locationAddress !== resolvedAddressRef.current) {
+            resolvedAddressRef.current = data.locationAddress;
+            setResolvedAddress(data.locationAddress);
+          }
+
+          // Đồng bộ tức thì sang tab Hệ thống chính (/tracking) qua BroadcastChannel (throttle nhẹ 350ms hoặc ngay khi có cảnh báo)
+          const nowSync = Date.now();
+          if (data.alertLevel !== 'NORMAL' || nowSync - lastTabBroadcastAtRef.current >= 350) {
+            lastTabBroadcastAtRef.current = nowSync;
+            broadcastCameraSync({
+              type: 'CAMERA_FRAME',
+              sessionId: sessionIdRef.current,
+              plate: data.plate || activePlateRef.current,
+              deviceCode: data.deviceCode || activeDeviceRef.current,
+              alertLevel: data.alertLevel,
+              score: data.score,
+              ear: data.ear,
+              mar: data.mar,
+              pitch: data.pitch ?? null,
+              reason: data.reason,
+              fps: data.fps ?? latestFpsRef.current,
+              locationAddress: data.locationAddress || resolvedAddressRef.current || null,
+              lat: data.lat ?? currentCoordsRef.current?.lat ?? null,
+              lng: data.lng ?? currentCoordsRef.current?.lng ?? null,
+              displayTimeVN: data.displayTimeVN || formatDateTimeVN(data.timestamp),
+              timestamp: data.timestamp || nowSync,
+            });
+          }
 
           const soundType: CloudSoundType =
             data.soundType ||
@@ -1104,8 +1212,38 @@ export default function DriverCamera() {
     }
   };
 
+  // Lắng nghe lệnh điều khiển từ tab hệ thống chính (/tracking) & dọn sạch phiên khi đóng tab Camera
   useEffect(() => {
+    const unsubscribe = subscribeCameraSync((msg) => {
+      if (msg.type === 'COMMAND_STOP_CAMERA') {
+        if (isRunningRef.current) {
+          stopCamera(true);
+        }
+      } else if (msg.type === 'COMMAND_PING_CAMERA') {
+        if (isRunningRef.current && sessionIdRef.current) {
+          broadcastCameraSync({
+            type: 'CAMERA_STARTED',
+            sessionId: sessionIdRef.current,
+            plate: activePlateRef.current,
+            deviceCode: activeDeviceRef.current,
+            sentAt: Date.now(),
+          });
+        }
+      }
+    });
+
+    const handleBeforeUnload = () => {
+      if (isRunningRef.current) {
+        stopCamera(true);
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('pagehide', handleBeforeUnload);
+
     return () => {
+      unsubscribe();
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('pagehide', handleBeforeUnload);
       stopCamera(true);
     };
   }, []);
@@ -1364,6 +1502,22 @@ export default function DriverCamera() {
                   <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                 )}
                 <span className="truncate">{lastResult?.reason || 'Chưa hoạt động'}</span>
+              </div>
+              <div
+                className="mt-2 pt-2 border-t border-current/10 flex items-center gap-1.5 text-[11px] opacity-90"
+                title={
+                  currentCoords
+                    ? `Tọa độ GPS lưu trữ: ${currentCoords.lat.toFixed(5)}, ${currentCoords.lng.toFixed(5)}`
+                    : 'Chưa có tọa độ GPS'
+                }
+              >
+                <MapPin className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {resolvedAddress ||
+                    (currentCoords
+                      ? `Đang xác định địa chỉ (${currentCoords.lat.toFixed(4)}, ${currentCoords.lng.toFixed(4)})`
+                      : 'Chưa xác định vị trí GPS')}
+                </span>
               </div>
             </div>
 
