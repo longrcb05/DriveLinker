@@ -3,6 +3,11 @@ import prisma from '@/lib/prisma';
 import JwtService from '@/common/security/JwtService';
 import { AuthError } from '@/common/security/RoleGuard';
 import { AppError } from '@/common/errors/ApiErrorHandler';
+import LoginRateLimiter, {
+  LOGIN_LOCKOUT_MINUTES,
+  LOGIN_MAX_FAILED_ATTEMPTS,
+  RateLimitError,
+} from '@/common/security/LoginRateLimiter';
 import { LoginRequest } from '@/auth/dto/LoginRequest';
 import { AuthResponse } from '@/auth/dto/AuthResponse';
 import { UserMeResponse } from '@/auth/dto/UserMeResponse';
@@ -150,10 +155,20 @@ export class AuthService {
     user = await prisma.user.findFirst({
       where: {
         organizationId: org.id,
-        username: {
-          equals: trimmedUsername,
-          mode: 'insensitive',
-        },
+        OR: [
+          {
+            username: {
+              equals: trimmedUsername,
+              mode: 'insensitive',
+            },
+          },
+          {
+            email: {
+              equals: trimmedUsername,
+              mode: 'insensitive',
+            },
+          },
+        ],
       },
       include: {
         role: true,
@@ -262,6 +277,9 @@ export class AuthService {
       throw new AuthError('Tài khoản đã bị vô hiệu hóa.', 403);
     }
 
+    const rateLimitKey = `tenant:${org.id}:${String(user.username || user.id).toLowerCase()}`;
+    await LoginRateLimiter.assertTenantUserNotLocked(org.id, user.id, rateLimitKey);
+
     const isMatch = await bcrypt.compare(password, user.passwordHash);
     if (!isMatch) {
       await prisma.auditLog.create({
@@ -274,8 +292,39 @@ export class AuthService {
           metadata: JSON.stringify({ ipAddress: clientMeta?.ipAddress || 'unknown' }),
         },
       });
-      throw new AuthError('Mật khẩu không chính xác.', 401);
+
+      const failState = LoginRateLimiter.recordFailure(rateLimitKey);
+      if (failState.locked) {
+        await prisma.auditLog.create({
+          data: {
+            organizationId: org.id,
+            userId: user.id,
+            action: 'LOGIN_LOCKED',
+            entityType: 'USER',
+            entityId: String(user.id),
+            metadata: JSON.stringify({
+              ipAddress: clientMeta?.ipAddress || 'unknown',
+              failedCount: failState.failedCount,
+              lockoutMinutes: LOGIN_LOCKOUT_MINUTES,
+              lockedUntil: failState.lockedUntil,
+            }),
+          },
+        });
+        throw new RateLimitError(
+          `Bạn đã nhập sai mật khẩu ${LOGIN_MAX_FAILED_ATTEMPTS} lần liên tiếp. Tài khoản đã bị tạm khóa đăng nhập trong ${LOGIN_LOCKOUT_MINUTES} phút. Vui lòng thử lại sau ${LoginRateLimiter.formatRemainingVi(failState.retryAfterSeconds)}.`,
+          failState.retryAfterSeconds,
+          failState.lockedUntil ? new Date(failState.lockedUntil).getTime() : Date.now() + failState.retryAfterSeconds * 1000
+        );
+      }
+
+      throw new AuthError(
+        `Mật khẩu không chính xác. Bạn còn ${failState.remainingAttempts} lần thử trước khi tài khoản bị tạm khóa ${LOGIN_LOCKOUT_MINUTES} phút.`,
+        401
+      );
     }
+
+    // Đăng nhập thành công -> reset bộ đếm nhập sai liên tiếp
+    LoginRateLimiter.reset(rateLimitKey);
 
     const ua = (clientMeta?.userAgent || 'Unknown Browser').slice(0, 200);
     const ip = (clientMeta?.ipAddress || '127.0.0.1').slice(0, 50);

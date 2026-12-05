@@ -4,6 +4,8 @@ import RoleGuard, { TENANT_ROLES } from '@/common/security/RoleGuard';
 import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import TenantService from '@/tenant/service/TenantService';
 
+export const dynamic = 'force-dynamic';
+
 /**
  * GET /api/tenant/users
  * Lấy danh sách nhân sự thuộc doanh nghiệp (chỉ ADMIN/MANAGER/SUPER_ADMIN_VIEW).
@@ -23,7 +25,9 @@ export async function GET(request: NextRequest) {
     }
 
     const users = await TenantService.getUsers(user.organizationId);
-    return ApiResponse.success(users);
+    const res = ApiResponse.success(users);
+    res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    return res;
   } catch (error: unknown) {
     return handleApiError(error, 'Lỗi tải danh sách nhân sự.');
   }

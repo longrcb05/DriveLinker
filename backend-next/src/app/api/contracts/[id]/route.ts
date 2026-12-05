@@ -5,6 +5,8 @@ import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import { invalidIdResponse, parsePositiveIntId } from '@/common/validation/InputValidator';
 import RentalContractService from '@/rental/service/RentalContractService';
 
+export const dynamic = 'force-dynamic';
+
 /**
  * GET /api/contracts/[id]
  * Lấy chi tiết hợp đồng thuê xe.
@@ -20,7 +22,9 @@ export async function GET(
   try {
     const user = await RoleGuard.requireAuth(request);
     const contract = await RentalContractService.getContractById(contractId, user.organizationId);
-    return ApiResponse.success(contract);
+    const res = ApiResponse.success(contract);
+    res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    return res;
   } catch (error: unknown) {
     return handleApiError(error, 'Lỗi lấy chi tiết hợp đồng.');
   }
@@ -28,7 +32,7 @@ export async function GET(
 
 /**
  * PUT /api/contracts/[id]
- * Cập nhật hợp đồng thuê xe (chỉ ADMIN/MANAGER).
+ * Cập nhật hợp đồng thuê xe (ADMIN/MANAGER/STAFF có quyền ghi).
  */
 export async function PUT(
   request: NextRequest,
@@ -40,7 +44,7 @@ export async function PUT(
 
   try {
     const user = await RoleGuard.requireAuth(request);
-    RoleGuard.requireTenantAdmin(user);
+    RoleGuard.requireWriteAccess(user);
 
     const body = await request.json();
     const updated = await RentalContractService.updateContract(contractId, user.organizationId, body);

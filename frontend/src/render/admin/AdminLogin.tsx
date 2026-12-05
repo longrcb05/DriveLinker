@@ -6,7 +6,8 @@ import {
   EyeOff,
   ArrowLeft,
   Loader2,
-  AlertCircle
+  AlertCircle,
+  Clock
 } from 'lucide-react';
 import { useLanguage } from '../../context/languageStore';
 import {
@@ -21,6 +22,15 @@ import {
 } from './adminBillingShared';
 import coreAdminService from '../../api/coreAdminService';
 import { asApiError, getErrorMessage } from '../../utils/errorUtils';
+import {
+  LOGIN_LOCKOUT_MINUTES,
+  LOGIN_MAX_ATTEMPTS,
+  clearLoginAttempts,
+  formatCountdownMMSS,
+  getLockoutRemainingSeconds,
+  recordLocalFailedAttempt,
+  setLockoutFromServer,
+} from '../../utils/loginRateLimit';
 
 // Danh sách ảnh ô tô cho thuê độ phân giải cao (tự động chuyển ảnh kế tiếp nếu lỗi mạng)
 const CAR_RENTAL_IMAGES = [
@@ -39,9 +49,24 @@ export default function AdminLogin() {
   const [capsLockOn, setCapsLockOn] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const [lockoutSeconds, setLockoutSeconds] = useState(0);
   const [bgIndex, setBgIndex] = useState(0);
 
   const usernameInputRef = useRef<HTMLInputElement>(null);
+  const currentCoreLockKey = username.trim() ? `core:${username.trim().toLowerCase()}` : '';
+
+  useEffect(() => {
+    const syncLock = () => {
+      if (!currentCoreLockKey) {
+        setLockoutSeconds(0);
+        return;
+      }
+      setLockoutSeconds(getLockoutRemainingSeconds(currentCoreLockKey));
+    };
+    syncLock();
+    const timer = window.setInterval(syncLock, 1000);
+    return () => window.clearInterval(timer);
+  }, [currentCoreLockKey]);
 
   useEffect(() => {
     usernameInputRef.current?.focus();
@@ -66,12 +91,26 @@ export default function AdminLogin() {
     setError('');
 
     const cleanUsername = username.trim();
+    const lockKey = `core:${cleanUsername.toLowerCase()}`;
+    const activeLockSec = getLockoutRemainingSeconds(lockKey);
+    if (activeLockSec > 0) {
+      setLockoutSeconds(activeLockSec);
+      setError(
+        language === 'en'
+          ? `Account is temporarily locked for ${LOGIN_LOCKOUT_MINUTES} minutes after ${LOGIN_MAX_ATTEMPTS} failed attempts. Try again in ${formatCountdownMMSS(activeLockSec)}.`
+          : `Tài khoản đang bị tạm khóa đăng nhập trong ${LOGIN_LOCKOUT_MINUTES} phút do nhập sai mật khẩu ${LOGIN_MAX_ATTEMPTS} lần liên tiếp. Vui lòng thử lại sau ${formatCountdownMMSS(activeLockSec)}.`
+      );
+      setIsLoading(false);
+      return;
+    }
 
     // 1. Thử xác thực trực tiếp với Backend API Core Admin
     try {
       const beRes = await coreAdminService.login(cleanUsername, password);
       const data = beRes?.data || beRes;
       if (data && (data.token || data.admin)) {
+        clearLoginAttempts(lockKey);
+        setLockoutSeconds(0);
         const token = data.token || `sys_core_token_${Date.now()}`;
         const admin = data.admin || { role: 'SUPER_ADMIN', fullName: 'Root Administrator', username: cleanUsername };
 
@@ -99,8 +138,18 @@ export default function AdminLogin() {
         typeof window !== 'undefined' &&
         ['localhost', '127.0.0.1'].includes(window.location.hostname);
 
-      // Khi Backend đã trả về lỗi nghiệp vụ thật (sai mật khẩu, tài khoản bị khóa, sai username) -> hiển thị ngay, KHÔNG fallback che lỗi
+      // Khi Backend đã trả về lỗi nghiệp vụ thật (sai mật khẩu, giới hạn 429, tài khoản bị khóa, sai username) -> hiển thị ngay, KHÔNG fallback che lỗi
       if (parsedErr.response) {
+        if (parsedErr.response.status === 429) {
+          const payload = parsedErr.response.data?.data;
+          const retryHeader = Number(parsedErr.response.headers?.['retry-after'] || 0);
+          const sec = setLockoutFromServer(
+            lockKey,
+            payload?.retryAfterSeconds || (retryHeader > 0 ? retryHeader : undefined),
+            payload?.lockedUntil
+          );
+          setLockoutSeconds(sec);
+        }
         setError(
           errorMsg ||
             (language === 'en'
@@ -170,6 +219,8 @@ export default function AdminLogin() {
           return;
         }
 
+        clearLoginAttempts(lockKey);
+        setLockoutSeconds(0);
         // Cấp session token để bảo vệ route và cho phép gọi axiosClient
         sessionStorage.setItem('sys_core_token', `sys_core_token_${account.username}_${Date.now()}`);
         sessionStorage.setItem('sys_core_role', account.role);
@@ -178,11 +229,21 @@ export default function AdminLogin() {
         recordAdminAction('ĐĂNG NHẬP', 'Đăng nhập hệ thống quản trị', account);
         navigate('/overview/admin');
       } else {
-        setError(
-          language === 'vi'
-            ? 'Tài khoản hoặc mật khẩu không chính xác.'
-            : 'Invalid administrator username or password.'
-        );
+        const failState = recordLocalFailedAttempt(lockKey);
+        if (failState.locked) {
+          setLockoutSeconds(failState.retryAfterSeconds);
+          setError(
+            language === 'vi'
+              ? `Bạn đã nhập sai mật khẩu ${LOGIN_MAX_ATTEMPTS} lần liên tiếp. Tài khoản bị tạm khóa đăng nhập trong ${LOGIN_LOCKOUT_MINUTES} phút.`
+              : `Too many failed attempts (${LOGIN_MAX_ATTEMPTS}). Account is temporarily locked for ${LOGIN_LOCKOUT_MINUTES} minutes.`
+          );
+        } else {
+          setError(
+            language === 'vi'
+              ? `Tài khoản hoặc mật khẩu không chính xác. Còn ${failState.remainingAttempts} lần thử trước khi bị tạm khóa ${LOGIN_LOCKOUT_MINUTES} phút.`
+              : `Invalid credentials. ${failState.remainingAttempts} attempt(s) remaining before a ${LOGIN_LOCKOUT_MINUTES}-minute lockout.`
+          );
+        }
         setIsLoading(false);
       }
     }, 350);
@@ -248,12 +309,22 @@ export default function AdminLogin() {
             </p>
           </div>
 
-          {error && (
+          {lockoutSeconds > 0 ? (
+            <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs font-medium flex items-start gap-2">
+              <Clock className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+              <span>
+                {language === 'vi'
+                  ? `Tài khoản đã bị tạm khóa 15 phút do nhập sai ${LOGIN_MAX_ATTEMPTS} lần liên tiếp. Thử lại sau `
+                  : `Account temporarily locked for 15 min after ${LOGIN_MAX_ATTEMPTS} failed attempts. Retry in `}
+                <strong className="font-mono text-rose-700">{formatCountdownMMSS(lockoutSeconds)}</strong>.
+              </span>
+            </div>
+          ) : error ? (
             <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
               <span>{error}</span>
             </div>
-          )}
+          ) : null}
 
           <form onSubmit={handleLogin} className="space-y-4" autoComplete="off">
             <div>
@@ -325,18 +396,23 @@ export default function AdminLogin() {
 
             <button
               type="submit"
-              disabled={isLoading}
-              className="w-full h-10 mt-2 bg-[#0B1324] hover:bg-slate-800 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
+              disabled={isLoading || lockoutSeconds > 0}
+              className="w-full h-10 mt-2 bg-[#0B1324] hover:bg-slate-800 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
             >
               {isLoading && <Loader2 className="w-4 h-4 animate-spin" />}
+              {!isLoading && lockoutSeconds > 0 && <Clock className="w-4 h-4" />}
               <span>
                 {isLoading
                   ? language === 'vi'
                     ? 'Đang xác thực...'
                     : 'Signing in...'
-                  : language === 'vi'
-                    ? 'Đăng nhập'
-                    : 'Sign in'}
+                  : lockoutSeconds > 0
+                    ? language === 'vi'
+                      ? `Tạm khóa (${formatCountdownMMSS(lockoutSeconds)})`
+                      : `Locked (${formatCountdownMMSS(lockoutSeconds)})`
+                    : language === 'vi'
+                      ? 'Đăng nhập'
+                      : 'Sign in'}
               </span>
             </button>
           </form>

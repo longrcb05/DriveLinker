@@ -75,6 +75,27 @@ export class VehicleService {
     'INACTIVE',
   ];
 
+  private static normalizeAssignedDriverName(raw?: string | null): string | null {
+    if (!raw) return null;
+    const trimmed = raw.trim();
+    if (
+      !trimmed ||
+      trimmed === 'Chưa xếp tài' ||
+      trimmed === 'Chưa phân công' ||
+      trimmed.toLowerCase() === 'unassigned'
+    ) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  private static normalizeAssignedDriverPhone(raw?: string | null): string | null {
+    if (!raw) return null;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === '---') return null;
+    return trimmed;
+  }
+
   private static validateOptionalSpecs(data: {
     year?: number | null;
     seats?: number | null;
@@ -94,11 +115,13 @@ export class VehicleService {
       }
     }
 
-    if (data.driverName && data.driverName.trim().length > 100) {
+    const cleanDriverName = this.normalizeAssignedDriverName(data.driverName);
+    if (cleanDriverName && cleanDriverName.length > 100) {
       throw new Error('Tên tài xế phụ trách tối đa 100 ký tự.');
     }
 
-    if (data.driverPhone && !/^0\d{9}$/.test(data.driverPhone.trim())) {
+    const cleanDriverPhone = this.normalizeAssignedDriverPhone(data.driverPhone);
+    if (cleanDriverPhone && !/^0\d{9}$/.test(cleanDriverPhone)) {
       throw new Error('Số điện thoại tài xế phải gồm 10 chữ số và bắt đầu bằng số 0.');
     }
   }
@@ -143,8 +166,8 @@ export class VehicleService {
         model: normalizedModel,
         year: request.year ?? null,
         seats: request.seats ?? null,
-        driverName: request.driverName?.trim() || null,
-        driverPhone: request.driverPhone?.trim() || null,
+        driverName: this.normalizeAssignedDriverName(request.driverName),
+        driverPhone: this.normalizeAssignedDriverPhone(request.driverPhone),
         organizationId: organizationId,
         status: 'AVAILABLE',
       },
@@ -154,13 +177,14 @@ export class VehicleService {
   }
 
   public static async getAllVehicle(orgId: number): Promise<VehicleResponse[]> {
+    // Nguồn dữ liệu chuẩn duy nhất cho tài xế phụ trách phương tiện nằm trực tiếp tại bảng vehicles (Fleet Management)
     const listFromDB = await prisma.vehicle.findMany({
       where: { organizationId: orgId },
       orderBy: { createdAt: 'desc' },
       take: 500,
     });
 
-    return listFromDB.map((v: any) => new VehicleResponse(v));
+    return listFromDB.map((v) => new VehicleResponse(v));
   }
 
   public static async getVehicleById(vehicleId: number, orgId: number): Promise<VehicleResponse> {
@@ -265,15 +289,11 @@ export class VehicleService {
         driverName:
           data.driverName === undefined
             ? undefined
-            : data.driverName === null
-              ? null
-              : data.driverName.trim() || null,
+            : this.normalizeAssignedDriverName(data.driverName),
         driverPhone:
           data.driverPhone === undefined
             ? undefined
-            : data.driverPhone === null
-              ? null
-              : data.driverPhone.trim() || null,
+            : this.normalizeAssignedDriverPhone(data.driverPhone),
         status: data.status,
       },
     });

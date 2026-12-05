@@ -28,9 +28,18 @@ import { useNavigate, Link } from 'react-router-dom';
 import authService from '../api/authService';
 import { asApiError, getErrorMessage } from '../utils/errorUtils';
 import {
+  LOGIN_LOCKOUT_MINUTES,
+  LOGIN_MAX_ATTEMPTS,
+  clearLoginAttempts,
+  formatCountdownMMSS,
+  getLockoutRemainingSeconds,
+  recordLocalFailedAttempt,
+  setLockoutFromServer,
+} from '../utils/loginRateLimit';
+import {
   User, Lock, Building2, AlertCircle,
   Eye, EyeOff, CheckCircle2, ArrowRight, ShieldCheck,
-  Loader2, Globe, FileText, X
+  Loader2, Globe, FileText, X, Clock
 } from 'lucide-react';
 
 interface StoredTenantSummary {
@@ -93,9 +102,29 @@ export default function Login() {
   const [rememberMe, setRememberMe] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lockoutSeconds, setLockoutSeconds] = useState<number>(0);
   const [legalModal, setLegalModal] = useState<'terms' | 'privacy' | null>(null);
 
   const navigate = useNavigate();
+
+  const currentLockKey =
+    tenantCode.trim() && username.trim()
+      ? `tenant:${tenantCode.trim().toUpperCase()}:${username.trim().toLowerCase()}`
+      : '';
+
+  // Đồng bộ đồng hồ đếm ngược khóa tạm thời 15 phút theo tài khoản đang nhập
+  useEffect(() => {
+    const syncRemaining = () => {
+      if (!currentLockKey) {
+        setLockoutSeconds(0);
+        return;
+      }
+      setLockoutSeconds(getLockoutRemainingSeconds(currentLockKey));
+    };
+    syncRemaining();
+    const timer = window.setInterval(syncRemaining, 1000);
+    return () => window.clearInterval(timer);
+  }, [currentLockKey]);
 
   useEffect(() => {
     if (!legalModal) return;
@@ -185,6 +214,19 @@ export default function Login() {
 
     const codeInput = tenantCode.trim().toUpperCase();
     const userInput = username.trim().toLowerCase();
+    const lockKey = `tenant:${codeInput}:${userInput}`;
+
+    const activeLockSec = getLockoutRemainingSeconds(lockKey);
+    if (activeLockSec > 0) {
+      setLockoutSeconds(activeLockSec);
+      setError(
+        language === 'vi'
+          ? `Tài khoản đang bị tạm khóa đăng nhập trong ${LOGIN_LOCKOUT_MINUTES} phút do nhập sai mật khẩu ${LOGIN_MAX_ATTEMPTS} lần liên tiếp. Vui lòng thử lại sau ${formatCountdownMMSS(activeLockSec)}.`
+          : `Account is temporarily locked for ${LOGIN_LOCKOUT_MINUTES} minutes after ${LOGIN_MAX_ATTEMPTS} consecutive failed attempts. Try again in ${formatCountdownMMSS(activeLockSec)}.`
+      );
+      setIsLoading(false);
+      return;
+    }
 
     // 1. Thử xác thực trực tiếp qua Backend API (Next.js backend-next)
     try {
@@ -196,6 +238,8 @@ export default function Login() {
 
       const data = res?.data || res;
       if (data && data.token) {
+        clearLoginAttempts(lockKey);
+        setLockoutSeconds(0);
         localStorage.removeItem('isAdminImpersonating');
         localStorage.setItem('token', data.token);
         localStorage.setItem('username', data.username || userInput);
@@ -254,9 +298,19 @@ export default function Login() {
         typeof window !== 'undefined' &&
         ['localhost', '127.0.0.1'].includes(window.location.hostname);
 
-      // Khi Backend đã phản hồi lỗi nghiệp vụ thật (sai mật khẩu, sai mã công ty, khóa tài khoản, không có quyền):
+      // Khi Backend đã phản hồi lỗi nghiệp vụ thật (sai mật khẩu, giới hạn 429, sai mã công ty, khóa tài khoản, không có quyền):
       // TUYỆT ĐỐI hiển thị lỗi thật từ Backend, không rơi xuống fallback giả lập để che lỗi.
       if (parsedErr.response && !isDbConnectionError) {
+        if (parsedErr.response.status === 429) {
+          const payload = parsedErr.response.data?.data;
+          const retryHeader = Number(parsedErr.response.headers?.['retry-after'] || 0);
+          const sec = setLockoutFromServer(
+            lockKey,
+            payload?.retryAfterSeconds || (retryHeader > 0 ? retryHeader : undefined),
+            payload?.lockedUntil
+          );
+          setLockoutSeconds(sec);
+        }
         setError(
           parsedErr.response?.data?.message ||
             (language === 'vi'
@@ -328,7 +382,21 @@ export default function Login() {
       if (demoUser) {
         const validPassword = demoUser.password || '123456';
         if (password !== validPassword && password !== '123456') {
-          setError(language === 'vi' ? 'Mật khẩu đăng nhập không chính xác.' : 'Incorrect password.');
+          const failState = recordLocalFailedAttempt(lockKey);
+          if (failState.locked) {
+            setLockoutSeconds(failState.retryAfterSeconds);
+            setError(
+              language === 'vi'
+                ? `Bạn đã nhập sai mật khẩu ${LOGIN_MAX_ATTEMPTS} lần liên tiếp. Tài khoản bị tạm khóa đăng nhập trong ${LOGIN_LOCKOUT_MINUTES} phút.`
+                : `Too many failed attempts (${LOGIN_MAX_ATTEMPTS}). Account is temporarily locked for ${LOGIN_LOCKOUT_MINUTES} minutes.`
+            );
+          } else {
+            setError(
+              language === 'vi'
+                ? `Mật khẩu không chính xác. Bạn còn ${failState.remainingAttempts} lần thử trước khi tài khoản bị tạm khóa ${LOGIN_LOCKOUT_MINUTES} phút.`
+                : `Incorrect password. ${failState.remainingAttempts} attempt(s) remaining before a ${LOGIN_LOCKOUT_MINUTES}-minute lockout.`
+            );
+          }
           setIsLoading(false);
           return;
         }
@@ -365,7 +433,21 @@ export default function Login() {
         const account = customAccountForTenant || anyCustomAccount;
         const validPassword = account.password || '123456';
         if (password !== validPassword) {
-          setError(language === 'vi' ? 'Mật khẩu đăng nhập không chính xác.' : 'Incorrect password.');
+          const failState = recordLocalFailedAttempt(lockKey);
+          if (failState.locked) {
+            setLockoutSeconds(failState.retryAfterSeconds);
+            setError(
+              language === 'vi'
+                ? `Bạn đã nhập sai mật khẩu ${LOGIN_MAX_ATTEMPTS} lần liên tiếp. Tài khoản bị tạm khóa đăng nhập trong ${LOGIN_LOCKOUT_MINUTES} phút.`
+                : `Too many failed attempts (${LOGIN_MAX_ATTEMPTS}). Account is temporarily locked for ${LOGIN_LOCKOUT_MINUTES} minutes.`
+            );
+          } else {
+            setError(
+              language === 'vi'
+                ? `Mật khẩu không chính xác. Bạn còn ${failState.remainingAttempts} lần thử trước khi tài khoản bị tạm khóa ${LOGIN_LOCKOUT_MINUTES} phút.`
+                : `Incorrect password. ${failState.remainingAttempts} attempt(s) remaining before a ${LOGIN_LOCKOUT_MINUTES}-minute lockout.`
+            );
+          }
           setIsLoading(false);
           return;
         }
@@ -396,6 +478,8 @@ export default function Login() {
       }
 
       // Lưu token và phiên làm việc đầy đủ
+      clearLoginAttempts(lockKey);
+      setLockoutSeconds(0);
       localStorage.removeItem('isAdminImpersonating');
       localStorage.setItem('token', 'dl_token_' + Date.now());
       localStorage.setItem('tenantId', tenant.id);
@@ -442,8 +526,31 @@ export default function Login() {
             </p>
           </div>
 
-          {/* Thông báo lỗi nếu có */}
-          {error && (
+          {/* Cảnh báo khóa tạm thời 15 phút khi sai 5 lần liên tiếp */}
+          {lockoutSeconds > 0 ? (
+            <div
+              className="mt-5 flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs leading-5 text-amber-900"
+              role="alert"
+            >
+              <Clock size={16} className="mt-0.5 shrink-0 text-amber-600" aria-hidden="true" />
+              <div className="flex-1">
+                <p className="font-bold text-amber-900">
+                  {language === 'vi'
+                    ? 'Tài khoản đang bị tạm khóa 15 phút'
+                    : 'Account Temporarily Locked (15 min)'}
+                </p>
+                <p className="mt-0.5 text-amber-800">
+                  {language === 'vi'
+                    ? `Bạn đã nhập sai mật khẩu ${LOGIN_MAX_ATTEMPTS} lần liên tiếp. Vui lòng thử lại sau `
+                    : `Too many failed password attempts (${LOGIN_MAX_ATTEMPTS}). Please try again in `}
+                  <strong className="font-mono text-rose-700">
+                    {formatCountdownMMSS(lockoutSeconds)}
+                  </strong>
+                  .
+                </p>
+              </div>
+            </div>
+          ) : error ? (
             <div
               className="mt-5 flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-xs leading-5 text-red-700"
               role="alert"
@@ -451,7 +558,7 @@ export default function Login() {
               <AlertCircle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
               <p>{error}</p>
             </div>
-          )}
+          ) : null}
 
           {/* Form đăng nhập giữ nguyên toàn bộ logic 3 trường */}
           <form className="mt-6 space-y-4" onSubmit={handleLogin} autoComplete="off">
@@ -576,13 +683,22 @@ export default function Login() {
             {/* Nút đăng nhập màu xanh sky chuẩn theo mẫu */}
             <button
               type="submit"
-              disabled={isLoading}
-              className="mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#0ea5e9] px-5 text-sm font-semibold text-white shadow-sm shadow-sky-500/25 transition hover:bg-[#0284c7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:cursor-wait disabled:opacity-60 cursor-pointer"
+              disabled={isLoading || lockoutSeconds > 0}
+              className="mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#0ea5e9] px-5 text-sm font-semibold text-white shadow-sm shadow-sky-500/25 transition hover:bg-[#0284c7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
             >
               {isLoading ? (
                 <>
                   <Loader2 size={16} className="animate-spin" />
                   <span>{language === 'vi' ? 'Đang xác thực...' : 'Signing in...'}</span>
+                </>
+              ) : lockoutSeconds > 0 ? (
+                <>
+                  <Clock size={15} aria-hidden="true" />
+                  <span>
+                    {language === 'vi'
+                      ? `Tạm khóa (${formatCountdownMMSS(lockoutSeconds)})`
+                      : `Locked (${formatCountdownMMSS(lockoutSeconds)})`}
+                  </span>
                 </>
               ) : (
                 <>

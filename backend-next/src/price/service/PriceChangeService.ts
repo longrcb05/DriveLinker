@@ -40,8 +40,12 @@ export class PriceChangeService {
       throw new Error('Hợp đồng không thuộc quyền quản lý của doanh nghiệp bạn.');
     }
 
-    if (contract.status === 'COMPLETED' || contract.status === 'CANCELLED') {
-      throw new Error('Hợp đồng đã kết thúc hoặc bị hủy, không thể yêu cầu đổi giá.');
+    if (
+      contract.status === 'COMPLETED' ||
+      contract.status === 'CANCELLED' ||
+      contract.recallStatus === 'COMPLETED'
+    ) {
+      throw new Error('Hợp đồng đã thanh lý/kết thúc hoặc bị hủy, không thể yêu cầu đổi giá.');
     }
 
     if (Number(contract.price ?? 0) === parsed.proposedPrice) {

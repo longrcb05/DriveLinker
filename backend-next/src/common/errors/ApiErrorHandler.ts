@@ -38,6 +38,28 @@ export function handleApiError(
   }
 
   if (error instanceof AppError) {
+    const maybeRateLimit = error as AppError & {
+      retryAfterSeconds?: number;
+      lockedUntil?: string;
+      remainingAttempts?: number;
+    };
+    if (error.status === 429 && typeof maybeRateLimit.retryAfterSeconds === 'number') {
+      const res = NextResponse.json(
+        {
+          success: false,
+          message: error.message,
+          data: {
+            locked: true,
+            retryAfterSeconds: maybeRateLimit.retryAfterSeconds,
+            lockedUntil: maybeRateLimit.lockedUntil ?? null,
+            remainingAttempts: maybeRateLimit.remainingAttempts ?? 0,
+          },
+        },
+        { status: 429 }
+      );
+      res.headers.set('Retry-After', String(maybeRateLimit.retryAfterSeconds));
+      return res;
+    }
     return ApiResponse.error(error.message, error.status);
   }
 

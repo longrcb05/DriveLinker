@@ -55,7 +55,7 @@ interface RecallContractInput {
 interface VehicleRecallModalProps {
   contract: RecallContractInput;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (message?: string) => void;
 }
 
 const RECALL_STORAGE_KEY = 'sys_vehicle_recalls';
@@ -228,14 +228,19 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
     saveRecallRecord(updatedRecord);
     setExistingRecord(updatedRecord);
     updateContractStatus(contract.status || 'ACTIVE', 'RECEIVED');
-    if (carPlate && !hasRealTenantToken()) {
+    if (carPlate) {
       try {
-        await vehicleService.updateVehicleStatus(
-          tenantId,
-          carPlate,
-          'PENDING_INSPECTION',
-          `Đã tiếp nhận xe thu hồi từ HĐ ${contract.id}. Chờ kiểm định kỹ thuật.`
-        );
+        if (hasRealTenantToken()) {
+          // Đồng bộ lại trạng thái PENDING_INSPECTION từ Backend về cache local để Giai đoạn 3 nghiệm thu không bị chặn
+          await vehicleService.syncWithBackend(tenantId, true);
+        } else {
+          await vehicleService.updateVehicleStatus(
+            tenantId,
+            carPlate,
+            'PENDING_INSPECTION',
+            `Đã tiếp nhận xe thu hồi từ HĐ ${contract.id}. Chờ kiểm định kỹ thuật.`
+          );
+        }
       } catch (err) {
         console.warn('Lỗi cập nhật trạng thái xe cục bộ:', err);
       }
@@ -295,19 +300,28 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
     const targetVehicleStatus = inspectionResult === 'PASS' ? 'AVAILABLE' : 'MAINTENANCE';
     if (carPlate) {
       try {
+        if (hasRealTenantToken()) {
+          await vehicleService.syncWithBackend(tenantId, true);
+        }
         await vehicleService.updateVehicleStatus(
           tenantId,
           carPlate,
           targetVehicleStatus,
           `Hoàn tất thu hồi HĐ ${contract.id}. Kết quả kiểm tra: ${inspectionResult === 'PASS' ? 'ĐẠT - Sẵn sàng cho thuê' : 'HỎNG - Chuyển bảo dưỡng'}`
         );
+        if (hasRealTenantToken()) {
+          await vehicleService.syncWithBackend(tenantId, true);
+        }
       } catch (err: unknown) {
         console.warn('Lỗi cập nhật trạng thái nghiệm thu xe:', err);
       }
     }
 
-    alert(language === 'vi' ? 'Đã hoàn tất quy trình thu hồi phương tiện và quyết toán hợp đồng thành công!' : 'Vehicle recall and contract settlement completed successfully!');
-    onSuccess();
+    const successMessage =
+      language === 'vi'
+        ? 'Đã hoàn tất quy trình thu hồi phương tiện và quyết toán hợp đồng thành công!'
+        : 'Vehicle recall and contract settlement completed successfully!';
+    onSuccess(successMessage);
     onClose();
   };
 
@@ -343,16 +357,19 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
           </div>
           <span className="text-slate-300">───</span>
           <div
-            onClick={() => existingRecord && setActiveStage(2)}
-            className={`flex items-center gap-2 cursor-pointer ${activeStage === 2 ? 'text-sky-600 font-extrabold' : ''} ${!existingRecord ? 'opacity-40 cursor-not-allowed' : ''}`}
+            onClick={() => (existingRecord || initialEffectiveRecall !== 'NONE') && setActiveStage(2)}
+            className={`flex items-center gap-2 cursor-pointer ${activeStage === 2 ? 'text-sky-600 font-extrabold' : ''} ${!existingRecord && initialEffectiveRecall === 'NONE' ? 'opacity-40 cursor-not-allowed' : ''}`}
           >
             <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${activeStage >= 2 ? 'bg-sky-600 text-white' : 'bg-slate-300'}`}>2</span>
             <span>{t('recall.stage2Title') || (language === 'vi' ? 'Tiếp nhận hiện trường' : 'Field Handover')}</span>
           </div>
           <span className="text-slate-300">───</span>
           <div
-            onClick={() => existingRecord?.status === 'RECEIVED' && setActiveStage(3)}
-            className={`flex items-center gap-2 cursor-pointer ${activeStage === 3 ? 'text-sky-600 font-extrabold' : ''} ${existingRecord?.status !== 'RECEIVED' ? 'opacity-40 cursor-not-allowed' : ''}`}
+            onClick={() =>
+              (existingRecord?.status === 'RECEIVED' || initialEffectiveRecall === 'RECEIVED') &&
+              setActiveStage(3)
+            }
+            className={`flex items-center gap-2 cursor-pointer ${activeStage === 3 ? 'text-sky-600 font-extrabold' : ''} ${existingRecord?.status !== 'RECEIVED' && initialEffectiveRecall !== 'RECEIVED' ? 'opacity-40 cursor-not-allowed' : ''}`}
           >
             <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${activeStage === 3 ? 'bg-sky-600 text-white' : 'bg-slate-300'}`}>3</span>
             <span>{t('recall.stage3Title') || (language === 'vi' ? 'Nghiệm thu & Hoàn tất' : 'Inspection & Settlement')}</span>

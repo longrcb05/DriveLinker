@@ -25,6 +25,17 @@ import {
   reverseGeocodeVietnamese,
 } from '../utils/reverseGeocode';
 import {
+  dispatchOrQueueOfflineViolation,
+  getOfflineSyncSnapshot,
+  subscribeOfflineSyncState,
+  syncOfflineQueueGlobally,
+} from '../utils/offlineSyncManager';
+import type { OfflineSyncCounts } from '../utils/offlineAlertQueue';
+import {
+  LocalOfflineAiEngine,
+  preloadOfflineFaceLandmarker,
+} from '../utils/localOfflineAiEngine';
+import {
   ArrowLeft,
   Truck,
   Video,
@@ -39,6 +50,9 @@ import {
   MapPin,
   Siren,
   UserX,
+  WifiOff,
+  CloudUpload,
+  CheckCircle2,
 } from 'lucide-react';
 
 export type CloudSoundType =
@@ -255,6 +269,16 @@ function drawSmartFaceBox(
   ctx.restore();
 }
 
+function emitCameraStoppedSync(sessionId: string, plate: string, deviceCode: string): void {
+  broadcastCameraSync({
+    type: 'CAMERA_STOPPED',
+    sessionId,
+    plate,
+    deviceCode,
+    sentAt: Date.now(),
+  });
+}
+
 export default function DriverCamera() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -277,6 +301,22 @@ export default function DriverCamera() {
   const [resolvedAddress, setResolvedAddress] = useState<string>('');
   const [currentCoords, setCurrentCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [remoteAlarmBanner, setRemoteAlarmBanner] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() => getOfflineSyncSnapshot().isOnline);
+  const [pendingOfflineCounts, setPendingOfflineCounts] = useState<OfflineSyncCounts>(
+    () => getOfflineSyncSnapshot().counts
+  );
+  const [isLocalAiActive, setIsLocalAiActive] = useState<boolean>(false);
+  const [isSyncingOffline, setIsSyncingOffline] = useState<boolean>(
+    () => getOfflineSyncSnapshot().isSyncing
+  );
+  const [offlineSyncNotice, setOfflineSyncNotice] = useState<string | null>(
+    () => getOfflineSyncSnapshot().lastSyncNotice
+  );
+  const wsConnectedRef = useRef<boolean>(false);
+  const localAiEngineRef = useRef<LocalOfflineAiEngine>(new LocalOfflineAiEngine());
+  const localAiLoopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const localAiActiveRef = useRef<boolean>(false);
+  const localCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const resolvedAddressRef = useRef<string>('');
   const currentCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const lastTabBroadcastAtRef = useRef<number>(0);
@@ -1020,6 +1060,7 @@ export default function DriverCamera() {
 
     manualStopRef.current = isManual;
     isRunningRef.current = false;
+    stopLocalOfflineAiLoop();
     stopAllAudio();
     stopGeolocation();
     stopHudLoop();
@@ -1028,13 +1069,7 @@ export default function DriverCamera() {
     reconnectAttemptRef.current = 0;
 
     if (wasRunning && prevSession) {
-      broadcastCameraSync({
-        type: 'CAMERA_STOPPED',
-        sessionId: prevSession,
-        plate: prevPlate,
-        deviceCode: prevDevice,
-        sentAt: Date.now(),
-      });
+      emitCameraStoppedSync(prevSession, prevPlate, prevDevice);
     }
 
     if (wakeLockRef.current) {
@@ -1058,6 +1093,7 @@ export default function DriverCamera() {
       ctx?.clearRect(0, 0, overlayCanvasRef.current.width, overlayCanvasRef.current.height);
     }
     awaitingReplyRef.current = false;
+    wsConnectedRef.current = false;
     setWsConnected(false);
     setReconnectingMsg(null);
     setIsConnecting(false);
@@ -1145,8 +1181,170 @@ export default function DriverCamera() {
     }, delay);
   };
 
+  const stopLocalOfflineAiLoop = () => {
+    localAiActiveRef.current = false;
+    setIsLocalAiActive(false);
+    if (localAiLoopTimerRef.current) {
+      clearTimeout(localAiLoopTimerRef.current);
+      localAiLoopTimerRef.current = null;
+    }
+  };
+
+  const syncOfflineQueueNow = () => {
+    void syncOfflineQueueGlobally();
+  };
+
+  /**
+   * Kích hoạt bộ máy AI nhận diện cục bộ (MediaPipe FaceLandmarker + FatigueManager 1:1)
+   * ngay trên trình duyệt khi ngoại tuyến hoặc mất kết nối Cloud AI:
+   * - Camera hoạt động & phát cảnh báo âm thanh cabin bình thường 100% không cần mạng.
+   * - Mọi vi phạm (Vàng / Cam / Đỏ / Mất mặt) tự chụp ảnh JPEG 640x480 kèm HUD & lưu IndexedDB
+   *   để tự động trả về hệ thống theo đúng thứ tự thời gian khi có mạng trở lại.
+   */
+  const startLocalOfflineAiLoop = async () => {
+    if (!isRunningRef.current || manualStopRef.current || localAiActiveRef.current) return;
+    localAiActiveRef.current = true;
+    setIsLocalAiActive(true);
+    setIsConnecting(false);
+    startGeolocation();
+    startHudLoop();
+
+    let landmarker;
+    try {
+      landmarker = await preloadOfflineFaceLandmarker();
+    } catch (err: unknown) {
+      localAiActiveRef.current = false;
+      setIsLocalAiActive(false);
+      setErrorMsg(
+        getErrorMessage(
+          err,
+          'Không thể nạp mô hình AI ngoại tuyến cục bộ. Vui lòng kết nối mạng 1 lần để trình duyệt tải sẵn tài nguyên AI.'
+        )
+      );
+      return;
+    }
+
+    if (!isRunningRef.current || !localAiActiveRef.current) return;
+    setErrorMsg(null);
+
+    const runTick = () => {
+      if (!isRunningRef.current || !localAiActiveRef.current) return;
+      const onlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
+      // Chỉ nhường lại cho Cloud AI khi mạng đã thực sự thông VÀ WebSocket đã mở hoàn chỉnh
+      if (onlineNow && wsConnectedRef.current && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        stopLocalOfflineAiLoop();
+        return;
+      }
+
+      const video = videoRef.current;
+      if (video && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+        if (!localCanvasRef.current) {
+          localCanvasRef.current = document.createElement('canvas');
+          localCanvasRef.current.width = DISPLAY_WIDTH;
+          localCanvasRef.current.height = DISPLAY_HEIGHT;
+        }
+        const cap = localCanvasRef.current;
+        const ctx = cap.getContext('2d');
+        if (ctx) {
+          const crop = computeAspectPreservingCrop(
+            video.videoWidth,
+            video.videoHeight,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT
+          );
+          ctx.drawImage(
+            video,
+            crop.sx,
+            crop.sy,
+            crop.sw,
+            crop.sh,
+            0,
+            0,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT
+          );
+
+          try {
+            const { frameResult, capturedViolations } = localAiEngineRef.current.processFrame(
+              landmarker,
+              cap,
+              {
+                plate: activePlateRef.current || currentPlateStateRef.current,
+                deviceCode: activeDeviceRef.current || currentDeviceStateRef.current || 'PI-001',
+                coords: currentCoordsRef.current,
+                locationAddress: resolvedAddressRef.current,
+                fps: latestFpsRef.current,
+              }
+            );
+
+            frameCounterRef.current += 1;
+            latestResultRef.current = frameResult;
+            targetBoxRef.current = frameResult.faceBox;
+            setLastResult(frameResult);
+            syncAudioStateMachine(frameResult.soundType || 'NONE');
+
+            const nowSync = Date.now();
+            if (frameResult.alertLevel !== 'NORMAL' || nowSync - lastTabBroadcastAtRef.current >= 350) {
+              lastTabBroadcastAtRef.current = nowSync;
+              broadcastCameraSync({
+                type: 'CAMERA_FRAME',
+                sessionId: sessionIdRef.current,
+                plate: frameResult.plate || activePlateRef.current,
+                deviceCode: frameResult.deviceCode || activeDeviceRef.current,
+                alertLevel: frameResult.alertLevel,
+                score: frameResult.score,
+                ear: frameResult.ear,
+                mar: frameResult.mar,
+                pitch: frameResult.pitch ?? null,
+                reason: frameResult.reason,
+                fps: frameResult.fps ?? latestFpsRef.current,
+                locationAddress: frameResult.locationAddress || resolvedAddressRef.current || null,
+                lat: frameResult.lat ?? currentCoordsRef.current?.lat ?? null,
+                lng: frameResult.lng ?? currentCoordsRef.current?.lng ?? null,
+                displayTimeVN: frameResult.displayTimeVN || formatDateTimeVN(frameResult.timestamp),
+                timestamp: frameResult.timestamp || nowSync,
+              });
+            }
+
+            for (const violation of capturedViolations) {
+              const capturedAt = formatDateTimeVN(violation.clientTimestampMs);
+              setEvidenceFeed((prev) =>
+                [{ ...violation.uiCapture, capturedAt }, ...prev].slice(0, 6)
+              );
+              void dispatchOrQueueOfflineViolation({
+                alertPayload: violation.alertPayload,
+                evidencePayload: violation.evidencePayload,
+                clientTimestampMs: violation.clientTimestampMs,
+                defaultPlate: activePlateRef.current || currentPlateStateRef.current,
+              });
+            }
+          } catch {
+            // Bỏ qua lỗi khung đơn lẻ để giữ vòng lặp camera mượt
+          }
+        }
+      }
+
+      if (isRunningRef.current && localAiActiveRef.current) {
+        localAiLoopTimerRef.current = setTimeout(runTick, 90);
+      }
+    };
+
+    runTick();
+  };
+
   const connectAiWebSocket = () => {
     if (!isRunningRef.current || manualStopRef.current) return;
+
+    // Khi mất mạng hoàn toàn: kích hoạt ngay AI cục bộ trên thiết bị — camera & cảnh báo cabin hoạt động bình thường
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setIsConnecting(false);
+      wsConnectedRef.current = false;
+      setWsConnected(false);
+      setReconnectingMsg(null);
+      void startLocalOfflineAiLoop();
+      return;
+    }
+
     const wsUrl = resolveWsEndpoint(
       activePlateRef.current,
       activeDeviceRef.current,
@@ -1156,12 +1354,23 @@ export default function DriverCamera() {
     wsRef.current = ws;
 
     ws.onopen = () => {
+      if (wsRef.current !== ws || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        try {
+          ws.close();
+        } catch {
+          // Bỏ qua
+        }
+        return;
+      }
+      wsConnectedRef.current = true;
+      stopLocalOfflineAiLoop();
       reconnectAttemptRef.current = 0;
       awaitingReplyRef.current = false;
       setIsConnecting(false);
       setWsConnected(true);
       setReconnectingMsg(null);
       setErrorMsg(null);
+      void syncOfflineQueueGlobally();
       broadcastCameraSync({
         type: 'CAMERA_STARTED',
         sessionId: sessionIdRef.current,
@@ -1260,9 +1469,9 @@ export default function DriverCamera() {
             const resolvedAlertType =
               captured.alertType ||
               (folderLower === 'unknown' ||
-              upperReason.includes('KHONG_THAY_KHUON_MAT') ||
-              upperReason.includes('KHÔNG THẤY KHUÔN MẶT') ||
-              upperReason.includes('NO_FACE')
+                upperReason.includes('KHONG_THAY_KHUON_MAT') ||
+                upperReason.includes('KHÔNG THẤY KHUÔN MẶT') ||
+                upperReason.includes('NO_FACE')
                 ? 'NO_FACE'
                 : upperReason.includes('CHOP_MAT') || upperReason.includes('CHOP MAT')
                   ? 'SLOW_BLINK'
@@ -1282,51 +1491,34 @@ export default function DriverCamera() {
               (captured.alertEventId && captured.alertEventId.trim()) ||
               `CAM-${(captured.fileName || String(data.timestamp || Date.now())).replace(/[^A-Za-z0-9]/g, '').slice(-32)}`;
             const targetPlate = (data.plate || activePlateRef.current || '').trim().toUpperCase();
-            const occurredIso = new Date(data.timestamp || Date.now()).toISOString();
+            const clientTsMs =
+              typeof data.timestamp === 'number' && data.timestamp > 0 ? data.timestamp : Date.now();
+            const occurredIso = new Date(clientTsMs).toISOString();
             const coords = currentCoordsRef.current;
 
-            const notifyAnalyticsTab = () => {
-              broadcastCameraSync({
-                type: 'CAMERA_ALERT_SAVED',
+            void dispatchOrQueueOfflineViolation({
+              alertPayload: {
                 eventId,
-                plate: targetPlate,
                 alertType: resolvedAlertType,
                 severityLevel: resolvedSeverity,
-                sentAt: Date.now(),
-              });
-              window.dispatchEvent(new Event('dl_vehicles_updated'));
-            };
-
-            if (hasRealTenantToken()) {
-              void axiosClient
-                .post('/alerts/camera-event', {
-                  eventId,
-                  alertType: resolvedAlertType,
-                  severityLevel: resolvedSeverity,
-                  drowsinessScore:
-                    typeof captured.drowsinessScore === 'number'
-                      ? captured.drowsinessScore
-                      : data.score,
-                  reason: String(captured.reason || data.reason || '').slice(0, 200),
-                  folder: String(captured.folder || 'CanhBaoVang').slice(0, 50),
-                  ear: data.ear ?? undefined,
-                  mar: data.mar ?? undefined,
-                  vehiclePlate: targetPlate || undefined,
-                  latitude: data.lat ?? coords?.lat ?? undefined,
-                  longitude: data.lng ?? coords?.lng ?? undefined,
-                  isDriving: true,
-                  movementStatus: 'MOVING',
-                  occurredAt: occurredIso,
-                })
-                .catch(() => {
-                  // Dự phòng: luồng /api/iot/alerts từ HF Spaces vẫn tiếp tục đồng bộ song song
-                })
-                .finally(() => {
-                  notifyAnalyticsTab();
-                });
-            } else {
-              notifyAnalyticsTab();
-            }
+                drowsinessScore:
+                  typeof captured.drowsinessScore === 'number'
+                    ? captured.drowsinessScore
+                    : data.score,
+                reason: String(captured.reason || data.reason || '').slice(0, 200),
+                folder: String(captured.folder || 'CanhBaoVang').slice(0, 50),
+                ear: data.ear ?? undefined,
+                mar: data.mar ?? undefined,
+                vehiclePlate: targetPlate || undefined,
+                latitude: data.lat ?? coords?.lat ?? undefined,
+                longitude: data.lng ?? coords?.lng ?? undefined,
+                isDriving: true,
+                movementStatus: 'MOVING',
+                occurredAt: occurredIso,
+              },
+              clientTimestampMs: clientTsMs,
+              defaultPlate: targetPlate,
+            });
           }
         }
       } catch {
@@ -1342,16 +1534,29 @@ export default function DriverCamera() {
       // Lỗi sẽ đi qua ws.onclose để kích hoạt tự động kết nối lại trên mạng di động
     };
 
-    ws.onclose = (ev) => {
+    ws.onclose = () => {
       if (wsRef.current !== ws) return;
       wsRef.current = null;
       clearFrameLoop();
       awaitingReplyRef.current = false;
+      wsConnectedRef.current = false;
       setWsConnected(false);
 
       if (manualStopRef.current || !isRunningRef.current) {
         return;
       }
+
+      // Khi trình duyệt mất mạng: KHÔNG tắt camera — chuyển tức thì sang AI cục bộ và chờ sự kiện 'online'
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setIsConnecting(false);
+        clearReconnectTimer();
+        setReconnectingMsg(null);
+        void startLocalOfflineAiLoop();
+        return;
+      }
+
+      // Chuyển ngay sang AI cục bộ trong lúc chờ kết nối lại Cloud AI để không gián đoạn nhận diện & cảnh báo cabin
+      void startLocalOfflineAiLoop();
 
       // Tự động kết nối lại theo Exponential Backoff khi sóng 4G/Wi-Fi chập chờn
       const attempt = reconnectAttemptRef.current;
@@ -1359,23 +1564,29 @@ export default function DriverCamera() {
         reconnectAttemptRef.current = attempt + 1;
         const delayMs = computeReconnectDelayMs(attempt);
         setReconnectingMsg(
-          `Mạng chập chờn, đang tự kết nối lại (${attempt + 1}/${MAX_WS_RECONNECT_ATTEMPTS})...`
+          `Mạng chập chờn, AI cục bộ đang tiếp quản và thử kết nối lại (${attempt + 1}/${MAX_WS_RECONNECT_ATTEMPTS})...`
         );
         clearReconnectTimer();
         reconnectTimerRef.current = setTimeout(() => {
           connectAiWebSocket();
         }, delayMs);
       } else {
-        stopCamera(false);
-        setErrorMsg(
-          `Kết nối bị ngắt (mã ${ev.code}${ev.reason ? `: ${ev.reason}` : ''}) sau ${MAX_WS_RECONNECT_ATTEMPTS} lần thử lại. Vui lòng bấm Bật camera.`
+        setIsConnecting(false);
+        setReconnectingMsg(
+          'Mất kết nối máy chủ Cloud AI — Camera vẫn nhận diện & cảnh báo cục bộ, tự đồng bộ khi có mạng.'
         );
+        clearReconnectTimer();
+        reconnectTimerRef.current = setTimeout(() => {
+          reconnectAttemptRef.current = 0;
+          connectAiWebSocket();
+        }, 10000);
       }
     };
   };
 
   const handleResetSession = () => {
     stopAllAudio();
+    localAiEngineRef.current.reset();
     setEvidenceFeed([]);
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'reset' }));
@@ -1398,6 +1609,7 @@ export default function DriverCamera() {
     const targetFacing = overrideFacing || facingMode;
     unlockAudioOnUserGesture();
     stopCamera(true);
+    localAiEngineRef.current.reset();
     manualStopRef.current = false;
     setErrorMsg(null);
     setReconnectingMsg(null);
@@ -1429,9 +1641,18 @@ export default function DriverCamera() {
       connectAiWebSocket();
     } catch (err: unknown) {
       stopCamera(false);
-      setErrorMsg(
-        getErrorMessage(err, 'Không thể mở camera. Hãy cấp quyền camera cho trình duyệt (và dùng HTTPS trên điện thoại).')
-      );
+      const errName = err instanceof DOMException ? err.name : '';
+      const rawMsg = getErrorMessage(err, '');
+      if (errName === 'NotFoundError' || rawMsg.toLowerCase().includes('requested device not found')) {
+        setErrorMsg(
+          'Không tìm thấy webcam/camera trên thiết bị này. Vui lòng kiểm tra kết nối camera hoặc tắt ứng dụng khác đang sử dụng camera.'
+        );
+      } else {
+        setErrorMsg(
+          rawMsg ||
+          'Không thể mở camera. Hãy cấp quyền camera cho trình duyệt (và dùng HTTPS trên điện thoại).'
+        );
+      }
     }
   };
 
@@ -1481,18 +1702,72 @@ export default function DriverCamera() {
       }
     });
 
+    const unsubscribeSync = subscribeOfflineSyncState((syncState) => {
+      setIsOnline(syncState.isOnline);
+      setPendingOfflineCounts(syncState.counts);
+      setIsSyncingOffline(syncState.isSyncing);
+      setOfflineSyncNotice(syncState.lastSyncNotice);
+    });
+
     const handleBeforeUnload = () => {
       if (isRunningRef.current) {
         stopCamera(true);
       }
     };
+    const handleOnline = () => {
+      void syncOfflineQueueGlobally();
+      if (
+        isRunningRef.current &&
+        !manualStopRef.current &&
+        (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN)
+      ) {
+        reconnectAttemptRef.current = 0;
+        clearReconnectTimer();
+        setReconnectingMsg('Đã có mạng trở lại — Đang đồng bộ hình ảnh vi phạm & kết nối lại...');
+        connectAiWebSocket();
+      }
+    };
+    const handleOffline = () => {
+      clearReconnectTimer();
+      clearFrameLoop();
+      awaitingReplyRef.current = false;
+      wsConnectedRef.current = false;
+      setWsConnected(false);
+      // Đóng ngay WebSocket đang treo để AI cục bộ tiếp quản tức thì (không bị kẹt ở readyState === OPEN)
+      if (wsRef.current) {
+        const staleWs = wsRef.current;
+        wsRef.current = null;
+        try {
+          staleWs.close();
+        } catch {
+          // Bỏ qua
+        }
+      }
+      setReconnectingMsg(null);
+      if (isRunningRef.current) {
+        void startLocalOfflineAiLoop();
+      }
+    };
+
     window.addEventListener('beforeunload', handleBeforeUnload);
     window.addEventListener('pagehide', handleBeforeUnload);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    // Nạp sẵn 3 file âm thanh cabin và mô hình MediaPipe cục bộ vào RAM khi đang có mạng
+    // để khi mất mạng camera & cảnh báo cabin hoạt động ngay lập tức 100% offline
+    ensureAudioElements();
+    void preloadOfflineFaceLandmarker().catch(() => {
+      // Sẽ tự thử nạp lại khi chuyển sang chế độ ngoại tuyến
+    });
 
     return () => {
       unsubscribe();
+      unsubscribeSync();
       window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('pagehide', handleBeforeUnload);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
       stopRemoteCabinSiren();
       stopCamera(true);
     };
@@ -1546,7 +1821,7 @@ export default function DriverCamera() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            {wsConnected && (
+            {(wsConnected || isLocalAiActive) && (
               <button
                 type="button"
                 onClick={handleResetSession}
@@ -1685,6 +1960,54 @@ export default function DriverCamera() {
             >
               Tắt còi
             </button>
+          </div>
+        )}
+
+        {offlineSyncNotice && (
+          <div className="px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            <span>{offlineSyncNotice}</span>
+          </div>
+        )}
+
+        {(!isOnline || pendingOfflineCounts.totalItems > 0 || isLocalAiActive) && (
+          <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              {!isOnline ? (
+                <WifiOff className="w-4 h-4 shrink-0 text-amber-700" />
+              ) : (
+                <CloudUpload className="w-4 h-4 shrink-0 text-amber-700" />
+              )}
+              <span className="font-semibold">
+                {!isOnline
+                  ? isLocalAiActive
+                    ? 'Ngoại tuyến — Camera AI & cảnh báo cabin đang hoạt động cục bộ'
+                    : 'Đang ngoại tuyến — Camera & cảnh báo vẫn hoạt động cục bộ khi bật'
+                  : isLocalAiActive
+                    ? 'AI cục bộ đang giám sát — Chờ kết nối lại máy chủ'
+                    : 'Đang chờ đồng bộ dữ liệu ngoại tuyến'}
+              </span>
+              {pendingOfflineCounts.totalItems > 0 && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-900 font-mono font-bold text-[11px]">
+                  Đã lưu cục bộ: {pendingOfflineCounts.alertCount} cảnh báo
+                  {pendingOfflineCounts.evidenceCount > 0
+                    ? ` • ${pendingOfflineCounts.evidenceCount} ảnh vi phạm`
+                    : ''}
+                </span>
+              )}
+            </div>
+
+            {isOnline && pendingOfflineCounts.totalItems > 0 && (
+              <button
+                type="button"
+                onClick={() => void syncOfflineQueueNow()}
+                disabled={isSyncingOffline}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOffline ? 'animate-spin' : ''}`} />
+                <span>{isSyncingOffline ? 'Đang đồng bộ...' : 'Đồng bộ ngay'}</span>
+              </button>
+            )}
           </div>
         )}
 

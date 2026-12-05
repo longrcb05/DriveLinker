@@ -77,13 +77,6 @@ export class AnalyticsService {
             model: true,
             brand: true,
             driverName: true,
-            rentalContracts: {
-              where: { status: 'ACTIVE' },
-              include: {
-                customer: { select: { fullName: true } },
-              },
-              take: 1,
-            },
           },
         },
         resolver: {
@@ -100,11 +93,9 @@ export class AnalyticsService {
 
     return alerts.map((alert) => {
       const resolvedAt = alert.resolvedAt as Date | null;
-      const activeCustomerName = alert.vehicle?.rentalContracts?.[0]?.customer?.fullName || null;
+      // Đồng bộ nhất quán theo tài xế phụ trách phương tiện từ Fleet Management (vehicles.driverName)
       const resolvedDriver =
-        (alert.vehicle?.driverName && alert.vehicle.driverName.trim()) ||
-        activeCustomerName ||
-        null;
+        (alert.vehicle?.driverName && alert.vehicle.driverName.trim()) || null;
       return {
         id: Number(alert.id),
         eventId: alert.eventId,

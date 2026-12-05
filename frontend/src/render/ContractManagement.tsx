@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   ChevronRight, FileText, Printer,
   User, Eye, Search, ShieldAlert, Edit3, Trash2,
-  RotateCcw, Clock, AlertTriangle, CheckCircle2, Car
+  RotateCcw, Clock, AlertTriangle, CheckCircle2, Car, X, Loader2, Calendar
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import RequestPriceChangeModal from '../components/RequestPriceChangeModal';
@@ -15,6 +15,11 @@ import { hasRealTenantToken } from '../api/axiosClient';
 import { printContractElement } from '../utils/contractPrint';
 import LegalContractDocument from '../components/LegalContractDocument';
 import { getErrorMessage } from '../utils/errorUtils';
+import {
+  isUnassignedDriverLabel,
+  subscribeFleetSync,
+  vehicleService
+} from '../services/vehicleService';
 
 interface ContractPartyA {
   name?: string;
@@ -37,6 +42,7 @@ interface ContractPartyB {
   cccdDate?: string;
   cccdPlace?: string;
   licenseNumber?: string;
+  licenseClass?: string;
   guarantorName?: string;
   guarantorRelation?: string;
   guarantorPhone?: string;
@@ -56,6 +62,7 @@ interface ContractFormSnapshot {
   cccdDate?: string;
   cccdPlace?: string;
   licenseNumber?: string;
+  licenseClass?: string;
   guarantorName?: string;
   guarantorRelation?: string;
   guarantorPhone?: string;
@@ -74,11 +81,13 @@ interface StoredContractRecord {
   id: string;
   contractCode?: string;
   backendId?: number;
+  vehicleId?: number;
+  vehicleStatus?: string;
   tenantId?: string;
   partnerName?: string;
   partnerPhone?: string;
-  driverName?: string;
-  driverPhone?: string;
+  driverName?: string | null;
+  driverPhone?: string | null;
   carPlate?: string;
   type?: string;
   status?: string;
@@ -120,6 +129,8 @@ interface ContractDraftRecord extends StoredContractRecord {
 
 interface RawBackendContract {
   id: number;
+  vehicleId?: number;
+  vehicleStatus?: string;
   customerName?: string;
   customerPhone?: string;
   driverName?: string | null;
@@ -201,6 +212,8 @@ function ContractPrintDocument({ contract }: { contract: StoredContractRecord })
     contract.partyB?.cccdPlace || contract.contractData?.cccdPlace || '';
   const renterLicense =
     contract.partyB?.licenseNumber || contract.contractData?.licenseNumber || '';
+  const renterLicenseClass =
+    contract.partyB?.licenseClass || contract.contractData?.licenseClass || '';
   const guarantorName =
     contract.partyB?.guarantorName || contract.contractData?.guarantorName || '';
   const guarantorRelation =
@@ -246,6 +259,7 @@ function ContractPrintDocument({ contract }: { contract: StoredContractRecord })
         cccdDate: renterCccdDate,
         cccdPlace: renterCccdPlace,
         licenseNumber: renterLicense,
+        licenseClass: renterLicenseClass,
         guarantorName,
         guarantorRelation,
         guarantorPhone,
@@ -282,6 +296,16 @@ export default function ContractManagement() {
   const [viewingContract, setViewingContract] = useState<StoredContractRecord | null>(null);
   const [requestContractId, setRequestContractId] = useState<string | null>(null);
   const [recallingContract, setRecallingContract] = useState<StoredContractRecord | null>(null);
+  const [handoverContract, setHandoverContract] = useState<StoredContractRecord | null>(null);
+  const [isHandingOver, setIsHandingOver] = useState(false);
+  const [deletingDraftId, setDeletingDraftId] = useState<string | null>(null);
+  const [feedbackModal, setFeedbackModal] = useState<{
+    type: 'success' | 'error' | 'warning';
+    title: string;
+    message: string;
+    contractCode?: string;
+    plate?: string;
+  } | null>(null);
 
   const loadData = useCallback(async () => {
     if (!localStorage.getItem('sys_price_requests')) {
@@ -308,16 +332,38 @@ export default function ContractManagement() {
             const cId = `HD-${bc.id}`;
             const cur: Partial<StoredContractRecord> = prevById.get(String(bc.id)) || prevById.get(cId) || {};
             const normalizedRecall = bc.recallStatus || 'NONE';
+            const isHistoricalContract =
+              bc.status === 'COMPLETED' ||
+              bc.status === 'CANCELLED' ||
+              normalizedRecall === 'COMPLETED' ||
+              normalizedRecall === 'RECALLED';
+            const liveVehicleDriver =
+              bc.driverName || (bc.vehicle as { driverName?: string } | undefined)?.driverName || null;
+            const liveVehicleDriverPhone =
+              bc.driverPhone || (bc.vehicle as { driverPhone?: string } | undefined)?.driverPhone || null;
+
+            const cleanLiveDriver = !isUnassignedDriverLabel(liveVehicleDriver)
+              ? String(liveVehicleDriver).trim()
+              : null;
+            const cleanLivePhone = liveVehicleDriverPhone ? String(liveVehicleDriverPhone).trim() : null;
+            const contractCustomerName = bc.customerName || bc.customer?.fullName || cur.partnerName || 'Khách hàng';
+            const contractCustomerPhone = bc.customerPhone || bc.customer?.phone || cur.partnerPhone || '';
+
             return {
               ...cur,
               id: cId,
               contractCode: cId,
               backendId: bc.id,
+              vehicleId: bc.vehicleId ?? cur.vehicleId,
+              vehicleStatus: bc.vehicleStatus ?? cur.vehicleStatus,
               tenantId,
-              partnerName: bc.customerName || bc.customer?.fullName || cur.partnerName || 'Khách hàng',
-              partnerPhone: bc.customerPhone || bc.customer?.phone || cur.partnerPhone || '',
-              driverName: bc.driverName || (bc.vehicle as { driverName?: string } | undefined)?.driverName || '',
-              driverPhone: bc.driverPhone || (bc.vehicle as { driverPhone?: string } | undefined)?.driverPhone || '',
+              // Tài xế phụ trách chính là khách hàng thuê xe:
+              // - Hợp đồng đang hiệu lực/chờ bàn giao đồng bộ trực tiếp theo tài xế mới nhất của xe từ Fleet Management
+              // - Hợp đồng lịch sử (COMPLETED/CANCELLED) giữ nguyên khách hàng gốc của hợp đồng, không bị ghi đè
+              partnerName: isHistoricalContract ? contractCustomerName : (cleanLiveDriver || contractCustomerName),
+              partnerPhone: isHistoricalContract ? contractCustomerPhone : (cleanLivePhone || contractCustomerPhone),
+              driverName: isHistoricalContract ? null : cleanLiveDriver,
+              driverPhone: isHistoricalContract ? null : cleanLivePhone,
               carPlate: bc.licensePlate || bc.vehicle?.licensePlate || cur.carPlate || '---',
               type: 'E_CONTRACT',
               status: bc.status || 'DRAFT',
@@ -357,7 +403,45 @@ export default function ContractManagement() {
     });
     const merged = Array.from(draftMap.values());
     localStorage.setItem('sys_contract_drafts', JSON.stringify(merged));
-    setDrafts(merged.filter((d) => d.tenantId === tenantId).reverse());
+
+    // Làm giàu tài xế phụ trách mới nhất từ Fleet cho các bản nháp theo biển số xe
+    const fleetByPlate = new Map<string, { driver: string | null; phone: string | null }>();
+    try {
+      const rawVehicles = JSON.parse(localStorage.getItem('sys_vehicles') || '[]');
+      if (Array.isArray(rawVehicles)) {
+        rawVehicles
+          .filter((v: { tenantId?: string }) => v?.tenantId === tenantId)
+          .forEach((v: { plate?: string; driver?: string; driverPhone?: string }) => {
+            const key = String(v.plate || '').replace(/\./g, '').toUpperCase().trim();
+            if (!key) return;
+            fleetByPlate.set(key, {
+              driver: !isUnassignedDriverLabel(v.driver) ? String(v.driver).trim() : null,
+              phone: v.driverPhone ? String(v.driverPhone).trim() : null,
+            });
+          });
+      }
+    } catch {
+      // ignore
+    }
+
+    const enrichedDrafts = merged
+      .filter((d) => d.tenantId === tenantId)
+      .map((d) => {
+        const draftPlate = String(d.carPlate || d.formData?.carPlate || d.contractData?.carPlate || '').trim();
+        const key = draftPlate.replace(/\./g, '').toUpperCase();
+        const matchedFleet = key ? fleetByPlate.get(key) : undefined;
+        return {
+          ...d,
+          carPlate: draftPlate || d.carPlate,
+          partnerName: matchedFleet?.driver || d.partnerName || d.formData?.renterName,
+          partnerPhone: matchedFleet?.phone || d.partnerPhone || d.formData?.renterPhone,
+          driverName: matchedFleet ? matchedFleet.driver : null,
+          driverPhone: matchedFleet ? matchedFleet.phone : null,
+        };
+      })
+      .reverse();
+
+    setDrafts(enrichedDrafts);
   }, [tenantId]);
 
   useEffect(() => {
@@ -368,11 +452,11 @@ export default function ContractManagement() {
       void loadData();
     };
     window.addEventListener('storage', handleStorageChange);
-    window.addEventListener('dl_vehicles_updated', handleStorageChange);
+    const unsubscribeFleet = subscribeFleetSync(() => handleStorageChange());
     return () => {
       window.clearTimeout(initialTimer);
       window.removeEventListener('storage', handleStorageChange);
-      window.removeEventListener('dl_vehicles_updated', handleStorageChange);
+      unsubscribeFleet();
     };
   }, [loadData]);
 
@@ -527,7 +611,12 @@ export default function ContractManagement() {
           ? Number(String(requestContractId).replace(/^HD-/, ''))
           : null);
       if (!numericContractId) {
-        alert('Không xác định được ID hợp đồng trên Backend để gửi yêu cầu đổi giá.');
+        setFeedbackModal({
+          type: 'error',
+          title: 'Không thể gửi yêu cầu sửa giá',
+          message: 'Không xác định được ID hợp đồng trên hệ thống Backend để gửi yêu cầu đổi giá.',
+          contractCode: requestContractId,
+        });
         return;
       }
       try {
@@ -540,7 +629,12 @@ export default function ContractManagement() {
           createdBackendReqId = String(saved.id);
         }
       } catch (prErr: unknown) {
-        alert(getErrorMessage(prErr, 'Không thể gửi yêu cầu đổi giá lên máy chủ.'));
+        setFeedbackModal({
+          type: 'error',
+          title: 'Gửi yêu cầu sửa giá thất bại',
+          message: getErrorMessage(prErr, 'Không thể gửi yêu cầu đổi giá lên máy chủ.'),
+          contractCode: requestContractId,
+        });
         return;
       }
     }
@@ -555,33 +649,78 @@ export default function ContractManagement() {
     localStorage.setItem('sys_e_contracts', JSON.stringify(updatedContracts));
 
     loadData();
+    const submittedCode = requestContractId;
     setRequestContractId(null);
-    alert(t('contracts.alertPriceRequestSuccess'));
+    setFeedbackModal({
+      type: 'success',
+      title: 'Đã gửi yêu cầu điều chỉnh giá',
+      message: t('contracts.alertPriceRequestSuccess'),
+      contractCode: submittedCode,
+    });
     window.dispatchEvent(new Event('storage'));
   };
 
-  const handleDeleteDraft = (id: string) => {
-    if (window.confirm(t('contracts.confirmDeleteDraft'))) {
-      const allStoredDrafts: ContractDraftRecord[] = JSON.parse(localStorage.getItem('sys_contract_drafts') || '[]');
-      const remainingAll = allStoredDrafts.filter(
-        (d) => !(String(d.id) === String(id) && (!d.tenantId || d.tenantId === tenantId))
-      );
-      localStorage.setItem('sys_contract_drafts', JSON.stringify(remainingAll));
-      setDrafts(drafts.filter((d) => String(d.id) !== String(id)));
-    }
+  const handleConfirmDeleteDraft = () => {
+    if (!deletingDraftId) return;
+    const allStoredDrafts: ContractDraftRecord[] = JSON.parse(localStorage.getItem('sys_contract_drafts') || '[]');
+    const remainingAll = allStoredDrafts.filter(
+      (d) => !(String(d.id) === String(deletingDraftId) && (!d.tenantId || d.tenantId === tenantId))
+    );
+    localStorage.setItem('sys_contract_drafts', JSON.stringify(remainingAll));
+    setDrafts(drafts.filter((d) => String(d.id) !== String(deletingDraftId)));
+    const deletedCode = deletingDraftId;
+    setDeletingDraftId(null);
+    setFeedbackModal({
+      type: 'success',
+      title: 'Đã xóa bản nháp',
+      message: `Bản nháp hợp đồng ${deletedCode} đã được xóa khỏi danh sách.`,
+      contractCode: deletedCode,
+    });
   };
 
-  const handleActivateContract = async (contract: StoredContractRecord) => {
-    if (!contract?.backendId) return;
+  const handleConfirmHandover = async () => {
+    if (!handoverContract?.backendId) return;
+    const targetContract = handoverContract;
+    const contractPlate =
+      targetContract.carPlate ||
+      targetContract.vehicle?.plate ||
+      targetContract.contractData?.carPlate ||
+      '---';
+    setIsHandingOver(true);
     try {
-      if (contract.status === 'DRAFT') {
-        await contractService.confirm(contract.backendId);
+      // Gọi trực tiếp /handover (Backend hỗ trợ nguyên tử cả DRAFT & CONFIRMED -> ACTIVE cho Staff/Manager/Admin)
+      try {
+        await contractService.handover(targetContract.backendId);
+      } catch (directErr: unknown) {
+        const directMsg = getErrorMessage(directErr, '');
+        if (targetContract.status === 'DRAFT' && /CONFIRMED/i.test(directMsg)) {
+          await contractService.confirm(targetContract.backendId);
+          await contractService.handover(targetContract.backendId);
+        } else {
+          throw directErr;
+        }
       }
-      await contractService.handover(contract.backendId);
+      await vehicleService.syncWithBackend(tenantId, true);
       await loadData();
-      alert(`Đã bàn giao xe và kích hoạt hợp đồng ${contract.id} sang ACTIVE.`);
+      setHandoverContract(null);
+      setFeedbackModal({
+        type: 'success',
+        title: 'Bàn giao xe thành công',
+        message: `Hợp đồng ${targetContract.id} đã được kích hoạt sang trạng thái Đang hiệu lực (ACTIVE) và bật phiên giám sát cho xe ${contractPlate}.`,
+        contractCode: targetContract.id,
+        plate: contractPlate,
+      });
     } catch (err: unknown) {
-      alert(getErrorMessage(err, 'Không thể bàn giao kích hoạt hợp đồng.'));
+      setHandoverContract(null);
+      setFeedbackModal({
+        type: 'error',
+        title: 'Không thể bàn giao xe',
+        message: getErrorMessage(err, 'Không thể bàn giao kích hoạt hợp đồng.'),
+        contractCode: targetContract.id,
+        plate: contractPlate,
+      });
+    } finally {
+      setIsHandingOver(false);
     }
   };
 
@@ -829,6 +968,11 @@ export default function ContractManagement() {
                         '---';
                       const endDate =
                         item.rentEndDate || item.contractData?.rentEndDate || '---';
+                      const isLiquidatedOrClosed =
+                        item.status === 'COMPLETED' ||
+                        item.status === 'CANCELLED' ||
+                        item.recallStatus === 'COMPLETED' ||
+                        item.recallStatus === 'RECALLED';
 
                       return (
                         <tr key={`contract-${item.id}-${idx}`} className="hover:bg-slate-50/80 transition-colors">
@@ -851,12 +995,6 @@ export default function ContractManagement() {
                             <p className="text-[10px] font-mono text-slate-500">
                               {item.partnerPhone || item.partyB?.phone || '---'}
                             </p>
-                            {item.driverName && (
-                              <p className="text-[10px] text-sky-700 font-semibold mt-0.5">
-                                Tài xế xe: {item.driverName}
-                                {item.driverPhone ? ` (${item.driverPhone})` : ''}
-                              </p>
-                            )}
                           </td>
 
                           <td className="p-4">
@@ -938,7 +1076,7 @@ export default function ContractManagement() {
                                     {t('contracts.viewPdf')}
                                   </button>
 
-                                  {isManager && (
+                                  {!isLiquidatedOrClosed && (
                                     <button
                                       onClick={() =>
                                         navigate('/create-contract', {
@@ -946,7 +1084,7 @@ export default function ContractManagement() {
                                         })
                                       }
                                       className="px-2.5 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-600 text-xs font-bold rounded flex items-center gap-1 transition cursor-pointer"
-                                      title="Chỉnh sửa thông tin hợp đồng (Chỉ Admin & Manage)"
+                                      title="Chỉnh sửa thông tin hợp đồng"
                                     >
                                       <Edit3 className="w-3.5 h-3.5" /> Sửa
                                     </button>
@@ -954,14 +1092,14 @@ export default function ContractManagement() {
 
                                   {item.status === 'DRAFT' || item.status === 'CONFIRMED' ? (
                                     <button
-                                      onClick={() => handleActivateContract(item)}
+                                      onClick={() => setHandoverContract(item)}
                                       className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold rounded flex items-center gap-1 transition cursor-pointer"
                                       title="Xác nhận & bàn giao xe để chuyển hợp đồng sang ACTIVE"
                                     >
                                       <CheckCircle2 className="w-3.5 h-3.5" />
                                       Bàn giao xe
                                     </button>
-                                  ) : item.status !== 'CANCELLED' ? (
+                                  ) : !isLiquidatedOrClosed ? (
                                     <button
                                       onClick={() => setRecallingContract(item)}
                                       className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-bold rounded flex items-center gap-1 transition cursor-pointer"
@@ -972,43 +1110,45 @@ export default function ContractManagement() {
                                     </button>
                                   ) : null}
 
-                                  {item.hasPendingRequest ? (
-                                    <span className="flex items-center gap-1 text-[10px] font-bold text-amber-500 bg-amber-50 px-2 py-1.5 rounded border border-amber-100">
-                                      <ShieldAlert className="w-3.5 h-3.5" /> Chờ duyệt sửa
-                                    </span>
-                                  ) : (
-                                    <>
-                                      {item.lastApprovalStatus === 'APPROVED' && (
-                                        <span
-                                          className="flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1.5 rounded border border-emerald-200"
-                                          title={
-                                            item.lastApprovalNote
-                                              ? `Đã duyệt: ${item.lastApprovalNote}`
-                                              : 'Quản lý đã duyệt cập nhật, sẵn sàng xuất hợp đồng cho khách'
-                                          }
+                                  {!isLiquidatedOrClosed && (
+                                    item.hasPendingRequest ? (
+                                      <span className="flex items-center gap-1 text-[10px] font-bold text-amber-500 bg-amber-50 px-2 py-1.5 rounded border border-amber-100">
+                                        <ShieldAlert className="w-3.5 h-3.5" /> Chờ duyệt sửa
+                                      </span>
+                                    ) : (
+                                      <>
+                                        {item.lastApprovalStatus === 'APPROVED' && (
+                                          <span
+                                            className="flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1.5 rounded border border-emerald-200"
+                                            title={
+                                              item.lastApprovalNote
+                                                ? `Đã duyệt: ${item.lastApprovalNote}`
+                                                : 'Quản lý đã duyệt cập nhật, sẵn sàng xuất hợp đồng cho khách'
+                                            }
+                                          >
+                                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Đã duyệt sửa
+                                          </span>
+                                        )}
+                                        {item.lastApprovalStatus === 'REJECTED' && (
+                                          <span
+                                            className="flex items-center gap-1 text-[10px] font-bold text-rose-600 bg-rose-50 px-2 py-1.5 rounded border border-rose-200"
+                                            title={
+                                              item.lastApprovalNote
+                                                ? `Từ chối: ${item.lastApprovalNote}`
+                                                : 'Yêu cầu chỉnh sửa đã bị từ chối'
+                                            }
+                                          >
+                                            <AlertTriangle className="w-3.5 h-3.5 text-rose-500" /> Bị từ chối
+                                          </span>
+                                        )}
+                                        <button
+                                          onClick={() => setRequestContractId(item.id)}
+                                          className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 border border-indigo-200 text-xs font-bold rounded flex items-center gap-1 transition cursor-pointer"
                                         >
-                                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Đã duyệt sửa
-                                        </span>
-                                      )}
-                                      {item.lastApprovalStatus === 'REJECTED' && (
-                                        <span
-                                          className="flex items-center gap-1 text-[10px] font-bold text-rose-600 bg-rose-50 px-2 py-1.5 rounded border border-rose-200"
-                                          title={
-                                            item.lastApprovalNote
-                                              ? `Từ chối: ${item.lastApprovalNote}`
-                                              : 'Yêu cầu chỉnh sửa đã bị từ chối'
-                                          }
-                                        >
-                                          <AlertTriangle className="w-3.5 h-3.5 text-rose-500" /> Bị từ chối
-                                        </span>
-                                      )}
-                                      <button
-                                        onClick={() => setRequestContractId(item.id)}
-                                        className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 border border-indigo-200 text-xs font-bold rounded flex items-center gap-1 transition cursor-pointer"
-                                      >
-                                        <Edit3 className="w-3 h-3" /> Sửa giá
-                                      </button>
-                                    </>
+                                          <Edit3 className="w-3 h-3" /> Sửa giá
+                                        </button>
+                                      </>
+                                    )
                                   )}
                                 </>
                               )}
@@ -1027,7 +1167,7 @@ export default function ContractManagement() {
                                     {t('contracts.continueDraft')}
                                   </button>
                                   <button
-                                    onClick={() => handleDeleteDraft(item.id)}
+                                    onClick={() => setDeletingDraftId(item.id)}
                                     className="p-1.5 text-rose-400 hover:text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
                                   >
                                     <Trash2 className="w-4 h-4" />
@@ -1059,10 +1199,239 @@ export default function ContractManagement() {
         <VehicleRecallModal
           contract={recallingContract}
           onClose={() => setRecallingContract(null)}
-          onSuccess={() => {
-            loadData();
+          onSuccess={(successMsg) => {
+            const doneCode = recallingContract.id;
+            const donePlate =
+              recallingContract.carPlate ||
+              recallingContract.vehicle?.plate ||
+              recallingContract.contractData?.carPlate ||
+              '';
+            void loadData();
+            if (successMsg) {
+              setFeedbackModal({
+                type: 'success',
+                title: 'Hoàn tất thu hồi phương tiện',
+                message: successMsg,
+                contractCode: doneCode,
+                plate: donePlate || undefined,
+              });
+            }
           }}
         />
+      )}
+
+      {/* POPUP XÁC NHẬN BÀN GIAO XE (CUSTOM MODAL) */}
+      {handoverContract && (
+        <div className="fixed inset-0 z-[180] flex items-center justify-center bg-slate-900/55 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200/80 overflow-hidden animate-in zoom-in-95 duration-200">
+            <div className="h-1.5 w-full bg-gradient-to-r from-emerald-500 via-teal-500 to-sky-500" />
+            <div className="p-6">
+              <div className="flex items-start justify-between gap-3 mb-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-emerald-50 border border-emerald-200/80 text-emerald-600 flex items-center justify-center shrink-0 shadow-xs">
+                    <Car className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-extrabold text-slate-900 leading-tight">
+                      Xác nhận bàn giao xe
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Kích hoạt hợp đồng sang trạng thái Đang hiệu lực (ACTIVE)
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isHandingOver}
+                  onClick={() => setHandoverContract(null)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer disabled:opacity-50"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-4 space-y-2.5 text-xs mb-5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 font-medium">Mã hợp đồng</span>
+                  <span className="font-mono font-bold text-slate-800 bg-white px-2 py-0.5 rounded border border-slate-200">
+                    {handoverContract.id}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 font-medium">Phương tiện</span>
+                  <span className="font-mono font-bold text-sky-700 bg-sky-50 px-2 py-0.5 rounded border border-sky-200">
+                    {handoverContract.carPlate || handoverContract.vehicle?.plate || handoverContract.contractData?.carPlate || '---'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 font-medium">Khách hàng / Tài xế</span>
+                  <span className="font-bold text-slate-800 text-right">
+                    {handoverContract.partnerName || handoverContract.partyB?.name || 'Khách hàng'}
+                    {handoverContract.partnerPhone ? ` · ${handoverContract.partnerPhone}` : ''}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 font-medium flex items-center gap-1">
+                    <Calendar className="w-3.5 h-3.5 text-slate-400" /> Thời hạn thuê
+                  </span>
+                  <span className="font-mono text-slate-700">
+                    {handoverContract.rentStartDate || '---'} ➔ {handoverContract.rentEndDate || '---'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={isHandingOver}
+                  onClick={() => setHandoverContract(null)}
+                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 transition cursor-pointer disabled:opacity-50"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="button"
+                  disabled={isHandingOver}
+                  onClick={() => void handleConfirmHandover()}
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm shadow-emerald-600/20 flex items-center gap-2 transition cursor-pointer disabled:opacity-70"
+                >
+                  {isHandingOver ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Đang bàn giao...
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" />
+                      Xác nhận bàn giao
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* POPUP XÁC NHẬN XÓA BẢN NHÁP (CUSTOM MODAL) */}
+      {deletingDraftId && (
+        <div className="fixed inset-0 z-[185] flex items-center justify-center bg-slate-900/55 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl border border-slate-200/80 overflow-hidden animate-in zoom-in-95 duration-200">
+            <div className="h-1.5 w-full bg-gradient-to-r from-rose-500 to-orange-500" />
+            <div className="p-6 text-center">
+              <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto mb-3.5">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <h3 className="text-base font-extrabold text-slate-900 mb-1.5">
+                Xóa bản nháp hợp đồng?
+              </h3>
+              <p className="text-xs text-slate-500 leading-relaxed mb-5">
+                {t('contracts.confirmDeleteDraft')} (<strong className="font-mono text-slate-700">{deletingDraftId}</strong>)
+              </p>
+              <div className="flex items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setDeletingDraftId(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDeleteDraft}
+                  className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 shadow-sm transition cursor-pointer"
+                >
+                  Xóa bản nháp
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* POPUP THÔNG BÁO KẾT QUẢ THAO TÁC (THAY THẾ WINDOW.ALERT MẶC ĐỊNH) */}
+      {feedbackModal && (
+        <div className="fixed inset-0 z-[190] flex items-center justify-center bg-slate-900/55 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200/80 overflow-hidden animate-in zoom-in-95 duration-200">
+            <div
+              className={`h-1.5 w-full ${
+                feedbackModal.type === 'success'
+                  ? 'bg-gradient-to-r from-emerald-500 to-teal-500'
+                  : feedbackModal.type === 'warning'
+                    ? 'bg-gradient-to-r from-amber-500 to-orange-500'
+                    : 'bg-gradient-to-r from-rose-500 to-red-500'
+              }`}
+            />
+            <div className="p-6">
+              <div className="flex items-start gap-3.5">
+                <div
+                  className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 border ${
+                    feedbackModal.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
+                      : feedbackModal.type === 'warning'
+                        ? 'bg-amber-50 border-amber-200 text-amber-600'
+                        : 'bg-rose-50 border-rose-200 text-rose-600'
+                  }`}
+                >
+                  {feedbackModal.type === 'success' ? (
+                    <CheckCircle2 className="w-5 h-5" />
+                  ) : feedbackModal.type === 'warning' ? (
+                    <AlertTriangle className="w-5 h-5" />
+                  ) : (
+                    <ShieldAlert className="w-5 h-5" />
+                  )}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="text-base font-extrabold text-slate-900 leading-snug">
+                      {feedbackModal.title}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setFeedbackModal(null)}
+                      className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  {(feedbackModal.contractCode || feedbackModal.plate) && (
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                      {feedbackModal.contractCode && (
+                        <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                          {feedbackModal.contractCode}
+                        </span>
+                      )}
+                      {feedbackModal.plate && (
+                        <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200">
+                          {feedbackModal.plate}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  <p className="text-xs text-slate-600 leading-relaxed mt-2.5">
+                    {feedbackModal.message}
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-5 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setFeedbackModal(null)}
+                  className={`px-5 py-2 rounded-xl text-xs font-bold text-white shadow-sm transition cursor-pointer ${
+                    feedbackModal.type === 'success'
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : feedbackModal.type === 'warning'
+                        ? 'bg-amber-600 hover:bg-amber-700'
+                        : 'bg-slate-800 hover:bg-slate-900'
+                  }`}
+                >
+                  Đã hiểu
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {viewingContract && (

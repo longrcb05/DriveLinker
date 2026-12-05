@@ -11,7 +11,14 @@ import {
   Clock, Wrench, ShieldAlert, Edit3, Trash2, Eye, X, Phone,
   ChevronRight, Car, Cpu, Radio, Camera
 } from 'lucide-react';
-import { vehicleService, matchesPlate, type Vehicle, type VehicleStatus } from '../services/vehicleService';
+import {
+  vehicleService,
+  matchesPlate,
+  isUnassignedDriverLabel,
+  subscribeFleetSync,
+  type Vehicle,
+  type VehicleStatus,
+} from '../services/vehicleService';
 import { useLanguage } from '../context/languageStore';
 import coreAdminService from '../api/coreAdminService';
 import axiosClient, { hasRealCoreToken, hasRealTenantToken } from '../api/axiosClient';
@@ -310,14 +317,14 @@ export default function FleetManagement() {
     }));
   };
 
-  const loadVehicles = useCallback(async () => {
+  const loadVehicles = useCallback(async (forceSync = false) => {
     if (pendingReload.current !== null) {
       clearTimeout(pendingReload.current);
       pendingReload.current = null;
     }
     setLoading(true);
     try {
-      const data = await vehicleService.getFleetList(tenantId);
+      const data = await vehicleService.getFleetList(tenantId, undefined, forceSync);
       setVehicles(data);
     } catch (err: unknown) {
       console.error('Lỗi khi tải danh sách xe:', err);
@@ -330,8 +337,8 @@ export default function FleetManagement() {
   const handleRefresh = async () => {
     setLoading(true);
     try {
-      await vehicleService.syncWithBackend(tenantId);
-      const data = await vehicleService.getFleetList(tenantId);
+      await vehicleService.syncWithBackend(tenantId, true);
+      const data = await vehicleService.getFleetList(tenantId, undefined, false);
       setVehicles(data);
       setRefreshToast({
         show: true,
@@ -363,17 +370,17 @@ export default function FleetManagement() {
       if (pendingReload.current === null) {
         pendingReload.current = setTimeout(() => {
           pendingReload.current = null;
-          void loadVehicles();
+          void loadVehicles(true);
         }, 0);
       }
     };
     window.addEventListener('storage', handleStorageUpdate);
-    window.addEventListener('dl_vehicles_updated', handleStorageUpdate);
+    const unsubscribeFleet = subscribeFleetSync(() => handleStorageUpdate());
 
     return () => {
       window.clearTimeout(initialTimer);
       window.removeEventListener('storage', handleStorageUpdate);
-      window.removeEventListener('dl_vehicles_updated', handleStorageUpdate);
+      unsubscribeFleet();
       if (pendingReload.current !== null) {
         clearTimeout(pendingReload.current);
         pendingReload.current = null;
@@ -465,7 +472,7 @@ export default function FleetManagement() {
       year: vehicle.year,
       payload: vehicle.payload,
       status: vehicle.status,
-      driver: vehicle.driver || '',
+      driver: isUnassignedDriverLabel(vehicle.driver) ? '' : (vehicle.driver || ''),
       // Chuẩn hóa số điện thoại cũ trước khi đưa vào biểu mẫu chỉnh sửa.
       driverPhone: (vehicle.driverPhone || '').replace(/\D/g, ''),
       notes: vehicle.notes || '',
@@ -563,7 +570,7 @@ export default function FleetManagement() {
         });
       }
       setIsModalOpen(false);
-      await loadVehicles();
+      await loadVehicles(true);
     } catch (err: unknown) {
       setFormError(getErrorMessage(err, 'Lỗi khi lưu phương tiện.'));
     }
@@ -941,7 +948,7 @@ export default function FleetManagement() {
                           </button>
                         )}
                       </div>
-                      {v.status === 'PENDING_INSPECTION' && isManager && (
+                      {v.status === 'PENDING_INSPECTION' && (
                         <button
                           onClick={() => setInspectingVehicle(v)}
                           className="mt-1.5 block text-[10px] font-bold text-rose-600 hover:text-rose-700 underline"
@@ -980,7 +987,7 @@ export default function FleetManagement() {
 
                     {/* Cột 5: Tài xế phụ trách */}
                     <td className="p-4">
-                      {v.driver && v.driver !== 'Chưa xếp tài' && v.driver !== 'Unassigned' ? (
+                      {!isUnassignedDriverLabel(v.driver) ? (
                         <div>
                           <p className="font-bold text-slate-800">{v.driver}</p>
                           {v.driverPhone && (

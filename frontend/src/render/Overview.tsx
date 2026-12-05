@@ -25,7 +25,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/languageStore';
 import { isManagerRole } from '../utils/roleUtils';
-import { matchesPlate } from '../services/vehicleService';
+import { matchesPlate, subscribeFleetSync, UNASSIGNED_DRIVER_LABEL } from '../services/vehicleService';
 import { dashboardService, alertService } from '../api/dashboardService';
 import trackingService, { type LiveVehiclePosition, type VehicleGpsStatus } from '../api/trackingService';
 import contractService from '../api/contractService';
@@ -560,9 +560,7 @@ export default function Overview() {
                   : 'Sẵn sàng vận hành';
 
             const resolvedDriver =
-              (p.driverName && p.driverName.trim()) ||
-              p.currentContract?.customerName ||
-              (isRenting ? 'Đang vận hành' : 'Chưa xếp tài');
+              (p.driverName && p.driverName.trim()) || UNASSIGNED_DRIVER_LABEL;
             const resolvedType =
               [p.make, p.model].filter((part) => part && part !== 'N/A').join(' ') || 'Xe giám sát AI';
 
@@ -676,6 +674,7 @@ export default function Overview() {
         void fetchDashboardData('background');
       }, 400);
     };
+    const unsubscribeFleet = subscribeFleetSync(() => handleDataUpdate());
 
     const unsubscribeCamera = subscribeCameraSync((msg) => {
       if (msg.type === 'CAMERA_FRAME' && msg.plate) {
@@ -719,7 +718,6 @@ export default function Overview() {
       }
     });
 
-    window.addEventListener('dl_vehicles_updated', handleDataUpdate);
     window.addEventListener('drivelinker:platform-sync', handleDataUpdate);
     window.addEventListener('focus', handleDataUpdate);
     return () => {
@@ -727,7 +725,7 @@ export default function Overview() {
       window.clearInterval(pollInterval);
       if (debounceTimer) clearTimeout(debounceTimer);
       unsubscribeCamera();
-      window.removeEventListener('dl_vehicles_updated', handleDataUpdate);
+      unsubscribeFleet();
       window.removeEventListener('drivelinker:platform-sync', handleDataUpdate);
       window.removeEventListener('focus', handleDataUpdate);
     };

@@ -9,6 +9,7 @@ import cv2
 import queue
 import threading
 import time
+from datetime import datetime, timezone
 import os
 import sys
 
@@ -703,6 +704,7 @@ if __name__ == "__main__":
                             missing_reason = f"KHONG_THAY_KHUON_MAT_{missing_duration:.1f}s"
                             reason_vn = f"Camera không thấy khuôn mặt ({missing_duration:.1f}s)"
                             missing_eid = None
+                            missing_occurred_at = datetime.now(timezone.utc).isoformat()
                             if _iot_client:
                                 cur_coords = None
                                 try:
@@ -723,6 +725,7 @@ if __name__ == "__main__":
                                     longitude=cur_coords[1] if cur_coords else None,
                                     is_driving=True,
                                     movement_status="MOVING",
+                                    occurred_at=missing_occurred_at,
                                 )
                             img_unknown = _chup_anh_bang_chung(
                                 frame         = display_frame,
@@ -740,6 +743,7 @@ if __name__ == "__main__":
                                     "ear": 0.0,
                                     "mar": 0.0,
                                     "vehicle_plate": getattr(Config, 'BIEN_SO_XE', None),
+                                    "occurred_at": missing_occurred_at,
                                 } if _iot_client else None,
                             )
                             print(f"📸 [UNKNOWN] ĐÃ CHỤP ẢNH KHÔNG THẤY KHUÔN MAT ({missing_duration:.1f}s): {img_unknown}")
@@ -915,6 +919,7 @@ if __name__ == "__main__":
 
                 timestamp_str = time.strftime("%Y%m%d_%H%M%S")
                 display_time  = time.strftime("%d/%m/%Y %H:%M:%S")
+                event_occurred_at = datetime.now(timezone.utc).isoformat()
                 box_vn = format_vietnamese_label(v_reason, v_level)
                 iot_ev_kwargs = None
                 if _iot_client:
@@ -931,6 +936,12 @@ if __name__ == "__main__":
                     folder_name = "CanhBaoDo" if v_level == "Danger" else ("CanhBaoCam" if v_level == "Orange" else "CanhBaoVang")
                     cur_ear = ear_val_float if 'ear_val_float' in locals() else (ear[2] if 'ear' in locals() and isinstance(ear, (tuple, list)) else (ear if 'ear' in locals() else None))
                     cur_mar = mar if 'mar' in locals() else None
+                    cur_coords = None
+                    try:
+                        from gps_locator import get_last_coordinates
+                        cur_coords = get_last_coordinates()
+                    except Exception:
+                        cur_coords = None
                     eid = _iot_client.enqueue_alert(
                         atype,
                         sev,
@@ -938,7 +949,13 @@ if __name__ == "__main__":
                         reason=v_reason,
                         folder=folder_name,
                         ear=cur_ear,
-                        mar=cur_mar
+                        mar=cur_mar,
+                        vehicle_plate=getattr(Config, 'BIEN_SO_XE', None),
+                        latitude=cur_coords[0] if cur_coords else None,
+                        longitude=cur_coords[1] if cur_coords else None,
+                        is_driving=True,
+                        movement_status="MOVING",
+                        occurred_at=event_occurred_at,
                     )
                     iot_ev_kwargs = {
                         "alert_event_id": eid,
@@ -948,6 +965,7 @@ if __name__ == "__main__":
                         "ear": cur_ear,
                         "mar": cur_mar,
                         "vehicle_plate": getattr(Config, 'BIEN_SO_XE', None),
+                        "occurred_at": event_occurred_at,
                     }
                 img_path = _chup_anh_bang_chung(
                     frame         = target_frame,
@@ -974,6 +992,7 @@ if __name__ == "__main__":
             if status_just_escalated_danger:
                 timestamp_str = time.strftime("%Y%m%d_%H%M%S")
                 display_time  = time.strftime("%d/%m/%Y %H:%M:%S")
+                emerg_occurred_at = datetime.now(timezone.utc).isoformat()
                 target_frame = best_eye_frame if best_eye_frame is not None else display_frame
                 target_box = best_eye_box if best_eye_box is not None else smoothed_face_box
                 box_vn = format_vietnamese_label(violation_reason, status)
@@ -981,6 +1000,12 @@ if __name__ == "__main__":
                 if _iot_client:
                     cur_ear = ear_val_float if 'ear_val_float' in locals() else (ear[2] if 'ear' in locals() and isinstance(ear, (tuple, list)) else (ear if 'ear' in locals() else None))
                     cur_mar = mar if 'mar' in locals() else None
+                    cur_coords = None
+                    try:
+                        from gps_locator import get_last_coordinates
+                        cur_coords = get_last_coordinates()
+                    except Exception:
+                        cur_coords = None
                     upper_danger = str(violation_reason).upper()
                     danger_atype = (
                         "HEAD_DROP"
@@ -994,7 +1019,13 @@ if __name__ == "__main__":
                         reason=violation_reason,
                         folder="CanhBaoDo",
                         ear=cur_ear,
-                        mar=cur_mar
+                        mar=cur_mar,
+                        vehicle_plate=getattr(Config, 'BIEN_SO_XE', None),
+                        latitude=cur_coords[0] if cur_coords else None,
+                        longitude=cur_coords[1] if cur_coords else None,
+                        is_driving=True,
+                        movement_status="MOVING",
+                        occurred_at=emerg_occurred_at,
                     )
                     iot_emerg_kwargs = {
                         "alert_event_id": eid,
@@ -1004,6 +1035,7 @@ if __name__ == "__main__":
                         "ear": cur_ear,
                         "mar": cur_mar,
                         "vehicle_plate": getattr(Config, 'BIEN_SO_XE', None),
+                        "occurred_at": emerg_occurred_at,
                     }
                 img_path = _chup_anh_bang_chung(
                     frame         = target_frame,
@@ -1114,7 +1146,17 @@ if __name__ == "__main__":
             y_offset += 20
 
             current_time_str = time.strftime("%d/%m/%Y %H:%M:%S", time.localtime())
-            cv2.putText(display_frame, current_time_str, (20, y_offset), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (200, 200, 200), 1, cv2.LINE_AA)
+            if _iot_client:
+                cached_cnt = _iot_client.get_offline_spool_count()
+                if cached_cnt > 0 or _iot_client.is_offline():
+                    sync_text = f"{current_time_str}  |  OFFLINE CACHE: {cached_cnt} pending sync"
+                    sync_color = (0, 165, 255)
+                else:
+                    sync_text = f"{current_time_str}  |  SYNC: ONLINE"
+                    sync_color = (140, 235, 160)
+                cv2.putText(display_frame, sync_text, (20, y_offset), cv2.FONT_HERSHEY_SIMPLEX, 0.45, sync_color, 1, cv2.LINE_AA)
+            else:
+                cv2.putText(display_frame, current_time_str, (20, y_offset), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (200, 200, 200), 1, cv2.LINE_AA)
             
             cv2.imshow("DriveLinker Edge AI", display_frame)
 

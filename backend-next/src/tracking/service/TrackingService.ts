@@ -150,8 +150,9 @@ export class TrackingService {
         model: v.model || 'N/A',
         make: v.brand || 'N/A',
         vehicleType: v.vehicleType || 'Car',
-        driverName: v.driverName || null,
-        driverPhone: v.driverPhone || null,
+        // Tài xế phụ trách phương tiện lấy chuẩn từ bảng vehicles (Fleet Management), tách biệt hoàn toàn với khách thuê hợp đồng
+        driverName: v.driverName && v.driverName.trim() ? v.driverName.trim() : null,
+        driverPhone: v.driverPhone && v.driverPhone.trim() ? v.driverPhone.trim() : null,
         status: v.status,
         movementStatus: v.movementStatus || 'STOPPED',
         latitude: gps.latitude,

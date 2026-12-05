@@ -1,4 +1,6 @@
+import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { startGlobalOfflineSyncMonitor } from './utils/offlineSyncManager';
 import DashboardLayout from './UI/DashboardLayout';
 import ProtectedRoute from './UI/ProtectedRoute';
 
@@ -33,6 +35,10 @@ const RequireAdminAuth = ({ children }: { children: React.ReactNode }) => {
 };
 
 export default function App() {
+  useEffect(() => {
+    return startGlobalOfflineSyncMonitor();
+  }, []);
+
   return (
     <LanguageProvider>
       <BrowserRouter>
