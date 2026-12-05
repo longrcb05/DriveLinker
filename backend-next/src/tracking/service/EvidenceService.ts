@@ -60,6 +60,8 @@ export class EvidenceService {
       latitude?: number;
       longitude?: number;
       locationAddress?: string;
+      occurredAt?: string;
+      capturedAt?: string;
     },
     deviceContext?: { deviceCode?: string; licensePlate?: string }
   ) {
@@ -161,9 +163,39 @@ export class EvidenceService {
       if (deviceRow?.deviceCode) resolvedDeviceCode = deviceRow.deviceCode;
     }
 
+    const rawClientTs = data.occurredAt || data.capturedAt;
+    const parsedClientDate = rawClientTs ? new Date(rawClientTs) : null;
+    const capturedAtDate =
+      parsedClientDate && !Number.isNaN(parsedClientDate.getTime())
+        ? parsedClientDate
+        : new Date();
+
     let evidenceUrl = '';
 
-    // 1. Lưu trực tiếp vào Cloud PostgreSQL (tương thích hoàn toàn với Vercel Serverless)
+    // 0. Idempotency: nếu ảnh bằng chứng cho alertEventId + fileName này đã được đồng bộ trước đó -> trả về URL cũ
+    if (data.alertEventId) {
+      try {
+        const existingEv = await prisma.aiEvidenceImage.findFirst({
+          where: {
+            organizationId,
+            alertEventId: String(data.alertEventId).slice(0, 80),
+            fileName: safeFileName,
+          },
+          select: { id: true, sizeBytes: true },
+        });
+        if (existingEv) {
+          return {
+            evidenceUrl: `/api/tracking/ai-evidence/file?id=${existingEv.id.toString()}`,
+            fileName: safeFileName,
+            sizeBytes: existingEv.sizeBytes,
+          };
+        }
+      } catch {
+        // Tiếp tục lưu nếu tra cứu tạm thời lỗi
+      }
+    }
+
+    // 1. Lưu trực tiếp vào Cloud PostgreSQL (bảo toàn chính xác dấu thời gian client capturedAt khi đồng bộ ngoại tuyến)
     try {
       const savedRow = await prisma.aiEvidenceImage.create({
         data: {
@@ -183,6 +215,7 @@ export class EvidenceService {
           mimeType: mime,
           sizeBytes: buffer.length,
           imageData: buffer,
+          capturedAt: capturedAtDate,
         },
         select: { id: true },
       });
@@ -191,7 +224,7 @@ export class EvidenceService {
       console.warn('[Evidence] Không lưu được ảnh vào DB (DB offline/local dev):', dbSaveErr?.message);
     }
 
-    // Đồng bộ tọa độ GPS của bức ảnh bằng chứng trực tiếp vào bản ghi Xe để thanh địa chỉ luôn khớp 100% với ảnh camera
+    // Đồng bộ tọa độ GPS của bức ảnh bằng chứng trực tiếp vào bản ghi Xe (chỉ cập nhật khi mới hơn lastSeenAt)
     if (
       typeof data.latitude === 'number' &&
       typeof data.longitude === 'number' &&
@@ -200,14 +233,20 @@ export class EvidenceService {
       !(data.latitude === 0 && data.longitude === 0)
     ) {
       try {
-        await prisma.vehicle.update({
+        const veh = await prisma.vehicle.findUnique({
           where: { id: targetVehicleId },
-          data: {
-            lastLatitude: data.latitude,
-            lastLongitude: data.longitude,
-            lastSeenAt: new Date(),
-          },
+          select: { lastSeenAt: true },
         });
+        if (!veh?.lastSeenAt || capturedAtDate.getTime() >= veh.lastSeenAt.getTime()) {
+          await prisma.vehicle.update({
+            where: { id: targetVehicleId },
+            data: {
+              lastLatitude: data.latitude,
+              lastLongitude: data.longitude,
+              lastSeenAt: capturedAtDate,
+            },
+          });
+        }
       } catch {
         // Không làm gián đoạn luồng lưu bằng chứng
       }
@@ -268,6 +307,58 @@ export class EvidenceService {
       fileName: safeFileName,
       sizeBytes: buffer.length,
     };
+  }
+
+  /**
+   * Lưu ảnh bằng chứng vi phạm đồng bộ trực tiếp từ Camera giả lập (/camera) của doanh nghiệp đang đăng nhập
+   * (đặc biệt khi đồng bộ lại các ảnh chụp trong lúc ngoại tuyến — AI_07).
+   */
+  static async saveCameraEvidenceForOrg(
+    organizationId: number,
+    data: {
+      imageBase64: string;
+      alertEventId?: string;
+      folder?: string;
+      reason?: string;
+      fileName?: string;
+      duration?: string;
+      ear?: number;
+      mar?: number;
+      drowsinessScore?: number;
+      vehiclePlate?: string;
+      deviceCode?: string;
+      latitude?: number;
+      longitude?: number;
+      locationAddress?: string;
+      occurredAt?: string;
+      capturedAt?: string;
+    }
+  ) {
+    const requestedPlate = String(data?.vehiclePlate || '').trim();
+    const normalizedReq = requestedPlate.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+    const orgVehicles = await prisma.vehicle.findMany({
+      where: { organizationId },
+      include: { devices: { select: { deviceCode: true }, take: 1 } },
+      orderBy: { id: 'asc' },
+    });
+
+    const vehicle =
+      (normalizedReq
+        ? orgVehicles.find(
+            (v) => v.licensePlate.toUpperCase().replace(/[^A-Z0-9]/g, '') === normalizedReq
+          )
+        : undefined) || orgVehicles[0];
+
+    if (!vehicle) {
+      throw new AppError('Không tìm thấy phương tiện thuộc doanh nghiệp để lưu ảnh bằng chứng.', 404);
+    }
+
+    const deviceCode = vehicle.devices?.[0]?.deviceCode || data.deviceCode || undefined;
+    return this.saveEvidence(organizationId, vehicle.id, data, {
+      deviceCode,
+      licensePlate: vehicle.licensePlate,
+    });
   }
 
   /**
@@ -743,14 +834,10 @@ export class EvidenceService {
       }
     }
 
-    // Sắp xếp giảm dần theo thời gian (mới nhất lên đầu, cùng giây xét theo mtimeMs)
-    // và giới hạn 80 ảnh mới nhất cho payload nhẹ, render tức thì (counts vẫn đếm đủ toàn bộ)
-    allItems.sort((a, b) => (b.timestamp - a.timestamp) || ((b.mtimeMs || 0) - (a.mtimeMs || 0)));
-    const slicedItems = allItems.slice(0, 80);
-
-    // Luôn trả về ảnh mới nhất trên toàn bộ 3 thư mục để khung chính tự động đẩy cảnh báo mới nhất lên ngay lập tức
-    // ngay cả khi người giám sát đang mở xem một thư mục lọc khác (VD: đang xem Vàng mà có Đỏ mới về)
-    const recent = latestOverall
+    // Hợp nhất thêm các ảnh bằng chứng đã đồng bộ từ Camera trình duyệt / ngoại tuyến trong Cloud DB
+    // để kể cả khi chạy localhost với xe PI-001, ảnh đồng bộ sau khi có mạng lại vẫn hiển thị đầy đủ
+    const existingDiskNames = new Set(allItems.map((it) => String(it.fileName || '').toLowerCase()));
+    let latestMerged: any = latestOverall
       ? buildEvidenceItem(
           latestOverall.fConfig,
           latestOverall.fileName,
@@ -761,6 +848,48 @@ export class EvidenceService {
           latestOverall.sizeBytes
         )
       : null;
+
+    try {
+      const dbEvidence = await this.getCloudDbEvidence(
+        {
+          organizationId: options?.organizationId,
+          vehicleId: options?.vehicleId,
+          licensePlate: options?.licensePlate,
+          folderFilter: 'ALL',
+        },
+        orgDevice?.deviceCode
+      );
+      for (const dbItem of dbEvidence.items) {
+        const key = String(dbItem.fileName || '').toLowerCase();
+        if (key && existingDiskNames.has(key)) continue;
+        existingDiskNames.add(key);
+        if (dbItem.alertLevel === 'YELLOW') yellowCount++;
+        else if (dbItem.alertLevel === 'ORANGE') orangeCount++;
+        else if (dbItem.alertLevel === 'RED') redCount++;
+        else if (dbItem.alertLevel === 'UNKNOWN') unknownCount++;
+
+        if (!latestMerged || dbItem.timestamp > latestMerged.timestamp) {
+          latestMerged = dbItem;
+        }
+        const matchesFilter =
+          !options?.folderFilter ||
+          options.folderFilter === 'ALL' ||
+          dbItem.alertLevel === options.folderFilter;
+        if (matchesFilter) {
+          allItems.push(dbItem);
+        }
+      }
+    } catch {
+      // Giữ nguyên danh sách đĩa cục bộ nếu DB tạm thời chưa sẵn sàng
+    }
+
+    // Sắp xếp giảm dần theo thời gian (mới nhất lên đầu, cùng giây xét theo mtimeMs)
+    // và giới hạn 80 ảnh mới nhất cho payload nhẹ, render tức thì (counts vẫn đếm đủ toàn bộ)
+    allItems.sort((a, b) => (b.timestamp - a.timestamp) || ((b.mtimeMs || 0) - (a.mtimeMs || 0)));
+    const slicedItems = allItems.slice(0, 80);
+
+    // Luôn trả về ảnh mới nhất trên toàn bộ thư mục để khung chính tự động đẩy cảnh báo mới nhất lên ngay lập tức
+    const recent = latestMerged;
 
     return {
       recent,
@@ -794,10 +923,37 @@ export class EvidenceService {
     const activeMonitoredPlate = normalizePlate(AiLiveStateManager.getVehiclePlate(deviceCode));
 
     try {
+      let targetVehicleIdsFilter: number[] | undefined =
+        options?.vehicleId ? [options.vehicleId] : undefined;
+
+      if (!targetVehicleIdsFilter && normalizedTargetPlate && options?.organizationId) {
+        const orgVehicles = await prisma.vehicle.findMany({
+          where: { organizationId: options.organizationId },
+          select: { id: true, licensePlate: true },
+        });
+        const matchedIds = orgVehicles
+          .filter((v) => {
+            const vp = normalizePlate(v.licensePlate);
+            return (
+              vp === normalizedTargetPlate ||
+              vp.includes(normalizedTargetPlate) ||
+              normalizedTargetPlate.includes(vp)
+            );
+          })
+          .map((v) => v.id);
+        if (matchedIds.length > 0) {
+          targetVehicleIdsFilter = matchedIds;
+        }
+      }
+
       const rows = await prisma.aiEvidenceImage.findMany({
         where: {
           ...(options?.organizationId ? { organizationId: options.organizationId } : {}),
-          ...(options?.vehicleId ? { vehicleId: options.vehicleId } : {}),
+          ...(targetVehicleIdsFilter && targetVehicleIdsFilter.length === 1
+            ? { vehicleId: targetVehicleIdsFilter[0] }
+            : targetVehicleIdsFilter && targetVehicleIdsFilter.length > 1
+              ? { vehicleId: { in: targetVehicleIdsFilter } }
+              : {}),
         },
         select: {
           id: true,

@@ -56,7 +56,10 @@ import {
   CheckSquare,
   Users,
   UserPlus,
-  Search
+  Search,
+  Edit3,
+  Phone,
+  Mail
 } from 'lucide-react';
 
 type SettingsTab = 'GENERAL' | 'ACCOUNTS' | 'DEVICES' | 'LOGS';
@@ -73,6 +76,7 @@ interface AccountItem {
   username: string;
   fullName: string;
   email: string;
+  phone?: string;
   role: 'TENANT_ADMIN' | 'TENANT_MANAGER' | 'TENANT_STAFF' | string;
   status: 'ACTIVE' | 'LOCKED';
   password?: string;
@@ -302,6 +306,7 @@ export default function Settings() {
   const [tenantId] = useState(() => localStorage.getItem('tenantId') || 'COMPANY_A');
   const currentUserEmail = localStorage.getItem('username') || 'admin@drivelinker.vn';
   const isAdminImpersonating = isActiveImpersonationSession(userRole);
+  const isCurrentActorAdmin = isAdminImpersonating || isStrictAdminRole(userRole);
   const isCurrentActorManager = !isAdminImpersonating && isTenantManagerRole(userRole);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('GENERAL');
@@ -340,6 +345,17 @@ export default function Settings() {
     role: 'TENANT_STAFF'
   });
   const [accountFormError, setAccountFormError] = useState('');
+  const [editingAccount, setEditingAccount] = useState<AccountItem | null>(null);
+  const [editAccountForm, setEditAccountForm] = useState({
+    fullName: '',
+    email: '',
+    phone: '',
+    role: 'TENANT_STAFF',
+    newPassword: '',
+  });
+  const [showEditPassword, setShowEditPassword] = useState(false);
+  const [editAccountError, setEditAccountError] = useState('');
+  const [isSavingEditAccount, setIsSavingEditAccount] = useState(false);
 
   // --- State: Nhật ký thao tác ---
   const [activityLogs, setActivityLogs] = useState<AuditLogItem[]>([]);
@@ -384,6 +400,7 @@ export default function Settings() {
               username: String(u.username ?? ''),
               fullName: String(u.fullName ?? ''),
               email: String(u.email || ''),
+              phone: String(u.phone || ''),
               role:
                 roleStr === 'ADMIN' || roleStr === 'TENANT_ADMIN'
                   ? 'TENANT_ADMIN'
@@ -891,6 +908,139 @@ export default function Settings() {
       nextStatus === 'LOCKED'
         ? `Đã khóa tài khoản ${account.username}.`
         : `Đã mở khóa tài khoản ${account.username}.`
+    );
+  };
+
+  const handleOpenEditAccountModal = (account: AccountItem) => {
+    if (!isCurrentActorAdmin || isStrictAdminRole(account.role)) return;
+    setEditingAccount(account);
+    setEditAccountForm({
+      fullName: account.fullName || '',
+      email: account.email || '',
+      phone: (account.phone || '').replace(/\D/g, '').slice(0, 10),
+      role: isTenantManagerRole(account.role) ? 'TENANT_MANAGER' : 'TENANT_STAFF',
+      newPassword: '',
+    });
+    setShowEditPassword(false);
+    setEditAccountError('');
+  };
+
+  const handleSaveEditAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingAccount || !isCurrentActorAdmin) return;
+    setEditAccountError('');
+
+    const cleanName = editAccountForm.fullName.trim();
+    const cleanEmail = editAccountForm.email.trim().toLowerCase();
+    const cleanPhone = editAccountForm.phone.replace(/\D/g, '').trim();
+    const cleanNewPassword = editAccountForm.newPassword;
+
+    if (cleanName.length < 2) {
+      setEditAccountError(
+        language === 'vi'
+          ? 'Họ và tên phải có ít nhất 2 ký tự.'
+          : 'Full name must be at least 2 characters.'
+      );
+      return;
+    }
+
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setEditAccountError(
+        language === 'vi' ? 'Địa chỉ email không hợp lệ.' : 'Invalid email address.'
+      );
+      return;
+    }
+
+    if (cleanPhone && !/^0\d{9}$/.test(cleanPhone)) {
+      setEditAccountError(
+        language === 'vi'
+          ? 'Số điện thoại phải gồm 10 chữ số và bắt đầu bằng số 0.'
+          : 'Phone number must be 10 digits starting with 0.'
+      );
+      return;
+    }
+
+    if (cleanNewPassword && cleanNewPassword.length < 6) {
+      setEditAccountError(
+        language === 'vi'
+          ? 'Mật khẩu mới phải có ít nhất 6 ký tự.'
+          : 'New password must be at least 6 characters.'
+      );
+      return;
+    }
+
+    const mappedBackendRole = isTenantManagerRole(editAccountForm.role) ? 'MANAGER' : 'STAFF';
+    setIsSavingEditAccount(true);
+
+    if (hasRealTenantToken() && /^\d+$/.test(String(editingAccount.id))) {
+      try {
+        await axiosClient.put(`/tenant/users/${editingAccount.id}`, {
+          fullName: cleanName,
+          email: cleanEmail || null,
+          phone: cleanPhone || null,
+          role: mappedBackendRole,
+          ...(cleanNewPassword ? { newPassword: cleanNewPassword } : {}),
+        });
+        setEditingAccount(null);
+        await loadData();
+        showToast(
+          'success',
+          language === 'vi'
+            ? `Đã cập nhật thông tin tài khoản ${editingAccount.username}.`
+            : `Updated account ${editingAccount.username} successfully.`
+        );
+        setIsSavingEditAccount(false);
+        return;
+      } catch (err: unknown) {
+        setEditAccountError(
+          getErrorMessage(err, 'Không thể cập nhật thông tin tài khoản trên máy chủ.')
+        );
+        setIsSavingEditAccount(false);
+        return;
+      }
+    }
+
+    // Fallback cục bộ khi chạy chế độ demo offline
+    const allAccounts = safeParse<AccountItem[]>('sys_accounts', []);
+    const updatedAll = allAccounts.map((a) =>
+      a.id === editingAccount.id
+        ? {
+            ...a,
+            fullName: cleanName,
+            email: cleanEmail,
+            phone: cleanPhone,
+            role: editAccountForm.role,
+            ...(cleanNewPassword
+              ? {
+                  password: cleanNewPassword,
+                  passwordHash: btoa(unescape(encodeURIComponent(cleanNewPassword))),
+                }
+              : {}),
+          }
+        : a
+    );
+    localStorage.setItem('sys_accounts', JSON.stringify(updatedAll));
+    setAccountList((prev) =>
+      prev.map((a) =>
+        a.id === editingAccount.id
+          ? {
+              ...a,
+              fullName: cleanName,
+              email: cleanEmail,
+              phone: cleanPhone,
+              role: editAccountForm.role,
+            }
+          : a
+      )
+    );
+    logActivity('Cập nhật chi tiết tài khoản', `${editingAccount.username} (${cleanName})`);
+    setEditingAccount(null);
+    setIsSavingEditAccount(false);
+    showToast(
+      'success',
+      language === 'vi'
+        ? `Đã cập nhật thông tin tài khoản ${editingAccount.username}.`
+        : `Updated account ${editingAccount.username} successfully.`
     );
   };
 
@@ -1426,53 +1576,72 @@ export default function Settings() {
                           {acc.createdAt || '---'}
                         </td>
                         <td className="p-4 text-right">
-                          {isCurrentActorManager && isStrictAdminRole(acc.role) ? (
-                            <span
-                              className="inline-flex items-center px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed"
-                              title={
-                                language === 'vi'
-                                  ? 'Tài khoản Manage không có quyền khóa tài khoản Admin'
-                                  : 'Manage accounts cannot lock Admin accounts'
-                              }
-                            >
-                              {language === 'vi' ? 'Không thể khóa' : 'Protected'}
-                            </span>
-                          ) : acc.username.toLowerCase() === currentUserEmail.toLowerCase() ? (
-                            <span className="inline-flex items-center px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-50 text-slate-400 border border-slate-200">
-                              {language === 'vi' ? 'Tài khoản hiện tại' : 'Current account'}
-                            </span>
-                          ) : confirmAccountId === acc.id ? (
-                            <div className="inline-flex items-center gap-1.5">
+                          <div className="inline-flex items-center justify-end gap-2">
+                            {/* CHỈ Admin doanh nghiệp mới có quyền xem chi tiết & sửa thông tin Staff / Manager */}
+                            {isCurrentActorAdmin && !isStrictAdminRole(acc.role) && (
                               <button
                                 type="button"
-                                onClick={() => handleToggleAccountStatus(acc)}
-                                className="px-2.5 py-1 text-xs font-bold rounded bg-slate-900 text-white cursor-pointer"
+                                onClick={() => handleOpenEditAccountModal(acc)}
+                                className="px-3 py-1.5 text-xs font-bold rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 border border-sky-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                                title={
+                                  language === 'vi'
+                                    ? 'Xem chi tiết & chỉnh sửa tài khoản nhân sự'
+                                    : 'View details & edit staff/manager account'
+                                }
                               >
-                                {language === 'vi' ? 'Xác nhận' : 'Confirm'}
+                                <Edit3 className="w-3.5 h-3.5" />
+                                <span>{language === 'vi' ? 'Chi tiết' : 'Details'}</span>
                               </button>
+                            )}
+
+                            {isCurrentActorManager && isStrictAdminRole(acc.role) ? (
+                              <span
+                                className="inline-flex items-center px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed"
+                                title={
+                                  language === 'vi'
+                                    ? 'Tài khoản Manage không có quyền khóa tài khoản Admin'
+                                    : 'Manage accounts cannot lock Admin accounts'
+                                }
+                              >
+                                {language === 'vi' ? 'Không thể khóa' : 'Protected'}
+                              </span>
+                            ) : acc.username.toLowerCase() === currentUserEmail.toLowerCase() ? (
+                              <span className="inline-flex items-center px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-50 text-slate-400 border border-slate-200">
+                                {language === 'vi' ? 'Tài khoản hiện tại' : 'Current account'}
+                              </span>
+                            ) : confirmAccountId === acc.id ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleAccountStatus(acc)}
+                                  className="px-2.5 py-1 text-xs font-bold rounded bg-slate-900 text-white cursor-pointer"
+                                >
+                                  {language === 'vi' ? 'Xác nhận' : 'Confirm'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmAccountId(null)}
+                                  className="px-2 py-1 text-xs font-semibold rounded bg-slate-100 text-slate-600 cursor-pointer"
+                                >
+                                  {t('common.cancel')}
+                                </button>
+                              </div>
+                            ) : (
                               <button
                                 type="button"
-                                onClick={() => setConfirmAccountId(null)}
-                                className="px-2 py-1 text-xs font-semibold rounded bg-slate-100 text-slate-600 cursor-pointer"
+                                onClick={() => setConfirmAccountId(acc.id)}
+                                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+                                  acc.status === 'ACTIVE'
+                                    ? 'bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200'
+                                    : 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200'
+                                }`}
                               >
-                                {t('common.cancel')}
+                                {acc.status === 'ACTIVE'
+                                  ? t('settings.lockAccount')
+                                  : t('settings.unlockAccount')}
                               </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmAccountId(acc.id)}
-                              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
-                                acc.status === 'ACTIVE'
-                                  ? 'bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200'
-                                  : 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200'
-                              }`}
-                            >
-                              {acc.status === 'ACTIVE'
-                                ? t('settings.lockAccount')
-                                : t('settings.unlockAccount')}
-                            </button>
-                          )}
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -1930,6 +2099,208 @@ export default function Settings() {
                 </>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL: CHI TIẾT & CHỈNH SỬA TÀI KHOẢN (CHỈ ADMIN) ================= */}
+      {editingAccount && isCurrentActorAdmin && (
+        <div
+          className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => !isSavingEditAccount && setEditingAccount(null)}
+        >
+          <div
+            className="bg-white rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl border border-slate-200/80 animate-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50/80">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-sky-100 text-sky-600 flex items-center justify-center shrink-0">
+                  <Edit3 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="font-bold text-slate-900 text-base leading-tight">
+                    {language === 'vi'
+                      ? 'Chi tiết & Chỉnh sửa Tài khoản'
+                      : 'Account Details & Edit'}
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5 font-mono">
+                    @{editingAccount.username} • {language === 'vi' ? 'Tạo ngày' : 'Created'}: {editingAccount.createdAt || '---'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingEditAccount}
+                onClick={() => setEditingAccount(null)}
+                className="text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 p-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditAccount} className="p-6 space-y-4">
+              {editAccountError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{editAccountError}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    {language === 'vi' ? 'Tên đăng nhập' : 'Username'}
+                  </span>
+                  <span className="font-mono font-bold text-slate-800 mt-0.5 block">
+                    {editingAccount.username}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    {language === 'vi' ? 'Trạng thái' : 'Status'}
+                  </span>
+                  <span
+                    className={`inline-block mt-0.5 px-2 py-0.5 rounded-md font-bold text-[11px] ${
+                      editingAccount.status === 'ACTIVE'
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-rose-50 text-rose-700 border border-rose-200'
+                    }`}
+                  >
+                    {editingAccount.status === 'ACTIVE'
+                      ? t('settings.activeStatus')
+                      : t('settings.lockedStatus')}
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  {t('settings.formFullNameRequired')} <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={editAccountForm.fullName}
+                  onChange={(e) =>
+                    setEditAccountForm((prev) => ({ ...prev, fullName: e.target.value }))
+                  }
+                  placeholder={t('settings.formFullNamePlaceholder')}
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 outline-none focus:border-sky-500 focus:bg-white font-medium"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    Email
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="email"
+                      value={editAccountForm.email}
+                      onChange={(e) =>
+                        setEditAccountForm((prev) => ({ ...prev, email: e.target.value }))
+                      }
+                      placeholder="VD: staff@company.vn"
+                      className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 outline-none focus:border-sky-500 focus:bg-white font-medium"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    {language === 'vi' ? 'Số điện thoại' : 'Phone Number'}
+                  </label>
+                  <div className="relative">
+                    <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={10}
+                      value={editAccountForm.phone}
+                      onChange={(e) =>
+                        setEditAccountForm((prev) => ({
+                          ...prev,
+                          phone: e.target.value.replace(/\D/g, '').slice(0, 10),
+                        }))
+                      }
+                      placeholder="09xxxxxxxx"
+                      className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 font-mono outline-none focus:border-sky-500 focus:bg-white font-medium"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    {t('settings.formRoleRequired')}
+                  </label>
+                  <select
+                    value={editAccountForm.role}
+                    onChange={(e) =>
+                      setEditAccountForm((prev) => ({ ...prev, role: e.target.value }))
+                    }
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 outline-none focus:border-sky-500 focus:bg-white font-medium cursor-pointer"
+                  >
+                    <option value="TENANT_STAFF">{t('settings.roleStaff')}</option>
+                    <option value="TENANT_MANAGER">{t('settings.roleManager')}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    {language === 'vi' ? 'Đổi mật khẩu (tùy chọn)' : 'New Password (optional)'}
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showEditPassword ? 'text' : 'password'}
+                      value={editAccountForm.newPassword}
+                      onChange={(e) =>
+                        setEditAccountForm((prev) => ({ ...prev, newPassword: e.target.value }))
+                      }
+                      placeholder={
+                        language === 'vi' ? 'Để trống nếu giữ nguyên' : 'Leave blank to keep'
+                      }
+                      className="w-full pl-3.5 pr-9 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 outline-none focus:border-sky-500 focus:bg-white font-medium"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowEditPassword((prev) => !prev)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+                    >
+                      {showEditPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={isSavingEditAccount}
+                  onClick={() => setEditingAccount(null)}
+                  className="px-4 py-2.5 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {t('common.cancel')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingEditAccount}
+                  className="px-5 py-2.5 text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 rounded-xl shadow-sm flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>
+                    {isSavingEditAccount
+                      ? language === 'vi'
+                        ? 'Đang lưu...'
+                        : 'Saving...'
+                      : language === 'vi'
+                        ? 'Lưu thay đổi'
+                        : 'Save Changes'}
+                  </span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

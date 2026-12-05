@@ -42,6 +42,7 @@ import type { AdminAuditLog } from './adminAudit';
 import { getAdminAccounts } from './adminAccounts';
 import type { AdminRole } from './adminAccounts';
 import AdminBillingManagement from './AdminBillingManagement';
+import LogoutConfirmModal from '../../components/LogoutConfirmModal';
 import {
   syncUnifiedPlatformData,
   commitUnifiedPlatformData,
@@ -371,6 +372,8 @@ export default function AdminTenantList() {
     adminUsername: '',
     adminPassword: ''
   });
+
+  const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
 
   const adminName = sessionStorage.getItem('sys_core_admin_name') || 'Nguyễn Nhật Long';
   const adminUsername = sessionStorage.getItem('sys_core_username') || '';
@@ -703,6 +706,11 @@ export default function AdminTenantList() {
   };
 
   const handleLogout = () => {
+    setIsLogoutModalOpen(true);
+  };
+
+  const handleConfirmLogout = () => {
+    setIsLogoutModalOpen(false);
     logAction(
       adminLang === 'en' ? 'LOGOUT' : 'ĐĂNG XUẤT',
       adminLang === 'en' ? 'Signed out of admin session' : 'Kết thúc phiên làm việc'
@@ -3297,6 +3305,14 @@ export default function AdminTenantList() {
           </div>
         </div>
       )}
+      <LogoutConfirmModal
+        isOpen={isLogoutModalOpen}
+        language={adminLang}
+        accountLabel={adminName}
+        roleLabel={roleBadgeText}
+        onCancel={() => setIsLogoutModalOpen(false)}
+        onConfirm={handleConfirmLogout}
+      />
     </div>
   );
 }

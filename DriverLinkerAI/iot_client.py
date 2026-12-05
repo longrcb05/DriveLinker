@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
@@ -27,6 +27,68 @@ _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_SPOOL_FILE = os.path.join(_BASE_DIR, ".iot_spool.jsonl")
 MAX_SPOOL_ITEMS = 500
 RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
+# Thứ tự ưu tiên khi 2 bản ghi trùng chính xác cùng 1 mili-giây: Alert trước -> Evidence -> Telemetry -> AI heartbeat
+ENDPOINT_SYNC_ORDER = {
+    "/api/iot/alerts": 0,
+    "/api/iot/evidence": 1,
+    "/api/iot/telemetry": 2,
+    "/api/iot/ai-results": 3,
+}
+
+
+def _iso_to_epoch_ms(iso_str: Optional[str]) -> Optional[int]:
+    if not iso_str or not isinstance(iso_str, str):
+        return None
+    try:
+        normalized = iso_str.strip()
+        if normalized.endswith("Z"):
+            normalized = normalized[:-1] + "+00:00"
+        dt = datetime.fromisoformat(normalized)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return int(dt.timestamp() * 1000)
+    except Exception:
+        return None
+
+
+def _extract_client_timestamp_ms(item: Dict[str, Any]) -> int:
+    raw_ms = item.get("clientTimestampMs")
+    if isinstance(raw_ms, (int, float)) and raw_ms > 0:
+        return int(raw_ms)
+    payload = item.get("payload")
+    if isinstance(payload, dict):
+        for key in ("occurredAt", "recordedAt"):
+            parsed = _iso_to_epoch_ms(payload.get(key))
+            if parsed is not None:
+                return parsed
+    return 0
+
+
+def _spool_item_identity(item: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    endpoint = str(item.get("endpoint") or "")
+    payload = item.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    event_id = payload.get("eventId")
+    if event_id:
+        return (endpoint, str(event_id))
+    alert_eid = payload.get("alertEventId")
+    file_name = payload.get("fileName")
+    if alert_eid or file_name:
+        return (endpoint, f"{alert_eid or ''}:{file_name or ''}")
+    return None
+
+
+def _sort_spool_items(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Sắp xếp tăng dần tuyệt đối theo dấu thời gian phía client (clientTimestampMs) -> loại endpoint -> thứ tự seq."""
+    return sorted(
+        items,
+        key=lambda it: (
+            _extract_client_timestamp_ms(it),
+            ENDPOINT_SYNC_ORDER.get(str(it.get("endpoint") or ""), 99),
+            int(it.get("seq", 0)),
+        ),
+    )
 
 
 def load_ai_env(env_path: Optional[str] = None) -> str:
@@ -56,10 +118,13 @@ def load_ai_env(env_path: Optional[str] = None) -> str:
 class IoTClient:
     """
     Client bất đồng bộ (non-blocking) tin cậy đẩy kết quả AI, cảnh báo, ảnh bằng chứng và GPS telemetry
-    từ Edge AI về backend-next với:
+    từ Edge AI về backend-next với cơ chế Offline-First (AI_07):
     - Bounded priority/normal Queue chống tràn RAM + task_done() an toàn
     - Exponential backoff retry cho lỗi mạng / HTTP 5xx / 429; không lặp vô hạn với 4xx
-    - Disk spool (.iot_spool.jsonl) lưu sự kiện chưa gửi thành công & tự replay khi khởi động lại
+    - Disk spool (.iot_spool.jsonl) lưu cục bộ sự kiện khi mất mạng kèm chính xác dấu thời gian phía client
+      (`occurredAt` + `clientTimestampMs`)
+    - Tự động phát hiện kết nối mạng phục hồi khi đang chạy (không cần khởi động lại tiến trình) và đồng bộ
+      tuần tự từng sự kiện theo ĐÚNG thứ tự thời gian client tăng dần (t1 -> t2 -> t3)
     - Shutdown policy lưu toàn bộ tác vụ tồn đọng ra đĩa trước khi dừng
     """
 
@@ -72,6 +137,8 @@ class IoTClient:
         spool_path: Optional[str] = None,
         max_retries: int = 3,
         retry_base_delay: float = 0.5,
+        spool_retry_interval: float = 2.0,
+        request_timeout: float = 6.0,
     ) -> None:
         load_ai_env()
 
@@ -100,6 +167,8 @@ class IoTClient:
         self.spool_path = spool_path or DEFAULT_SPOOL_FILE
         self.max_retries = max(1, int(max_retries))
         self.retry_base_delay = max(0.05, float(retry_base_delay))
+        self.spool_retry_interval = max(0.2, float(spool_retry_interval))
+        self.request_timeout = max(0.5, float(request_timeout))
 
         missing = [
             name
@@ -122,8 +191,14 @@ class IoTClient:
         # Hàng đợi ưu tiên riêng cho ảnh bằng chứng & cảnh báo để không bao giờ bị nghẽn sau nhịp tim ai-results
         self._priority_queue: queue.Queue[Dict[str, Any]] = queue.Queue(maxsize=resolved_maxsize)
         self._stop_event = threading.Event()
+        self._spool_wake_event = threading.Event()
         self._state_lock = threading.Lock()
         self._spool_lock = threading.Lock()
+        self._spool_flush_lock = threading.Lock()
+        self._seq_lock = threading.Lock()
+        self._seq_counter = 0
+        self._offline_mode = False
+        self._spool_count = 0
 
         base_headers = {
             "Content-Type": "application/json",
@@ -134,68 +209,246 @@ class IoTClient:
         self._session.headers.update(base_headers)
         self._priority_session = requests.Session()
         self._priority_session.headers.update(base_headers)
+        self._spool_session = requests.Session()
+        self._spool_session.headers.update(base_headers)
         self._worker: Optional[threading.Thread] = None
         self._priority_worker: Optional[threading.Thread] = None
+        self._spool_worker: Optional[threading.Thread] = None
+
+        # Khởi tạo số lượng bản ghi ngoại tuyến đang lưu sẵn trên đĩa (nếu có từ phiên trước)
+        with self._spool_lock:
+            self._spool_count = len(self._load_spool_items_unlocked())
+            if self._spool_count > 0:
+                self._offline_mode = True
+
+    def _next_seq(self) -> int:
+        with self._seq_lock:
+            self._seq_counter += 1
+            return self._seq_counter
+
+    def get_offline_spool_count(self) -> int:
+        with self._spool_lock:
+            return self._spool_count
+
+    def is_offline(self) -> bool:
+        with self._state_lock:
+            return self._offline_mode or self._spool_count > 0
+
+    def _set_offline(self, offline: bool) -> None:
+        with self._state_lock:
+            self._offline_mode = offline
 
     # ==========================================================
-    # Disk Spool (AI-H3): Lưu & nạp lại sự kiện khi mất mạng/shutdown
+    # Disk Spool (AI-H3 & AI_07): Lưu cục bộ & đồng bộ tuần tự theo client timestamp
     # ==========================================================
+
+    def _load_spool_items_unlocked(self) -> List[Dict[str, Any]]:
+        if not os.path.isfile(self.spool_path):
+            return []
+        loaded: List[Dict[str, Any]] = []
+        try:
+            with open(self.spool_path, "r", encoding="utf-8") as f:
+                for raw_line in f:
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    try:
+                        parsed = json.loads(line)
+                        if isinstance(parsed, dict) and "endpoint" in parsed and "payload" in parsed:
+                            if "clientTimestampMs" not in parsed:
+                                parsed["clientTimestampMs"] = _extract_client_timestamp_ms(parsed)
+                            loaded.append(parsed)
+                    except Exception:
+                        continue
+        except OSError as exc:
+            logger.warning("[IoTClient] Không thể đọc spool %s: %s", self.spool_path, exc)
+        return _sort_spool_items(loaded)
+
+    def _write_spool_items_unlocked(self, items: List[Dict[str, Any]]) -> None:
+        # Khử trùng lặp theo (endpoint, eventId) & luôn sắp xếp tăng dần theo clientTimestampMs
+        deduped: List[Dict[str, Any]] = []
+        seen_ids = set()
+        for it in _sort_spool_items(items):
+            ident = _spool_item_identity(it)
+            if ident is not None:
+                if ident in seen_ids:
+                    continue
+                seen_ids.add(ident)
+            deduped.append(it)
+
+        if len(deduped) > MAX_SPOOL_ITEMS:
+            deduped = deduped[-MAX_SPOOL_ITEMS:]
+
+        self._spool_count = len(deduped)
+        if not deduped:
+            try:
+                if os.path.isfile(self.spool_path):
+                    os.remove(self.spool_path)
+            except OSError as exc:
+                logger.warning("[IoTClient] Không thể xóa spool rỗng %s: %s", self.spool_path, exc)
+            return
+
+        try:
+            os.makedirs(os.path.dirname(self.spool_path) or _BASE_DIR, exist_ok=True)
+            tmp_path = f"{self.spool_path}.tmp"
+            serialized = []
+            for it in deduped:
+                try:
+                    serialized.append(json.dumps(it, ensure_ascii=False))
+                except TypeError:
+                    continue
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                f.write("\n".join(serialized) + ("\n" if serialized else ""))
+            os.replace(tmp_path, self.spool_path)
+            self._spool_count = len(serialized)
+        except OSError as exc:
+            logger.warning("[IoTClient] Không thể ghi spool %s: %s", self.spool_path, exc)
 
     def _persist_to_spool(self, items: List[Dict[str, Any]]) -> None:
         if not items:
             return
-        with self._spool_lock:
-            existing: List[str] = []
-            if os.path.isfile(self.spool_path):
-                try:
-                    with open(self.spool_path, "r", encoding="utf-8") as f:
-                        existing = [line.strip() for line in f if line.strip()]
-                except OSError as exc:
-                    logger.warning("[IoTClient] Không thể đọc spool %s: %s", self.spool_path, exc)
-
-            for item in items:
-                try:
-                    existing.append(json.dumps(item, ensure_ascii=False))
-                except TypeError:
-                    continue
-
-            if len(existing) > MAX_SPOOL_ITEMS:
-                existing = existing[-MAX_SPOOL_ITEMS:]
-
-            try:
-                os.makedirs(os.path.dirname(self.spool_path) or _BASE_DIR, exist_ok=True)
-                tmp_path = f"{self.spool_path}.tmp"
-                with open(tmp_path, "w", encoding="utf-8") as f:
-                    f.write("\n".join(existing) + ("\n" if existing else ""))
-                os.replace(tmp_path, self.spool_path)
-            except OSError as exc:
-                logger.warning("[IoTClient] Không thể ghi spool %s: %s", self.spool_path, exc)
-
-    def _replay_spool(self) -> int:
-        with self._spool_lock:
-            if not os.path.isfile(self.spool_path):
-                return 0
-            try:
-                with open(self.spool_path, "r", encoding="utf-8") as f:
-                    lines = [line.strip() for line in f if line.strip()]
-                os.remove(self.spool_path)
-            except OSError as exc:
-                logger.warning("[IoTClient] Lỗi nạp lại spool %s: %s", self.spool_path, exc)
-                return 0
-
-        replayed = 0
-        for raw in lines:
-            try:
-                item = json.loads(raw)
-                if isinstance(item, dict) and "endpoint" in item and "payload" in item:
-                    is_prio = bool(item.get("priority", item["endpoint"] != "/api/iot/ai-results"))
-                    self._enqueue(item["endpoint"], item["payload"], priority=is_prio)
-                    replayed += 1
-            except Exception:
+        normalized: List[Dict[str, Any]] = []
+        for item in items:
+            if not isinstance(item, dict) or "endpoint" not in item or "payload" not in item:
                 continue
-        if replayed > 0:
-            logger.info("[IoTClient] Đã nạp lại %d sự kiện tồn đọng từ disk spool.", replayed)
-        return replayed
+            copy_item = dict(item)
+            if "clientTimestampMs" not in copy_item or not copy_item["clientTimestampMs"]:
+                copy_item["clientTimestampMs"] = _extract_client_timestamp_ms(copy_item) or int(time.time() * 1000)
+            if "seq" not in copy_item:
+                copy_item["seq"] = self._next_seq()
+            normalized.append(copy_item)
+
+        if not normalized:
+            return
+
+        with self._spool_lock:
+            existing = self._load_spool_items_unlocked()
+            existing.extend(normalized)
+            self._write_spool_items_unlocked(existing)
+
+        self._spool_wake_event.set()
+
+    def _send_once(self, session: requests.Session, item: Dict[str, Any]) -> str:
+        """
+        Gửi đúng 1 lần và phân loại kết quả:
+        - 'ok': HTTP 2xx thành công
+        - 'drop': HTTP 4xx vĩnh viễn (400/401/403/404) -> không retry để tránh tắc hàng đợi
+        - 'retryable': Lỗi kết nối / timeout / HTTP 408, 429, 5xx -> giữ trong spool để đồng bộ lại khi có mạng
+        """
+        url = f"{self.backend_url}{item['endpoint']}"
+        try:
+            resp = session.post(url, json=item["payload"], timeout=self.request_timeout)
+            if 200 <= resp.status_code < 300:
+                return "ok"
+            if resp.status_code in RETRYABLE_STATUS_CODES:
+                logger.warning(
+                    "IoT POST %s tạm lỗi (%s): %s",
+                    url,
+                    resp.status_code,
+                    resp.text[:160],
+                )
+                return "retryable"
+            logger.error(
+                "IoT POST %s bị từ chối (%s, không retry): %s",
+                url,
+                resp.status_code,
+                resp.text[:200],
+            )
+            return "drop"
+        except requests.RequestException as exc:
+            logger.warning("IoT POST %s lỗi kết nối: %s", url, exc)
+            return "retryable"
+        except Exception as exc:
+            logger.warning("IoT POST %s lỗi không mong muốn: %s", url, exc)
+            return "retryable"
+
+    def flush_spool_chronologically(self, session: Optional[requests.Session] = None) -> int:
+        """
+        Đồng bộ tuần tự (single-flight) toàn bộ sự kiện ngoại tuyến trong .iot_spool.jsonl
+        theo ĐÚNG thứ tự dấu thời gian phía client tăng dần (`clientTimestampMs` / `occurredAt`).
+
+        - Nếu sự kiện thứ k lỗi kết nối: dừng ngay lập tức, giữ nguyên sự kiện thứ k và các sự kiện sau nó
+          trong disk spool để bảo toàn thứ tự thời gian tuyệt đối khi mạng phục hồi.
+        - Không làm mất các sự kiện mới phát sinh trong lúc đang flush (merge nguyên tử lại vào spool).
+        """
+        if not self.is_configured:
+            return 0
+
+        if not self._spool_flush_lock.acquire(blocking=False):
+            return 0
+
+        synced = 0
+        active_session = session or self._spool_session
+        try:
+            while not self._stop_event.is_set():
+                with self._spool_lock:
+                    batch = self._load_spool_items_unlocked()
+                    if not batch:
+                        self._spool_count = 0
+                        self._set_offline(False)
+                        return synced
+                    # Xóa tạm tệp spool trước khi duyệt batch; bất kỳ sự kiện mới nào phát sinh
+                    # trong lúc đang gửi sẽ được ghi nối vào tệp spool mới và sẽ được merge lại sau vòng lặp
+                    self._write_spool_items_unlocked([])
+
+                remaining: List[Dict[str, Any]] = []
+                stopped_on_network = False
+
+                for idx, item in enumerate(batch):
+                    if self._stop_event.is_set():
+                        remaining = batch[idx:]
+                        stopped_on_network = True
+                        break
+
+                    outcome = self._send_once(active_session, item)
+                    if outcome == "ok":
+                        synced += 1
+                    elif outcome == "drop":
+                        continue
+                    else:
+                        # Mạng vẫn chưa thông -> dừng ngay tại đây để KHÔNG BAO GIỜ đảo thứ tự sự kiện sau lên trước
+                        remaining = batch[idx:]
+                        stopped_on_network = True
+                        break
+
+                if remaining:
+                    with self._spool_lock:
+                        newly_added = self._load_spool_items_unlocked()
+                        self._write_spool_items_unlocked(remaining + newly_added)
+                    self._set_offline(True)
+                    break
+
+                # Kiểm tra xem có sự kiện mới phát sinh trong khi đang flush batch vừa rồi không
+                with self._spool_lock:
+                    more_pending = self._load_spool_items_unlocked()
+                    if not more_pending:
+                        self._spool_count = 0
+                        self._set_offline(False)
+                        break
+
+            if synced > 0:
+                logger.info(
+                    "[IoTClient] Đã đồng bộ thành công %d sự kiện ngoại tuyến theo đúng thứ tự thời gian client.",
+                    synced,
+                )
+            return synced
+        finally:
+            self._spool_flush_lock.release()
+
+    def _run_spool_reconnector(self) -> None:
+        """
+        Luồng nền tự động kiểm tra kết nối và đồng bộ spool theo thứ tự thời gian ngay khi mạng có lại
+        (không cần khởi động lại ứng dụng Edge AI).
+        """
+        while not self._stop_event.is_set():
+            if self.get_offline_spool_count() > 0:
+                self.flush_spool_chronologically(session=self._spool_session)
+            # Chờ hết chu kỳ hoặc thức dậy sớm khi có sự kiện mới hoặc khi dừng
+            self._spool_wake_event.clear()
+            if self.get_offline_spool_count() > 0:
+                self._stop_event.wait(timeout=self.spool_retry_interval)
+            else:
+                self._spool_wake_event.wait(timeout=self.spool_retry_interval)
 
     def _drain_queue_items(self, target_q: "queue.Queue[Dict[str, Any]]") -> List[Dict[str, Any]]:
         drained: List[Dict[str, Any]] = []
@@ -230,14 +483,24 @@ class IoTClient:
                     name="IoT-Worker-Priority",
                 )
                 self._priority_worker.start()
-        self._replay_spool()
+            if not (self._spool_worker and self._spool_worker.is_alive()):
+                self._spool_worker = threading.Thread(
+                    target=self._run_spool_reconnector,
+                    daemon=True,
+                    name="IoT-Spool-Reconnector",
+                )
+                self._spool_worker.start()
+
+        # Đánh thức luồng đồng bộ spool để đẩy ngay các sự kiện còn tồn từ phiên trước theo đúng thứ tự thời gian
+        if self.get_offline_spool_count() > 0:
+            self._spool_wake_event.set()
 
     def stop(self, flush_timeout: float = 2.0) -> None:
         """
-        Shutdown policy an toàn (AI-H3):
+        Shutdown policy an toàn (AI-H3 & AI_07):
         1. Chờ worker gửi nốt trong thời gian ngắn (flush_timeout).
-        2. Đặt cờ dừng và chờ worker kết thúc.
-        3. Lưu toàn bộ sự kiện quan trọng còn tồn đọng trong hàng đợi ra disk spool để không mất dữ liệu.
+        2. Đặt cờ dừng và chờ các luồng worker & reconnector kết thúc.
+        3. Lưu toàn bộ sự kiện quan trọng còn tồn đọng trong hàng đợi ra disk spool theo thứ tự thời gian.
         """
         deadline = time.monotonic() + max(0.0, flush_timeout)
         while time.monotonic() < deadline:
@@ -246,10 +509,13 @@ class IoTClient:
             time.sleep(0.05)
 
         self._stop_event.set()
+        self._spool_wake_event.set()
         if self._worker and self._worker.is_alive():
             self._worker.join(timeout=2.0)
         if self._priority_worker and self._priority_worker.is_alive():
             self._priority_worker.join(timeout=2.0)
+        if self._spool_worker and self._spool_worker.is_alive():
+            self._spool_worker.join(timeout=2.0)
 
         remaining_priority = self._drain_queue_items(self._priority_queue)
         remaining_normal = [
@@ -261,11 +527,32 @@ class IoTClient:
             self._persist_to_spool(unsent)
             logger.info("[IoTClient] Đã lưu %d sự kiện tồn đọng xuống disk spool khi dừng.", len(unsent))
 
-    def _enqueue(self, endpoint: str, payload: Dict[str, Any], priority: bool = False) -> bool:
+    def _enqueue(
+        self,
+        endpoint: str,
+        payload: Dict[str, Any],
+        priority: bool = False,
+        client_timestamp_ms: Optional[int] = None,
+    ) -> bool:
         if not self.is_configured:
             return False
+        resolved_ms = (
+            int(client_timestamp_ms)
+            if client_timestamp_ms is not None and client_timestamp_ms > 0
+            else (
+                _iso_to_epoch_ms(payload.get("occurredAt"))
+                or _iso_to_epoch_ms(payload.get("recordedAt"))
+                or int(time.time() * 1000)
+            )
+        )
         target_q = self._priority_queue if priority else self._queue
-        item = {"endpoint": endpoint, "payload": payload, "priority": priority}
+        item: Dict[str, Any] = {
+            "endpoint": endpoint,
+            "payload": payload,
+            "priority": priority,
+            "clientTimestampMs": resolved_ms,
+            "seq": self._next_seq(),
+        }
         try:
             target_q.put_nowait(item)
             return True
@@ -322,17 +609,23 @@ class IoTClient:
             return None
 
         eid = event_id or f"GPS-{uuid.uuid4().hex[:16]}"
+        ts_iso = recorded_at or datetime.now(timezone.utc).isoformat()
         payload: Dict[str, Any] = {
             "eventId": eid,
             "latitude": round(lat_f, 6),
             "longitude": round(lon_f, 6),
             "speed": round(spd_f, 1),
             "movementStatus": "MOVING",
-            "recordedAt": recorded_at or datetime.now(timezone.utc).isoformat(),
+            "recordedAt": ts_iso,
         }
         if self.vehicle_plate and self.vehicle_plate != "CHUA_GAN_XE":
             payload["vehiclePlate"] = self.vehicle_plate[:30]
-        self._enqueue("/api/iot/telemetry", payload, priority=False)
+        self._enqueue(
+            "/api/iot/telemetry",
+            payload,
+            priority=False,
+            client_timestamp_ms=_iso_to_epoch_ms(ts_iso),
+        )
         return eid
 
     def enqueue_ai_result(
@@ -346,15 +639,17 @@ class IoTClient:
         fps: Optional[float] = None,
         alert_level: Optional[str] = None,
         vehicle_plate: Optional[str] = None,
+        occurred_at: Optional[str] = None,
     ) -> str:
         eid = event_id or f"AI-{uuid.uuid4().hex[:16]}"
         clamped_score = max(0, min(100, int(drowsiness_score)))
+        ts_iso = occurred_at or datetime.now(timezone.utc).isoformat()
         payload: Dict[str, Any] = {
             "eventId": eid,
             "drowsinessScore": clamped_score,
             "eyeStatus": eye_status[:20],
             "headPoseStatus": head_pose_status[:50],
-            "occurredAt": datetime.now(timezone.utc).isoformat(),
+            "occurredAt": ts_iso,
         }
         resolved_plate = (vehicle_plate or self.vehicle_plate or "").strip()
         if resolved_plate and resolved_plate != "CHUA_GAN_XE":
@@ -385,7 +680,12 @@ class IoTClient:
             except Exception:
                 pass
 
-        self._enqueue("/api/iot/ai-results", payload)
+        self._enqueue(
+            "/api/iot/ai-results",
+            payload,
+            priority=False,
+            client_timestamp_ms=_iso_to_epoch_ms(ts_iso),
+        )
         return eid
 
     def enqueue_alert(
@@ -403,13 +703,15 @@ class IoTClient:
         longitude: Optional[float] = None,
         is_driving: Optional[bool] = None,
         movement_status: Optional[str] = None,
+        occurred_at: Optional[str] = None,
     ) -> str:
         eid = event_id or f"ALT-{uuid.uuid4().hex[:16]}"
+        ts_iso = occurred_at or datetime.now(timezone.utc).isoformat()
         payload: Dict[str, Any] = {
             "eventId": eid,
             "alertType": alert_type,
             "severityLevel": severity_level,
-            "occurredAt": datetime.now(timezone.utc).isoformat(),
+            "occurredAt": ts_iso,
         }
         if drowsiness_score is not None:
             payload["drowsinessScore"] = max(0, min(100, int(drowsiness_score)))
@@ -443,7 +745,12 @@ class IoTClient:
         if movement_status:
             payload["movementStatus"] = str(movement_status).upper()
 
-        self._enqueue("/api/iot/alerts", payload, priority=True)
+        self._enqueue(
+            "/api/iot/alerts",
+            payload,
+            priority=True,
+            client_timestamp_ms=_iso_to_epoch_ms(ts_iso),
+        )
         return eid
 
     def enqueue_evidence_bytes(
@@ -458,14 +765,17 @@ class IoTClient:
         mar: Optional[float] = None,
         duration: Optional[str] = None,
         vehicle_plate: Optional[str] = None,
+        occurred_at: Optional[str] = None,
     ) -> bool:
         if not image_bytes or len(image_bytes) > 3 * 1024 * 1024:
             return False
         encoded = base64.b64encode(image_bytes).decode("ascii")
+        ts_iso = occurred_at or datetime.now(timezone.utc).isoformat()
         payload: Dict[str, Any] = {
             "imageBase64": f"data:image/jpeg;base64,{encoded}",
             "fileName": os.path.basename(file_name),
             "deviceCode": self.device_code,
+            "occurredAt": ts_iso,
         }
         if alert_event_id:
             payload["alertEventId"] = alert_event_id
@@ -490,7 +800,12 @@ class IoTClient:
         resolved_plate = (vehicle_plate or self.vehicle_plate or "").strip()
         if resolved_plate and resolved_plate != "CHUA_GAN_XE":
             payload["vehiclePlate"] = resolved_plate[:30]
-        return self._enqueue("/api/iot/evidence", payload, priority=True)
+        return self._enqueue(
+            "/api/iot/evidence",
+            payload,
+            priority=True,
+            client_timestamp_ms=_iso_to_epoch_ms(ts_iso),
+        )
 
     def enqueue_evidence_file(
         self,
@@ -503,6 +818,7 @@ class IoTClient:
         mar: Optional[float] = None,
         duration: Optional[str] = None,
         vehicle_plate: Optional[str] = None,
+        occurred_at: Optional[str] = None,
     ) -> bool:
         if not os.path.isfile(image_path):
             return False
@@ -519,55 +835,44 @@ class IoTClient:
             mar=mar,
             duration=duration,
             vehicle_plate=vehicle_plate,
+            occurred_at=occurred_at,
         )
 
     def _send_with_retry(self, session: requests.Session, item: Dict[str, Any]) -> bool:
-        url = f"{self.backend_url}{item['endpoint']}"
         is_important = bool(item.get("priority")) or item["endpoint"] != "/api/iot/ai-results"
 
-        for attempt in range(self.max_retries):
-            try:
-                resp = session.post(url, json=item["payload"], timeout=6)
-                if 200 <= resp.status_code < 300:
-                    return True
+        # Bảo toàn thứ tự thời gian tuyệt đối (AI_07):
+        # Nếu đang có sự kiện cũ hơn nằm trong disk spool -> phải flush spool theo thứ tự thời gian TRƯỚC.
+        # Nếu mạng vẫn mất (spool chưa thể đẩy hết), ghi thẳng sự kiện mới này nối đuôi vào disk spool
+        # để không bao giờ sự kiện mới vượt mặt sự kiện cũ hơn.
+        if is_important and self.get_offline_spool_count() > 0:
+            self.flush_spool_chronologically(session=session)
+            if self.get_offline_spool_count() > 0:
+                self._persist_to_spool([item])
+                return False
 
-                if resp.status_code in RETRYABLE_STATUS_CODES:
-                    logger.warning(
-                        "IoT POST %s tạm lỗi (%s, lần %d/%d): %s",
-                        url,
-                        resp.status_code,
-                        attempt + 1,
-                        self.max_retries,
-                        resp.text[:160],
-                    )
-                else:
-                    # Lỗi 4xx cố định (400/401/403/404) -> không retry vô ích, log rõ ràng
-                    logger.error(
-                        "IoT POST %s bị từ chối (%s, không retry): %s",
-                        url,
-                        resp.status_code,
-                        resp.text[:200],
-                    )
-                    return False
-            except requests.RequestException as exc:
-                logger.warning(
-                    "IoT POST %s lỗi kết nối (lần %d/%d): %s",
-                    url,
-                    attempt + 1,
-                    self.max_retries,
-                    exc,
-                )
-            except Exception as exc:
-                logger.warning("IoT POST %s lỗi không mong muốn: %s", url, exc)
-                break
+        # Khi đang ở trạng thái mất mạng, bỏ qua nhịp tim ai-results không quan trọng để tránh nghẽn luồng
+        if not is_important and self.is_offline():
+            return False
+
+        for attempt in range(self.max_retries):
+            outcome = self._send_once(session, item)
+            if outcome == "ok":
+                self._set_offline(False)
+                if self.get_offline_spool_count() > 0:
+                    self._spool_wake_event.set()
+                return True
+            if outcome == "drop":
+                return False
 
             if attempt + 1 < self.max_retries:
                 backoff = self.retry_base_delay * (2 ** attempt)
                 if self._stop_event.wait(timeout=backoff):
                     break
 
-        # Sau khi hết số lần retry: lưu các sự kiện quan trọng xuống đĩa để gửi lại sau
+        # Sau khi hết số lần retry: chuyển sang chế độ offline & lưu sự kiện quan trọng xuống đĩa kèm client timestamp
         if is_important:
+            self._set_offline(True)
             self._persist_to_spool([item])
         return False
 

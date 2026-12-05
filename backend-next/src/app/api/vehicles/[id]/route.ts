@@ -5,6 +5,8 @@ import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import { invalidIdResponse, parsePositiveIntId } from '@/common/validation/InputValidator';
 import VehicleService from '@/vehicle/service/VehicleService';
 
+export const dynamic = 'force-dynamic';
+
 /**
  * GET /api/vehicles/[id]
  * Lấy chi tiết phương tiện.
@@ -20,7 +22,9 @@ export async function GET(
   try {
     const user = await RoleGuard.requireAuth(request);
     const vehicle = await VehicleService.getVehicleById(vehicleId, user.organizationId);
-    return ApiResponse.success(vehicle);
+    const res = ApiResponse.success(vehicle);
+    res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    return res;
   } catch (error: unknown) {
     return handleApiError(error, 'Lỗi tải chi tiết phương tiện.');
   }

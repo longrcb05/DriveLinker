@@ -7,7 +7,7 @@ import RentalContractService from '@/rental/service/RentalContractService';
 
 /**
  * POST /api/contracts/[id]/confirm
- * Xác nhận hợp đồng (chỉ ADMIN/MANAGER).
+ * Xác nhận hợp đồng (ADMIN/MANAGER/STAFF có quyền ghi).
  */
 export async function POST(
   request: NextRequest,
@@ -19,7 +19,7 @@ export async function POST(
 
   try {
     const user = await RoleGuard.requireAuth(request);
-    RoleGuard.requireTenantAdmin(user);
+    RoleGuard.requireWriteAccess(user);
 
     await RentalContractService.confirmContract(contractId, user.organizationId);
     return ApiResponse.success(null, 'Xác nhận hợp đồng thành công.');

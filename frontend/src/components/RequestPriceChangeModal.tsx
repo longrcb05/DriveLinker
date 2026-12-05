@@ -61,7 +61,7 @@ export default function RequestPriceChangeModal({ contractId, onClose, onSubmit 
                         <input
                             type="number"
                             min={1000}
-                            step={10000}
+                            step={1}
                             value={proposedPrice}
                             onChange={(e) => setProposedPrice(e.target.value)}
                             placeholder={language === 'vi' ? 'Ví dụ: 1500000' : 'e.g. 1500000'}

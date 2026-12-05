@@ -8,10 +8,17 @@ export interface ApiErrorShape {
   code?: string;
   response?: {
     status?: number;
+    headers?: Record<string, string | undefined>;
     data?: {
       message?: string;
       error?: string;
       code?: string;
+      data?: {
+        locked?: boolean;
+        retryAfterSeconds?: number;
+        lockedUntil?: string | null;
+        remainingAttempts?: number;
+      } | null;
     };
   };
 }

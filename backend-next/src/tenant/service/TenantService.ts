@@ -450,6 +450,158 @@ export class TenantService {
       status: updated.status,
     };
   }
+
+  /**
+   * Xem chi tiết và chỉnh sửa hồ sơ tài khoản Staff / Manager (CHỈ ADMIN doanh nghiệp hoặc Core Admin Impersonate).
+   * Manager tuyệt đối không được phép gọi thao tác này.
+   */
+  static async updateUserProfile(
+    organizationId: number,
+    actorUserId: number,
+    targetUserId: number,
+    data: {
+      fullName?: string;
+      email?: string | null;
+      phone?: string | null;
+      role?: string;
+      status?: string;
+      newPassword?: string;
+    },
+    actorRole?: string,
+    isImpersonating = false,
+    coreAdminId?: number
+  ) {
+    const normalizedActorRole = String(actorRole || '').toUpperCase();
+    const isStrictAdmin =
+      isImpersonating ||
+      normalizedActorRole === 'ADMIN' ||
+      normalizedActorRole === 'TENANT_ADMIN';
+
+    if (!isStrictAdmin) {
+      throw new Error('Chỉ tài khoản Admin của doanh nghiệp mới có quyền chỉnh sửa chi tiết tài khoản nhân sự.');
+    }
+
+    if (data.fullName !== undefined) {
+      const trimmedName = data.fullName.trim();
+      if (trimmedName.length < 2 || trimmedName.length > 100) {
+        throw new Error('Họ và tên phải từ 2 đến 100 ký tự.');
+      }
+    }
+
+    if (data.email !== undefined && data.email !== null && data.email.trim() !== '') {
+      const trimmedEmail = data.email.trim();
+      if (trimmedEmail.length > 100 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+        throw new Error('Địa chỉ email không hợp lệ.');
+      }
+    }
+
+    if (data.phone !== undefined && data.phone !== null && data.phone.trim() !== '') {
+      const trimmedPhone = data.phone.trim();
+      if (!/^0\d{9}$/.test(trimmedPhone)) {
+        throw new Error('Số điện thoại phải gồm 10 chữ số và bắt đầu bằng số 0.');
+      }
+    }
+
+    if (data.newPassword !== undefined && data.newPassword !== '') {
+      if (data.newPassword.length < 6) {
+        throw new Error('Mật khẩu mới phải có ít nhất 6 ký tự.');
+      }
+    }
+
+    if (data.status && data.status !== 'ACTIVE' && data.status !== 'LOCKED') {
+      throw new Error('Trạng thái tài khoản chỉ chấp nhận ACTIVE hoặc LOCKED.');
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const target = await tx.user.findFirst({
+        where: { id: targetUserId, organizationId },
+        include: { role: true },
+      });
+
+      if (!target) {
+        throw new Error('Không tìm thấy tài khoản nhân sự.');
+      }
+
+      const isTargetAdmin =
+        target.role?.name === 'ADMIN' || target.role?.name === 'TENANT_ADMIN';
+      if (isTargetAdmin && !isImpersonating) {
+        throw new Error('Không thể chỉnh sửa tài khoản Admin tại mục quản lý Staff/Manager.');
+      }
+
+      const updateData: Record<string, unknown> = {};
+      if (data.fullName !== undefined) {
+        updateData.fullName = data.fullName.trim();
+      }
+      if (data.email !== undefined) {
+        updateData.email = data.email && data.email.trim() ? data.email.trim().toLowerCase() : null;
+      }
+      if (data.phone !== undefined) {
+        updateData.phone = data.phone && data.phone.trim() ? data.phone.trim() : null;
+      }
+      if (data.status) {
+        updateData.status = data.status;
+      }
+      if (data.role) {
+        const rawRole = String(data.role).toUpperCase();
+        const roleName =
+          rawRole === 'MANAGER' || rawRole === 'TENANT_MANAGER' || rawRole === 'MANAGE'
+            ? 'MANAGER'
+            : rawRole === 'STAFF' || rawRole === 'TENANT_STAFF'
+              ? 'STAFF'
+              : null;
+        if (!roleName) {
+          throw new Error('Chỉ được phân quyền Nhân viên (STAFF) hoặc Quản lý (MANAGER).');
+        }
+        let roleObj = await tx.role.findUnique({ where: { name: roleName } });
+        if (!roleObj && roleName === 'MANAGER') {
+          roleObj = await tx.role.create({ data: { name: 'MANAGER' } });
+        }
+        if (roleObj) {
+          updateData.roleId = roleObj.id;
+        }
+      }
+      if (data.newPassword && data.newPassword.length >= 6) {
+        updateData.passwordHash = await bcrypt.hash(data.newPassword, 10);
+      }
+
+      const saved = await tx.user.update({
+        where: { id: target.id },
+        data: updateData,
+        include: { role: true },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          userId: isImpersonating || actorUserId <= 0 ? null : actorUserId,
+          action: 'CẬP NHẬT CHI TIẾT TÀI KHOẢN',
+          entityType: 'USER',
+          entityId: String(saved.id),
+          metadata: JSON.stringify({
+            username: saved.username,
+            fullName: saved.fullName,
+            role: saved.role.name,
+            status: saved.status,
+            passwordReset: Boolean(data.newPassword),
+            ...(coreAdminId ? { coreAdminId } : {}),
+          }),
+        },
+      });
+
+      return saved;
+    });
+
+    return {
+      id: updated.id,
+      username: updated.username,
+      fullName: updated.fullName,
+      phone: updated.phone,
+      email: updated.email,
+      role: updated.role.name,
+      status: updated.status,
+      createdAt: updated.createdAt.toISOString(),
+    };
+  }
 }
 
 export default TenantService;

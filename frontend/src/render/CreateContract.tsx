@@ -13,9 +13,13 @@ import contractService from '../api/contractService';
 import customerService from '../api/customerService';
 import priceService from '../api/priceService';
 import axiosClient, { hasRealTenantToken } from '../api/axiosClient';
-import { vehicleService } from '../services/vehicleService';
+import {
+    vehicleService,
+    isUnassignedDriverLabel,
+    subscribeFleetSync,
+    UNASSIGNED_DRIVER_LABEL
+} from '../services/vehicleService';
 import { printContractElement } from '../utils/contractPrint';
-import { isManagerRole } from '../utils/roleUtils';
 import LegalContractDocument from '../components/LegalContractDocument';
 import {
     ChevronRight,
@@ -40,15 +44,20 @@ import {
     Car,
     Users,
     Loader2,
-    Info
+    Info,
+    Phone
 } from 'lucide-react';
 
 interface VehicleOption {
     id?: string;
+    backendId?: number;
     plate: string;
+    brand?: string;
     model: string;
     dailyRate: number;
     status?: string;
+    driverName?: string | null;
+    driverPhone?: string | null;
 }
 
 interface ContractFormData {
@@ -73,6 +82,7 @@ interface ContractFormData {
     cccdDate: string;
     cccdPlace: string;
     licenseNumber: string;
+    licenseClass: string;
 
     guarantorName: string;
     guarantorPhone: string;
@@ -147,16 +157,21 @@ const readActiveTenantId = (): string =>
 
 interface RawStoredVehicle {
     id?: string | number;
+    backendId?: number;
     tenantId?: string;
     plate?: string;
     carPlate?: string;
     licensePlate?: string;
+    brand?: string;
     model?: string;
     name?: string;
     vehicleName?: string;
     price?: number | string;
     dailyRate?: number | string;
     status?: string;
+    driver?: string;
+    driverName?: string | null;
+    driverPhone?: string | null;
 }
 
 interface StoredContractLike {
@@ -198,6 +213,7 @@ interface StoredContractLike {
         cccdDate?: string;
         cccdPlace?: string;
         licenseNumber?: string;
+        licenseClass?: string;
         guarantorName?: string;
         guarantorPhone?: string;
         guarantorRelation?: string;
@@ -224,6 +240,11 @@ interface RawVehicleApiItem {
     id: number;
     licensePlate?: string;
     plate?: string;
+    brand?: string;
+    model?: string;
+    status?: string;
+    driverName?: string | null;
+    driverPhone?: string | null;
 }
 
 const readAllVehiclesForTenant = (currentTenantId: string): VehicleOption[] => {
@@ -257,13 +278,27 @@ const readAllVehiclesForTenant = (currentTenantId: string): VehicleOption[] => {
             }
         }
 
-        return sourceList.map((v, idx: number) => ({
-            id: String(v.id || `${currentTenantId}-VEH-${idx}`),
-            plate: formatCarPlate(String(v.plate || v.carPlate || v.licensePlate || `XE-${idx + 1}`).trim()),
-            model: v.model || v.name || v.vehicleName || '',
-            dailyRate: Number(v.price || v.dailyRate || 0),
-            status: v.status || 'AVAILABLE'
-        }));
+        return sourceList.map((v, idx: number) => {
+            const rawDriver = v.driverName !== undefined ? v.driverName : v.driver;
+            const cleanDriver = !isUnassignedDriverLabel(rawDriver) ? String(rawDriver).trim() : null;
+            const cleanPhone = String(v.driverPhone || '').trim() || null;
+            const numericBackendId = v.backendId
+                ? Number(v.backendId)
+                : typeof v.id === 'number'
+                  ? v.id
+                  : undefined;
+            return {
+                id: String(v.id || `${currentTenantId}-VEH-${idx}`),
+                backendId: numericBackendId,
+                plate: formatCarPlate(String(v.plate || v.carPlate || v.licensePlate || `XE-${idx + 1}`).trim()),
+                brand: v.brand || '',
+                model: v.model || v.name || v.vehicleName || '',
+                dailyRate: Number(v.price || v.dailyRate || 0),
+                status: v.status || 'AVAILABLE',
+                driverName: cleanDriver,
+                driverPhone: cleanPhone
+            };
+        });
     } catch {
         return [];
     }
@@ -292,8 +327,8 @@ const readTenantVehicles = (currentTenantId: string): VehicleOption[] => {
             // ignore
         }
 
-        // LỌC CHẶT CHẼ: Chỉ giữ lại xe thực sự "Sẵn sàng cho thuê" (AVAILABLE)
-        // Loại bỏ hoàn toàn: Đang cho thuê (RENTED), Bảo trì (MAINTENANCE), Nghiệm thu (PENDING_INSPECTION), Đặt trước (RESERVED), Tạm dừng (INACTIVE)
+        // LỌC CHẶT CHẼ: Chỉ giữ lại xe thực sự "Sẵn sàng cho thuê" (AVAILABLE) VÀ CHƯA CÓ TÀI XẾ PHỤ TRÁCH tại Quản lý đội xe
+        // Loại bỏ hoàn toàn: xe đã có tài xế phụ trách, Đang cho thuê (RENTED), Bảo trì (MAINTENANCE), Nghiệm thu (PENDING_INSPECTION), Đặt trước (RESERVED), Tạm dừng (INACTIVE)
         const availableOnlyList = mapped.filter((v) => {
             const statusUpper = String(v.status).trim().toUpperCase();
             const isExplicitlyAvailable =
@@ -315,8 +350,9 @@ const readTenantVehicles = (currentTenantId: string): VehicleOption[] => {
                 v.status === 'Chờ nghiệm thu';
 
             const hasActiveContract = activeContractPlates.has(v.plate.toUpperCase());
+            const hasAssignedDriver = Boolean(v.driverName && !isUnassignedDriverLabel(v.driverName));
 
-            return isExplicitlyAvailable && !isDisqualified && !hasActiveContract;
+            return isExplicitlyAvailable && !isDisqualified && !hasActiveContract && !hasAssignedDriver;
         });
 
         // Tuyệt đối không fallback về toàn bộ xe khi danh sách rỗng
@@ -400,6 +436,7 @@ const ContractPaperTemplate = React.memo(function ContractPaperTemplate({
                 cccdDate: formData.cccdDate,
                 cccdPlace: formData.cccdPlace,
                 licenseNumber: formData.licenseNumber,
+                licenseClass: formData.licenseClass,
 
                 guarantorName: formData.guarantorName,
                 guarantorPhone: formData.guarantorPhone,
@@ -442,8 +479,7 @@ export default function CreateContract() {
     const isEditMode = Boolean(editContractId);
 
     const currentUserRole = localStorage.getItem('userRole') || 'TENANT_STAFF';
-    const isAdminImpersonating = localStorage.getItem('isAdminImpersonating') === 'true';
-    const canEditOfficialContract = isAdminImpersonating || isManagerRole(currentUserRole);
+    const canEditOfficialContract = currentUserRole !== 'SUPER_ADMIN_VIEW';
 
     const [tenantId, setTenantId] = useState<string>(() => readActiveTenantId());
     const draftKey = 'sys_contract_drafts';
@@ -455,9 +491,13 @@ export default function CreateContract() {
         }
     }, [isEditMode, canEditOfficialContract, navigate]);
 
+    const [allTenantVehicles, setAllTenantVehicles] = useState<VehicleOption[]>(() =>
+        readAllVehiclesForTenant(readActiveTenantId())
+    );
     const [availableVehicles, setAvailableVehicles] = useState<VehicleOption[]>(() =>
         readTenantVehicles(readActiveTenantId())
     );
+    const [selectedVehicleId, setSelectedVehicleId] = useState<number | null>(null);
     const [standardVehiclePrice, setStandardVehiclePrice] = useState<number>(0);
     const [priceChangeReason, setPriceChangeReason] = useState<string>('');
     const [isPartyAExpanded, setIsPartyAExpanded] = useState<boolean>(false);
@@ -486,6 +526,7 @@ export default function CreateContract() {
             cccdDate: '',
             cccdPlace: '',
             licenseNumber: '',
+            licenseClass: '',
 
             guarantorName: '',
             guarantorPhone: '',
@@ -517,16 +558,20 @@ export default function CreateContract() {
     const isFinalizedRef = useRef(false);
     const originalEditPlateRef = useRef<string>('');
     const editingContractMetaRef = useRef<StoredContractLike | null>(null);
+    const lastAutoFilledDriverRef = useRef<{ name: string; phone: string } | null>(null);
 
     const todayDateStr = useMemo(() => new Date().toISOString().split('T')[0], []);
 
-    // Đồng bộ danh sách xe theo đúng doanh nghiệp hiện tại (tenantId)
+    // Đồng bộ danh sách xe (kèm ID & tài xế phụ trách mới nhất từ Backend Fleet Management) theo đúng doanh nghiệp hiện tại
     useEffect(() => {
-        const refreshTenantVehicles = () => {
-            const activeId = readActiveTenantId();
+        let isMounted = true;
+
+        const applyTenantVehicleSnapshot = (activeId: string) => {
+            if (!isMounted) return;
             setTenantId(activeId);
             const list = readTenantVehicles(activeId);
             const allList = readAllVehiclesForTenant(activeId);
+            setAllTenantVehicles(allList);
 
             // Trong chế độ Sửa hợp đồng, luôn giữ phương tiện hiện tại của hợp đồng trong danh sách chọn
             const ownPlate = originalEditPlateRef.current;
@@ -553,6 +598,7 @@ export default function CreateContract() {
                         ? prev
                         : { ...prev, carPlate: normalizedPrevPlate };
                 }
+                setSelectedVehicleId(null);
                 return {
                     ...prev,
                     carPlate: '',
@@ -561,14 +607,36 @@ export default function CreateContract() {
             });
         };
 
-        refreshTenantVehicles();
-        window.addEventListener('storage', refreshTenantVehicles);
-        window.addEventListener(PLATFORM_SYNC_EVENT, refreshTenantVehicles);
-        window.addEventListener('dl_vehicles_updated', refreshTenantVehicles);
+        const refreshTenantVehicles = async (forceBackend = false) => {
+            const activeId = readActiveTenantId();
+            applyTenantVehicleSnapshot(activeId);
+
+            if (hasRealTenantToken()) {
+                try {
+                    await vehicleService.syncWithBackend(activeId, forceBackend);
+                    applyTenantVehicleSnapshot(activeId);
+                } catch {
+                    // Fallback về snapshot hiện tại nếu backend tạm thời gián đoạn
+                }
+            }
+        };
+
+        void refreshTenantVehicles(true);
+        const onLocalSync = () => {
+            void refreshTenantVehicles(false);
+        };
+        const onFleetSync = () => {
+            void refreshTenantVehicles(true);
+        };
+
+        window.addEventListener('storage', onLocalSync);
+        window.addEventListener(PLATFORM_SYNC_EVENT, onFleetSync);
+        const unsubscribeFleet = subscribeFleetSync(onFleetSync);
         return () => {
-            window.removeEventListener('storage', refreshTenantVehicles);
-            window.removeEventListener(PLATFORM_SYNC_EVENT, refreshTenantVehicles);
-            window.removeEventListener('dl_vehicles_updated', refreshTenantVehicles);
+            isMounted = false;
+            window.removeEventListener('storage', onLocalSync);
+            window.removeEventListener(PLATFORM_SYNC_EVENT, onFleetSync);
+            unsubscribeFleet();
         };
     }, [isEditMode]);
 
@@ -632,6 +700,7 @@ export default function CreateContract() {
                     cccdDate: toDateInput(cd.cccdDate || pB.cccdDate),
                     cccdPlace: cd.cccdPlace || pB.cccdPlace || '',
                     licenseNumber: cd.licenseNumber || pB.licenseNumber || '',
+                    licenseClass: cd.licenseClass || pB.licenseClass || '',
 
                     guarantorName: cd.guarantorName || pB.guarantorName || '',
                     guarantorPhone: sanitizeDigits(
@@ -791,13 +860,64 @@ export default function CreateContract() {
         return standardVehiclePrice > 0 && currentPrice > 0 && currentPrice !== standardVehiclePrice;
     }, [formData.rentPrice, standardVehiclePrice]);
 
+    const selectedVehicle = useMemo<VehicleOption | null>(() => {
+        const normalizedPlate = formatCarPlate(formData.carPlate.trim());
+        if (!normalizedPlate) return null;
+
+        const targetCompact = normalizedPlate.replace(/\./g, '').toUpperCase();
+        const searchPool = allTenantVehicles.length > 0 ? allTenantVehicles : availableVehicles;
+
+        if (selectedVehicleId) {
+            const byId = searchPool.find((v) => v.backendId === selectedVehicleId);
+            if (byId && byId.plate.replace(/\./g, '').toUpperCase() === targetCompact) {
+                return byId;
+            }
+        }
+
+        return (
+            searchPool.find((v) => v.plate.replace(/\./g, '').toUpperCase() === targetCompact) ||
+            availableVehicles.find((v) => v.plate.replace(/\./g, '').toUpperCase() === targetCompact) ||
+            null
+        );
+    }, [formData.carPlate, selectedVehicleId, allTenantVehicles, availableVehicles]);
+
+    const applyVehicleDriverToRenter = (
+        prev: ContractFormData,
+        vehicle: VehicleOption | null
+    ): Partial<ContractFormData> => {
+        const nextDriverName = vehicle?.driverName?.trim() || '';
+        const nextDriverPhone = vehicle?.driverPhone ? sanitizeDigits(vehicle.driverPhone, 10) : '';
+        const prevAuto = lastAutoFilledDriverRef.current;
+
+        if (nextDriverName) {
+            lastAutoFilledDriverRef.current = { name: nextDriverName, phone: nextDriverPhone };
+            return {
+                renterName: nextDriverName,
+                ...(nextDriverPhone ? { renterPhone: nextDriverPhone } : {})
+            };
+        }
+
+        // Nếu xe mới chưa phân công tài xế, xóa dữ liệu cũ đã tự điền từ xe trước (tránh dính tên tài xế xe cũ)
+        const patch: Partial<ContractFormData> = {};
+        if (prevAuto && prev.renterName === prevAuto.name) {
+            patch.renterName = '';
+        }
+        if (prevAuto && prevAuto.phone && prev.renterPhone === prevAuto.phone) {
+            patch.renterPhone = '';
+        }
+        lastAutoFilledDriverRef.current = null;
+        return patch;
+    };
+
     const handleSelectPresetVehicle = (vehicle: VehicleOption) => {
         hasUserEditedRef.current = true;
         if (error) setError('');
+        setSelectedVehicleId(vehicle.backendId ?? null);
         setStandardVehiclePrice(vehicle.dailyRate || 0);
         setPriceChangeReason('');
         setFormData((prev) => ({
             ...prev,
+            ...applyVehicleDriverToRenter(prev, vehicle),
             carPlate: formatCarPlate(vehicle.plate),
             rentPrice: vehicle.dailyRate > 0 ? String(vehicle.dailyRate) : prev.rentPrice
         }));
@@ -869,7 +989,7 @@ export default function CreateContract() {
         }
 
         if (name === 'licenseNumber') {
-            const cleanLicense = value.replace(/[^a-zA-ZÀ-ỹ0-9\s,.-]/g, '').slice(0, 30);
+            const cleanLicense = value.replace(/[^a-zA-Z0-9-]/g, '').toUpperCase().slice(0, 15);
             hasUserEditedRef.current = true;
             if (error) setError('');
             setFormData((prev) => ({
@@ -879,21 +999,35 @@ export default function CreateContract() {
             return;
         }
 
+        if (name === 'licenseClass') {
+            const cleanClass = value.replace(/[^a-zA-ZÀ-ỹ0-9\s,./-]/g, '').toUpperCase().slice(0, 20);
+            hasUserEditedRef.current = true;
+            if (error) setError('');
+            setFormData((prev) => ({
+                ...prev,
+                licenseClass: cleanClass
+            }));
+            return;
+        }
+
         hasUserEditedRef.current = true;
         if (error) setError('');
 
         if (name === 'carPlate') {
             const normalizedPlate = formatCarPlate(value);
+            const targetCompact = normalizedPlate.trim().replace(/\./g, '').toUpperCase();
 
             const matchedVehicle = availableVehicles.find(
-                (v) => formatCarPlate(v.plate) === normalizedPlate.trim()
+                (v) => v.plate.replace(/\./g, '').toUpperCase() === targetCompact
             );
 
             if (matchedVehicle) {
+                setSelectedVehicleId(matchedVehicle.backendId ?? null);
                 setStandardVehiclePrice(matchedVehicle.dailyRate || 0);
                 setPriceChangeReason('');
                 setFormData((prev) => ({
                     ...prev,
+                    ...applyVehicleDriverToRenter(prev, matchedVehicle),
                     carPlate: normalizedPlate,
                     rentPrice:
                         matchedVehicle.dailyRate > 0
@@ -901,10 +1035,12 @@ export default function CreateContract() {
                             : prev.rentPrice
                 }));
             } else {
+                setSelectedVehicleId(null);
                 setStandardVehiclePrice(0);
                 setPriceChangeReason('');
                 setFormData((prev) => ({
                     ...prev,
+                    ...applyVehicleDriverToRenter(prev, null),
                     carPlate: normalizedPlate
                 }));
             }
@@ -1137,6 +1273,17 @@ export default function CreateContract() {
                     : `Vehicle ${cleanPlate} is not available for rent (${targetVehicle.status}).`
             );
         }
+        if (
+            !isKeepingSameEditPlate &&
+            targetVehicle.driverName &&
+            !isUnassignedDriverLabel(targetVehicle.driverName)
+        ) {
+            return failValidation(
+                language === 'vi'
+                    ? `Phương tiện ${cleanPlate} hiện đã có tài xế phụ trách (${targetVehicle.driverName}) tại Quản lý đội xe, không thể chọn để tạo hợp đồng mới!`
+                    : `Vehicle ${cleanPlate} already has an assigned driver (${targetVehicle.driverName}) in Fleet Management and cannot be selected for a new contract!`
+            );
+        }
 
         // Kiểm tra xem xe có đang nằm trong hợp đồng có hiệu lực (ACTIVE) nào khác không
         try {
@@ -1259,6 +1406,20 @@ export default function CreateContract() {
                         : `Vehicle ${cleanPlate} is no longer available at the time of confirmation. Operation aborted!`
                 );
             }
+            if (
+                !isKeepingSameEditPlate &&
+                liveVehicle?.driverName &&
+                !isUnassignedDriverLabel(liveVehicle.driverName)
+            ) {
+                setIsSaving(false);
+                setIsContractModalOpen(false);
+                setAvailableVehicles(readTenantVehicles(tenantId));
+                return failValidation(
+                    language === 'vi'
+                        ? `Phương tiện ${cleanPlate} hiện đã được gán tài xế phụ trách (${liveVehicle.driverName}) tại Quản lý đội xe. Thao tác đã bị hủy!`
+                        : `Vehicle ${cleanPlate} already has an assigned driver (${liveVehicle.driverName}). Operation aborted!`
+                );
+            }
 
             // Kiểm tra trùng hợp đồng hiệu lực
             const currentContracts: StoredContractLike[] = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
@@ -1321,7 +1482,10 @@ export default function CreateContract() {
                                 const vList = vListRes?.data?.data || vListRes?.data || [];
                                 const normalizedTargetPlate = cleanPlate.replace(/\./g, '').toUpperCase();
                                 const matchedV = Array.isArray(vList)
-                                    ? (vList as RawVehicleApiItem[]).find(
+                                    ? (selectedVehicle?.backendId
+                                          ? (vList as RawVehicleApiItem[]).find((v) => v.id === selectedVehicle.backendId)
+                                          : null) ||
+                                      (vList as RawVehicleApiItem[]).find(
                                           (v) =>
                                               (v.licensePlate || v.plate || '').replace(/\./g, '').toUpperCase() ===
                                               normalizedTargetPlate
@@ -1427,6 +1591,9 @@ export default function CreateContract() {
 
             const isRealSession = hasRealTenantToken();
             let backendContractId: number | null = null;
+            let resolvedBackendVehicleId: number | null = selectedVehicle?.backendId ?? null;
+            let syncedVehicleDriverName: string | null = selectedVehicle?.driverName ?? null;
+            let syncedVehicleDriverPhone: string | null = selectedVehicle?.driverPhone ?? null;
             const basePriceForContract = hasCustomPriceDiff ? standardVehiclePrice : enteredPrice;
 
             const startDt = parseLocalDateTimeInput(formData.rentStartDate, false) || new Date();
@@ -1459,26 +1626,42 @@ export default function CreateContract() {
                     if (foundCust) {
                         resolvedCustomerId = foundCust.id;
                     } else if (formData.renterName.trim()) {
+                        const licNum = formData.licenseNumber?.trim() || '';
+                        const licCls = formData.licenseClass?.trim() || '';
+                        const combinedDrivingLicense =
+                            licNum && licCls
+                                ? `${licNum} (Hạng ${licCls})`
+                                : licNum || (licCls ? `Hạng ${licCls}` : undefined);
                         const newCust = await customerService.create({
                             fullName: formData.renterName.trim(),
                             phone: cleanPhone,
                             idCardNumber: cleanCccd,
-                            drivingLicense: formData.licenseNumber?.trim() || undefined,
+                            drivingLicense: combinedDrivingLicense,
                             address: formData.renterAddress?.trim() || undefined,
                         });
                         resolvedCustomerId = newCust?.data?.id || newCust?.id || null;
                     }
 
-                    // 2. Phân giải ID phương tiện trên Backend theo biển số (bỏ qua dấu chấm khác biệt FE/BE)
+                    // 2. Phân giải ID phương tiện & tài xế phụ trách mới nhất trên Backend (ưu tiên khớp theo ID phương tiện)
                     let resolvedVehicleId: number | null = null;
                     const normalizedTargetPlate = cleanPlate.replace(/\./g, '').toUpperCase();
                     const vListRes = await axiosClient.get('/vehicles');
                     const vList = vListRes?.data?.data || vListRes?.data || [];
                     const matchedV = Array.isArray(vList)
-                        ? (vList as RawVehicleApiItem[]).find((v) => (v.licensePlate || v.plate || '').replace(/\./g, '').toUpperCase() === normalizedTargetPlate)
+                        ? (selectedVehicle?.backendId
+                              ? (vList as RawVehicleApiItem[]).find((v) => v.id === selectedVehicle.backendId)
+                              : null) ||
+                          (vList as RawVehicleApiItem[]).find(
+                              (v) => (v.licensePlate || v.plate || '').replace(/\./g, '').toUpperCase() === normalizedTargetPlate
+                          )
                         : null;
                     if (matchedV) {
                         resolvedVehicleId = matchedV.id;
+                        resolvedBackendVehicleId = matchedV.id;
+                        syncedVehicleDriverName = !isUnassignedDriverLabel(matchedV.driverName)
+                            ? String(matchedV.driverName).trim()
+                            : null;
+                        syncedVehicleDriverPhone = matchedV.driverPhone?.trim() || null;
                     }
 
                     // 3. Tạo hợp đồng trên Backend (bắt buộc thành công, KHÔNG nuốt lỗi 400/403/409 để tạo hợp đồng ACTIVE giả)
@@ -1525,6 +1708,9 @@ export default function CreateContract() {
             const newContract = {
                 id: contractId,
                 backendId: backendContractId,
+                vehicleId: resolvedBackendVehicleId ?? undefined,
+                driverName: syncedVehicleDriverName,
+                driverPhone: syncedVehicleDriverPhone,
                 tenantId,
                 type: signatureData ? 'E_CONTRACT' : 'HARDCOPY',
                 partnerName: formData.renterName.trim(),
@@ -2194,8 +2380,8 @@ export default function CreateContract() {
                                         <span className="text-[11px] text-amber-600 font-semibold italic flex items-center gap-1">
                                             <AlertTriangle className="w-3.5 h-3.5" />
                                             {language === 'vi'
-                                                ? 'Không có phương tiện nào sẵn sàng cho thuê (các xe đều đang được thuê, bảo trì hoặc chờ nghiệm thu).'
-                                                : 'No vehicles currently available for rent (all vehicles are rented, in maintenance, or pending inspection).'}
+                                                ? 'Không có phương tiện nào sẵn sàng cho thuê (các xe đều đã có tài xế phụ trách, đang được thuê, bảo trì hoặc chờ nghiệm thu).'
+                                                : 'No vehicles currently available for rent (all vehicles have an assigned driver, are rented, in maintenance, or pending inspection).'}
                                         </span>
                                     ) : (
                                         availableVehicles.slice(0, 6).map((v, idx) => {
@@ -2228,6 +2414,54 @@ export default function CreateContract() {
                                         })
                                     )}
                                 </div>
+
+                                {/* Khối hiển thị Khách hàng / Tài xế đồng bộ theo phương tiện được chọn từ Fleet Management */}
+                                {selectedVehicle && (
+                                    <div className="mb-4 p-3.5 rounded-xl border border-sky-200 bg-sky-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                        <div className="flex items-start gap-2.5">
+                                            <div className="w-8 h-8 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center shrink-0 mt-0.5">
+                                                <User className="w-4 h-4" />
+                                            </div>
+                                            <div>
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <span className="text-[11px] font-bold uppercase tracking-wider text-sky-700">
+                                                        {language === 'vi'
+                                                            ? 'Khách hàng / Tài xế phụ trách xe'
+                                                            : 'Assigned Renter / Driver'}
+                                                    </span>
+                                                    <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-white text-slate-700 border border-sky-200">
+                                                        {selectedVehicle.plate}
+                                                        {selectedVehicle.backendId ? ` · #${selectedVehicle.backendId}` : ''}
+                                                    </span>
+                                                </div>
+                                                {selectedVehicle.driverName ? (
+                                                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
+                                                        <span className="font-bold text-slate-800">
+                                                            {selectedVehicle.driverName}
+                                                        </span>
+                                                        {selectedVehicle.driverPhone && (
+                                                            <span className="inline-flex items-center gap-1 font-mono text-slate-600">
+                                                                <Phone className="w-3 h-3 text-sky-600" />
+                                                                {selectedVehicle.driverPhone}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                ) : (
+                                                    <p className="mt-1 text-xs font-semibold text-amber-700 italic">
+                                                        {language === 'vi'
+                                                            ? `${UNASSIGNED_DRIVER_LABEL} — Vui lòng nhập thông tin khách thuê (tài xế) ở Bên B`
+                                                            : 'Unassigned — Please enter renter/driver info in Party B'}
+                                                    </p>
+                                                )}
+                                            </div>
+                                        </div>
+                                        {selectedVehicle.model && (
+                                            <div className="text-[11px] font-medium text-slate-600 bg-white/80 px-2.5 py-1 rounded-lg border border-sky-100 shrink-0">
+                                                {[selectedVehicle.brand, selectedVehicle.model].filter(Boolean).join(' ')}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
 
                                 {!rentalSummary.isValidRange && (
                                     <p className="text-xs font-semibold text-rose-600 mb-3">
@@ -2490,16 +2724,53 @@ export default function CreateContract() {
                                     </div>
                                     <div>
                                         <label className="block text-xs font-bold text-slate-600 mb-1">
-                                            {t('createContract.driverLicense')}
+                                            {language === 'vi'
+                                                ? 'Số giấy phép lái xe'
+                                                : 'Driver License Number'}
                                         </label>
                                         <input
                                             type="text"
+                                            inputMode="numeric"
+                                            maxLength={15}
                                             name="licenseNumber"
                                             value={formData.licenseNumber}
                                             onChange={handleChange}
-                                            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm outline-none focus:border-indigo-500"
-                                            placeholder="Hạng B1, B2..."
+                                            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm outline-none font-mono focus:border-indigo-500"
+                                            placeholder={
+                                                language === 'vi'
+                                                    ? 'VD: 790123456789'
+                                                    : 'e.g. 790123456789'
+                                            }
                                         />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-600 mb-1">
+                                            {language === 'vi'
+                                                ? 'Hạng bằng lái xe'
+                                                : 'Driver License Class'}
+                                        </label>
+                                        <input
+                                            type="text"
+                                            name="licenseClass"
+                                            list="driver-license-class-options"
+                                            maxLength={20}
+                                            value={formData.licenseClass}
+                                            onChange={handleChange}
+                                            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm outline-none uppercase focus:border-indigo-500"
+                                            placeholder={
+                                                language === 'vi'
+                                                    ? 'VD: B1, B2, C, D...'
+                                                    : 'e.g. B1, B2, C, D...'
+                                            }
+                                        />
+                                        <datalist id="driver-license-class-options">
+                                            <option value="B1" />
+                                            <option value="B2" />
+                                            <option value="C" />
+                                            <option value="D" />
+                                            <option value="E" />
+                                            <option value="FC" />
+                                        </datalist>
                                     </div>
                                 </div>
                             </div>

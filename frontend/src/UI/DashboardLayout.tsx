@@ -16,6 +16,7 @@ import { hasAllowedRole, isManagerRole, isActiveImpersonationSession } from '../
 import authService, { clearTenantSession } from '../api/authService';
 import { hasRealTenantToken } from '../api/axiosClient';
 import { getErrorMessage } from '../utils/errorUtils';
+import LogoutConfirmModal from '../components/LogoutConfirmModal';
 
 export default function DashboardLayout() {
   const { language, toggleLanguage, t } = useLanguage();
@@ -31,6 +32,7 @@ export default function DashboardLayout() {
   const isAdminImpersonating = isActiveImpersonationSession(userRole);
   const [syncState, setSyncState] = useState<'IDLE' | 'STAGED' | 'SYNCING'>('IDLE');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
 
   const mobileDrawerRef = useRef<HTMLDialogElement | null>(null);
   const mobileScrollerRef = useRef<HTMLDivElement | null>(null);
@@ -257,8 +259,14 @@ export default function DashboardLayout() {
     window.location.reload();
   };
 
+  // Mở popup xác nhận kết thúc phiên làm việc trước khi đăng xuất
+  const handleRequestLogout = () => {
+    setIsLogoutModalOpen(true);
+  };
+
   // Thoát nhập vai trở về admin (xóa sạch phiên tenant impersonate); đăng xuất doanh nghiệp xóa toàn bộ phiên làm việc.
-  const handleLogout = () => {
+  const handleConfirmLogout = () => {
+    setIsLogoutModalOpen(false);
     if (isAdminImpersonating) {
       recordAdminAction('TRUY CẬP', `Thoát chế độ truy cập doanh nghiệp ${tenantName}`);
       clearTenantSession();
@@ -365,7 +373,7 @@ export default function DashboardLayout() {
                 type="button"
                 onClick={() => {
                   closeMobileDrawer();
-                  void handleLogout();
+                  handleRequestLogout();
                 }}
                 className="w-full flex items-center gap-3 px-4 py-3 text-slate-300 hover:text-rose-400 hover:bg-rose-500/10 rounded-xl transition-colors font-medium text-sm cursor-pointer"
               >
@@ -464,7 +472,7 @@ export default function DashboardLayout() {
 
         <div className="p-4 flex flex-col gap-3 shrink-0 border-t border-slate-800/80">
           <button
-            onClick={handleLogout}
+            onClick={handleRequestLogout}
             className="group w-full flex items-center gap-3 px-4 py-3 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-xl transition-all duration-300 font-medium text-sm border border-transparent hover:border-rose-500/20 cursor-pointer"
           >
             <div className="p-1 rounded-lg text-slate-400 group-hover:text-rose-400 transition-colors">
@@ -604,6 +612,16 @@ export default function DashboardLayout() {
           </div>
         )}
       </main>
+
+      <LogoutConfirmModal
+        isOpen={isLogoutModalOpen}
+        language={language}
+        isImpersonating={isAdminImpersonating}
+        accountLabel={tenantName}
+        roleLabel={isAdminImpersonating ? 'ADMIN_HỆ_THỐNG' : userRole}
+        onCancel={() => setIsLogoutModalOpen(false)}
+        onConfirm={handleConfirmLogout}
+      />
     </div>
   );
 }

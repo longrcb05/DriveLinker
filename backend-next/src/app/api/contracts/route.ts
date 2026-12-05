@@ -4,6 +4,8 @@ import RoleGuard from '@/common/security/RoleGuard';
 import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import RentalContractService from '@/rental/service/RentalContractService';
 
+export const dynamic = 'force-dynamic';
+
 /**
  * POST /api/contracts
  * Tạo hợp đồng thuê xe mới ở trạng thái DRAFT.
@@ -36,7 +38,9 @@ export async function GET(request: NextRequest) {
     const status = searchParams.get('status') || undefined;
 
     const list = await RentalContractService.getAllContracts(user.organizationId, status);
-    return ApiResponse.success(list);
+    const res = ApiResponse.success(list);
+    res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    return res;
   } catch (error: unknown) {
     return handleApiError(error, 'Lỗi lấy danh sách hợp đồng.');
   }

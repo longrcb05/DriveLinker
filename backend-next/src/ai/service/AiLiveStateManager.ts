@@ -323,7 +323,11 @@ class AiLiveStateManagerClass {
     let level: 'YELLOW' | 'ORANGE' | 'RED' = 'YELLOW';
     let folderName: 'CanhBaoVang' | 'CanhBaoCam' | 'CanhBaoDo' = 'CanhBaoVang';
 
-    if (sevUpper === 'CRITICAL' || (sevUpper === 'DANGER' && payload.alertType === 'DROWSINESS')) {
+    if (payload.folder === 'CanhBaoCam' || sevUpper === 'ORANGE') {
+      sev = 'DANGER';
+      level = 'ORANGE';
+      folderName = 'CanhBaoCam';
+    } else if (sevUpper === 'CRITICAL' || (sevUpper === 'DANGER' && payload.alertType === 'DROWSINESS')) {
       sev = 'CRITICAL';
       level = 'RED';
       folderName = 'CanhBaoDo';
@@ -377,6 +381,14 @@ class AiLiveStateManagerClass {
       derivedScore = derivedScore ?? 80;
     }
 
+    const incomingOccurredIso = payload.occurredAt || new Date().toISOString();
+    const incomingMs = Date.parse(incomingOccurredIso);
+    const existingMs = state.latestAlert?.occurredAt ? Date.parse(state.latestAlert.occurredAt) : NaN;
+    // Chỉ cập nhật latestAlert nếu sự kiện mới hơn hoặc bằng thời gian client đã ghi nhận (tránh ghi lùi khi replay lịch sử)
+    if (!Number.isNaN(existingMs) && !Number.isNaN(incomingMs) && incomingMs < existingMs) {
+      return;
+    }
+
     state.latestAlert = {
       eventId: payload.eventId,
       alertType: payload.alertType,
@@ -388,7 +400,7 @@ class AiLiveStateManagerClass {
       ear: derivedEar,
       mar: derivedMar,
       duration: payload.duration,
-      occurredAt: payload.occurredAt || new Date().toISOString(),
+      occurredAt: incomingOccurredIso,
       updatedAt: Date.now(),
     };
     state.lastUpdateTime = Date.now();

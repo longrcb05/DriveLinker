@@ -3,6 +3,11 @@ import bcrypt from 'bcryptjs';
 import JwtService from '@/common/security/JwtService';
 import { AuthError } from '@/common/security/RoleGuard';
 import { ConflictError } from '@/common/errors/ApiErrorHandler';
+import LoginRateLimiter, {
+  LOGIN_LOCKOUT_MINUTES,
+  LOGIN_MAX_FAILED_ATTEMPTS,
+  RateLimitError,
+} from '@/common/security/LoginRateLimiter';
 
 export class CoreAdminService {
   /**
@@ -46,10 +51,20 @@ export class CoreAdminService {
 
     let admin = await prisma.coreAdmin.findFirst({
       where: {
-        username: {
-          equals: cleanUsername,
-          mode: 'insensitive',
-        },
+        OR: [
+          {
+            username: {
+              equals: cleanUsername,
+              mode: 'insensitive',
+            },
+          },
+          {
+            email: {
+              equals: cleanUsername,
+              mode: 'insensitive',
+            },
+          },
+        ],
       },
     });
 
@@ -84,10 +99,26 @@ export class CoreAdminService {
       throw new AuthError('Tài khoản quản trị viên không tồn tại hoặc đã bị vô hiệu hóa.', 401);
     }
 
+    const coreRateKey = `core:${String(admin.username || cleanUsername).toLowerCase()}`;
+    LoginRateLimiter.assertNotLocked(coreRateKey);
+
     const isBcryptValid = bcrypt.compareSync(password, admin.passwordHash);
     if (!isBcryptValid) {
-      throw new AuthError('Mật khẩu không chính xác.', 401);
+      const failState = LoginRateLimiter.recordFailure(coreRateKey);
+      if (failState.locked) {
+        throw new RateLimitError(
+          `Bạn đã nhập sai mật khẩu ${LOGIN_MAX_FAILED_ATTEMPTS} lần liên tiếp. Tài khoản đã bị tạm khóa đăng nhập trong ${LOGIN_LOCKOUT_MINUTES} phút. Vui lòng thử lại sau ${LoginRateLimiter.formatRemainingVi(failState.retryAfterSeconds)}.`,
+          failState.retryAfterSeconds,
+          failState.lockedUntil ? new Date(failState.lockedUntil).getTime() : Date.now() + failState.retryAfterSeconds * 1000
+        );
+      }
+      throw new AuthError(
+        `Mật khẩu không chính xác. Bạn còn ${failState.remainingAttempts} lần thử trước khi tài khoản bị tạm khóa ${LOGIN_LOCKOUT_MINUTES} phút.`,
+        401
+      );
     }
+
+    LoginRateLimiter.reset(coreRateKey);
 
     // Sinh JWT với quyền Core Admin thực tế (SUPER_ADMIN / SUPPORT_ADMIN / BILLING_ADMIN)
     const adminRole = admin.role || 'SUPER_ADMIN';

@@ -7,7 +7,7 @@ import RentalContractService from '@/rental/service/RentalContractService';
 
 /**
  * POST /api/contracts/[id]/cancel
- * Hủy hợp đồng (chỉ ADMIN/MANAGER).
+ * Hủy hợp đồng (ADMIN/MANAGER/STAFF có quyền ghi).
  */
 export async function POST(
   request: NextRequest,
@@ -19,7 +19,7 @@ export async function POST(
 
   try {
     const user = await RoleGuard.requireAuth(request);
-    RoleGuard.requireTenantAdmin(user);
+    RoleGuard.requireWriteAccess(user);
 
     await RentalContractService.cancelContract(contractId, user.organizationId);
     return ApiResponse.success(null, 'Đã hủy hợp đồng thành công.');

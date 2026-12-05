@@ -17,6 +17,7 @@ export interface LegalContractDocumentData {
   cccdDate?: string;
   cccdPlace?: string;
   licenseNumber?: string;
+  licenseClass?: string;
 
   guarantorName?: string;
   guarantorPhone?: string;
@@ -202,14 +203,20 @@ const LegalContractDocument = React.memo(function LegalContractDocument({
               Cấp ngày: {formatDateOnlyDisplay(data.cccdDate)}
             </p>
           </div>
+          <p>
+            Nơi cấp: {data.cccdPlace || '..................................................................................'}
+          </p>
           <div className="flex justify-between gap-4">
             <p className="flex-1">
-              Nơi cấp: {data.cccdPlace || '........................................'}
-            </p>
-            <p className="flex-1">
-              Giấy phép lái xe:{' '}
+              Số giấy phép lái xe:{' '}
               <span className="font-bold">
                 {data.licenseNumber || '..........................'}
+              </span>
+            </p>
+            <p className="flex-1">
+              Hạng bằng lái xe:{' '}
+              <span className="font-bold uppercase">
+                {data.licenseClass || '..............'}
               </span>
             </p>
           </div>

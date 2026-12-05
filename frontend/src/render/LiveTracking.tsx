@@ -27,7 +27,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useLanguage } from '../context/languageStore';
-import { matchesPlate } from '../services/vehicleService';
+import { matchesPlate, subscribeFleetSync, UNASSIGNED_DRIVER_LABEL } from '../services/vehicleService';
 import { trackingService } from '../api/trackingService';
 import { alertService } from '../api/dashboardService';
 import { hasRealTenantToken, isKnownDemoTenant } from '../api/axiosClient';
@@ -37,6 +37,12 @@ import {
   broadcastCameraSync,
   subscribeCameraSync,
 } from '../utils/cameraTabSync';
+import {
+  getOfflineSyncSnapshot,
+  subscribeOfflineSyncState,
+  syncOfflineQueueGlobally,
+  type GlobalOfflineSyncState,
+} from '../utils/offlineSyncManager';
 import {
   getCachedReverseAddress,
   getCoordGridKey,
@@ -48,7 +54,8 @@ import {
   AlertTriangle, Clock, X,
   ZoomIn, Download, Truck, User,
   History, MapPin, Phone, BellRing,
-  Flame, ShieldCheck, Siren, Power, Loader2
+  Flame, ShieldCheck, Siren, Power, Loader2,
+  CloudUpload, CheckCircle2, RefreshCw
 } from 'lucide-react';
 
 // === KIỂU DỮ LIỆU BẰNG CHỨNG AI DMS ===
@@ -82,12 +89,14 @@ export interface AiEvidenceItem {
 // === KIỂU DỮ LIỆU PHƯƠNG TIỆN LIVE TRACKING ===
 export interface LiveVehicle {
   id: string;
+  backendId?: number;
   tenantId?: string;
   plate: string;
   deviceCode?: string;
   model: string;
   driver: string;
   driverPhone: string;
+  vehicleStatus?: string;
   speed: number;
   status: 'ALERT_RED' | 'ALERT_ORANGE' | 'WARNING_YELLOW' | 'NORMAL' | 'ALERT_DROWSY' | 'WARNING_YAWN' | 'ALERT_DISTRACTED';
   statusLabel: string;
@@ -865,6 +874,13 @@ export default function LiveTracking() {
   const cameraWindowRef = useRef<Window | null>(null);
   // Bộ nhớ tạm địa chỉ thực tế đã Reverse Geocoding theo ô lưới GPS (tọa độ gốc vẫn giữ nguyên trong state/DB)
   const [resolvedAddressByGrid, setResolvedAddressByGrid] = useState<Record<string, string>>({});
+  const [offlineSyncState, setOfflineSyncState] = useState<GlobalOfflineSyncState>(() =>
+    getOfflineSyncSnapshot()
+  );
+
+  useEffect(() => {
+    return subscribeOfflineSyncState(setOfflineSyncState);
+  }, []);
 
   // Cập nhật danh sách xe khi chuyển đổi tenant
   useEffect(() => {
@@ -936,13 +952,18 @@ export default function LiveTracking() {
 
         if (positionList.length > 0) {
           setVehicles(prev => {
+            const prevByBackendId = new Map<number, LiveVehicle>();
             const prevByKey = new Map<string, LiveVehicle>();
-            prev.forEach(item => prevByKey.set(normalizeKey(item.plate), item));
+            prev.forEach(item => {
+              if (item.backendId) prevByBackendId.set(item.backendId, item);
+              prevByKey.set(normalizeKey(item.plate), item);
+            });
 
             const nextList: LiveVehicle[] = positionList.map((p) => {
               const plate = p.plateNumber || String(p.id ?? '');
               const key = normalizeKey(plate);
-              const existing = prevByKey.get(key);
+              const numericVehicleId = typeof p.id === 'number' ? p.id : Number(p.id) || undefined;
+              const existing = (numericVehicleId ? prevByBackendId.get(numericVehicleId) : undefined) || prevByKey.get(key);
               const foundAlert = alertByPlate.get(key);
               const parsedSeen = p?.lastSeenAt ? new Date(p.lastSeenAt).getTime() : NaN;
               const nextStatus = foundAlert ? foundAlert.status : (existing?.status || 'NORMAL');
@@ -1018,18 +1039,17 @@ export default function LiveTracking() {
               )
                 .trim()
                 .toUpperCase();
+              // Đồng bộ tuyệt đối tài xế phụ trách từ Fleet Management (bảng vehicles trong DB); chưa phân công thì hiển thị rõ ràng
               const resolvedDriver =
-                (p.driverName && p.driverName.trim()) ||
-                p.currentContract?.customerName ||
-                (p.status === 'RENTED' ? 'Đang vận hành' : 'Chưa xếp tài');
+                (p.driverName && p.driverName.trim()) || UNASSIGNED_DRIVER_LABEL;
               const resolvedDriverPhone =
-                (p.driverPhone && p.driverPhone.trim()) ||
-                p.currentContract?.customerPhone ||
-                '---';
+                (p.driverPhone && p.driverPhone.trim()) || '---';
 
               if (existing) {
                 return {
                   ...existing,
+                  backendId: numericVehicleId ?? existing.backendId,
+                  vehicleStatus: p.status || existing.vehicleStatus,
                   deviceCode: resolvedDeviceCode || existing.deviceCode,
                   model: resolvedModel,
                   driver: resolvedDriver,
@@ -1048,12 +1068,14 @@ export default function LiveTracking() {
 
               return {
                 id: plate,
+                backendId: numericVehicleId,
                 tenantId,
                 plate,
                 deviceCode: resolvedDeviceCode || undefined,
                 model: resolvedModel,
                 driver: resolvedDriver,
                 driverPhone: resolvedDriverPhone,
+                vehicleStatus: p.status || undefined,
                 speed: Number(p.speed || 0),
                 status: nextStatus,
                 statusLabel,
@@ -1091,11 +1113,13 @@ export default function LiveTracking() {
     const handleVehicleSync = () => {
       void fetchLiveTelemetry();
     };
-    window.addEventListener('dl_vehicles_updated', handleVehicleSync);
+    const unsubscribeFleet = subscribeFleetSync(() => handleVehicleSync());
+    window.addEventListener('storage', handleVehicleSync);
     return () => {
       isMounted = false;
       clearInterval(interval);
-      window.removeEventListener('dl_vehicles_updated', handleVehicleSync);
+      unsubscribeFleet();
+      window.removeEventListener('storage', handleVehicleSync);
     };
   }, [tenantId]);
 
@@ -1584,10 +1608,21 @@ export default function LiveTracking() {
 
     syncAiData();
     const interval = setInterval(syncAiData, 500);
+    const handleSyncRefresh = () => {
+      void syncAiData();
+    };
+    const unsubscribeAlertSync = subscribeCameraSync((msg) => {
+      if (msg.type === 'CAMERA_ALERT_SAVED') {
+        void syncAiData();
+      }
+    });
+    window.addEventListener('dl_offline_sync_completed', handleSyncRefresh);
 
     return () => {
       isMounted = false;
       clearInterval(interval);
+      unsubscribeAlertSync();
+      window.removeEventListener('dl_offline_sync_completed', handleSyncRefresh);
     };
   }, [activeVehicle?.plate, evidenceFolder]);
 
@@ -2087,6 +2122,43 @@ export default function LiveTracking() {
           )}
         </div>
       </div>
+
+      {/* Thanh trạng thái đồng bộ ảnh vi phạm ngoại tuyến khi mạng vừa phục hồi */}
+      {(offlineSyncState.counts.totalItems > 0 || offlineSyncState.lastSyncNotice) && (
+        <div
+          className={`mx-4 mt-3 px-4 py-2 rounded-xl text-xs font-medium flex flex-wrap items-center justify-between gap-2 border ${
+            offlineSyncState.counts.totalItems > 0
+              ? 'bg-amber-50 border-amber-200 text-amber-900'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {offlineSyncState.counts.totalItems > 0 ? (
+              <CloudUpload className="w-4 h-4 shrink-0 text-amber-700" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            )}
+            <span className="truncate">
+              {offlineSyncState.counts.totalItems > 0
+                ? `Đang chờ đồng bộ ngoại tuyến: ${offlineSyncState.counts.alertCount} cảnh báo • ${offlineSyncState.counts.evidenceCount} ảnh vi phạm`
+                : offlineSyncState.lastSyncNotice}
+            </span>
+          </div>
+          {offlineSyncState.counts.totalItems > 0 && offlineSyncState.isOnline && (
+            <button
+              type="button"
+              onClick={() => void syncOfflineQueueGlobally()}
+              disabled={offlineSyncState.isSyncing}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${offlineSyncState.isSyncing ? 'animate-spin' : ''}`}
+              />
+              <span>{offlineSyncState.isSyncing ? 'Đang đồng bộ...' : 'Đồng bộ ngay'}</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Thanh thông báo khẩn cấp Mức Đỏ (chỉ hiện khi thực sự có xe đang Cảnh báo đỏ) hoặc phản hồi phát còi */}
       {(cabinAlarmAlert || liveEmergencyBanner) && (

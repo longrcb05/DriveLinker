@@ -10,6 +10,22 @@ import { AuthenticatedDeviceContext } from '@/common/security/DeviceAuthenticati
 import AiLiveStateManager from '@/ai/service/AiLiveStateManager';
 
 /**
+ * Chỉ coi 2 bản ghi khác eventId là trùng lặp gần khi một bên đến từ cầu nối HF IoT (ALT-)
+ * và bên còn lại đến từ cầu nối trình duyệt dự phòng (CAM-) trong cùng 1 khoảnh khắc.
+ * Các sự kiện độc lập từ cùng 1 thiết bị Edge AI (ALT-1, ALT-2, ALT-3) hoặc bộ đệm ngoại tuyến
+ * (OFFLINE-1, OFFLINE-2, OFFLINE-3) khi đồng bộ lại sau khi mất mạng sẽ KHÔNG bị bỏ sót.
+ */
+function isCrossBridgeNearDuplicate(incomingEventId: string, existingEventId: string): boolean {
+  const inc = incomingEventId.trim().toUpperCase();
+  const ext = existingEventId.trim().toUpperCase();
+  const incIsAlt = inc.startsWith('ALT-');
+  const extIsAlt = ext.startsWith('ALT-');
+  const incIsCam = inc.startsWith('CAM-');
+  const extIsCam = ext.startsWith('CAM-');
+  return (incIsAlt && extIsCam) || (incIsCam && extIsAlt);
+}
+
+/**
  * Service lưu trữ, truy vấn và xử lý Cảnh báo (Alerts).
  * Tương ứng 1:1 với com.drivelinker.alert.service.AlertService trong Java.
  */
@@ -84,7 +100,7 @@ export class AlertService {
       await AiLiveStateManager.persistToDb(device.deviceCode);
     }
 
-    // Idempotency check: Tránh trùng lặp sự kiện theo eventId hoặc trong cửa sổ 3 giây cùng xe + cùng loại
+    // Idempotency check: Tránh trùng lặp tuyệt đối theo eventId và chống trùng chéo giữa HF IoT <-> FE Bridge
     const existingAlert = await prisma.alert.findUnique({
       where: { eventId: parsed.eventId },
     });
@@ -92,18 +108,20 @@ export class AlertService {
       return;
     }
 
-    const windowStart = new Date(occurredAtDate.getTime() - 3000);
-    const windowEnd = new Date(occurredAtDate.getTime() + 3000);
-    const nearDuplicate = await prisma.alert.findFirst({
+    const windowStart = new Date(occurredAtDate.getTime() - 1500);
+    const windowEnd = new Date(occurredAtDate.getTime() + 1500);
+    const nearDuplicates = await prisma.alert.findMany({
       where: {
         organizationId: device.organizationId,
         vehicleId: vehicle.id,
         alertType: parsed.alertType,
+        severityLevel: parsed.severityLevel,
         occurredAt: { gte: windowStart, lte: windowEnd },
       },
-      select: { id: true },
+      select: { id: true, eventId: true },
+      take: 5,
     });
-    if (nearDuplicate) {
+    if (nearDuplicates.some((d) => isCrossBridgeNearDuplicate(parsed.eventId, d.eventId))) {
       return;
     }
 
@@ -159,7 +177,9 @@ export class AlertService {
       },
     });
 
-    if (hasValidAlertCoords || explicitMoving) {
+    const isNewerThanLastSeen =
+      !vehicle.lastSeenAt || occurredAtDate.getTime() >= vehicle.lastSeenAt.getTime();
+    if ((hasValidAlertCoords || explicitMoving) && isNewerThanLastSeen) {
       try {
         await prisma.vehicle.update({
           where: { id: vehicle.id },
@@ -425,23 +445,29 @@ export class AlertService {
       };
     }
 
-    // 2. Chống ghi đúp trong cửa sổ 3 giây cho cùng xe & cùng loại cảnh báo (tránh trùng giữa HF IoT & FE Bridge)
-    const windowStart = new Date(occurredAtDate.getTime() - 3000);
-    const windowEnd = new Date(occurredAtDate.getTime() + 3000);
-    const nearDuplicate = await prisma.alert.findFirst({
+    // 2. Chống ghi đúp chéo giữa HF IoT (ALT-) & FE Bridge (CAM-) trong cùng 1.5s & cùng mức độ nghiêm trọng,
+    // nhưng KHÔNG bỏ sót các sự kiện độc lập được đồng bộ nối tiếp từ bộ đệm ngoại tuyến (AI_07)
+    const windowStart = new Date(occurredAtDate.getTime() - 1500);
+    const windowEnd = new Date(occurredAtDate.getTime() + 1500);
+    const nearDuplicates = await prisma.alert.findMany({
       where: {
         organizationId,
         vehicleId: vehicle.id,
         alertType: parsed.alertType,
+        severityLevel: parsed.severityLevel,
         occurredAt: { gte: windowStart, lte: windowEnd },
       },
-      select: { id: true },
+      select: { id: true, eventId: true },
+      take: 5,
     });
-    if (nearDuplicate) {
+    const matchedNearDup = nearDuplicates.find((d) =>
+      isCrossBridgeNearDuplicate(parsed.eventId, d.eventId)
+    );
+    if (matchedNearDup) {
       return {
         saved: false,
         skipped: true,
-        alertId: nearDuplicate.id.toString(),
+        alertId: matchedNearDup.id.toString(),
         vehiclePlate: vehicle.licensePlate,
       };
     }
@@ -473,7 +499,9 @@ export class AlertService {
       },
     });
 
-    if (hasValidCoords || explicitMoving) {
+    const isNewerThanLastSeen =
+      !vehicle.lastSeenAt || occurredAtDate.getTime() >= vehicle.lastSeenAt.getTime();
+    if ((hasValidCoords || explicitMoving) && isNewerThanLastSeen) {
       try {
         await prisma.vehicle.update({
           where: { id: vehicle.id },

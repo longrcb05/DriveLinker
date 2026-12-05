@@ -11,6 +11,19 @@ import { ConflictError, AppError } from '@/common/errors/ApiErrorHandler';
  * Tương ứng 1:1 với com.drivelinker.rental.service.RentalContractService trong Java.
  */
 export class RentalContractService {
+  private static getAssignedDriverName(raw?: string | null): string | null {
+    const trimmed = String(raw || '').trim();
+    if (
+      !trimmed ||
+      trimmed === 'Chưa xếp tài' ||
+      trimmed === 'Chưa phân công' ||
+      trimmed.toLowerCase() === 'unassigned'
+    ) {
+      return null;
+    }
+    return trimmed;
+  }
+
   /**
    * Tạo hợp đồng mới ở trạng thái DRAFT
    */
@@ -79,6 +92,13 @@ export class RentalContractService {
 
     if (vehicle.status !== 'AVAILABLE' && vehicle.status !== 'RESERVED') {
       throw new ConflictError('Phương tiện không sẵn sàng cho thuê.');
+    }
+
+    const existingAssignedDriver = this.getAssignedDriverName(vehicle.driverName);
+    if (existingAssignedDriver) {
+      throw new ConflictError(
+        `Phương tiện ${vehicle.licensePlate} hiện đã có tài xế phụ trách (${existingAssignedDriver}), không thể lập hợp đồng mới.`
+      );
     }
 
     const overlappingContracts = await prisma.rentalContract.findMany({
@@ -256,18 +276,29 @@ export class RentalContractService {
       if (nextVehicle.status !== 'AVAILABLE') {
         throw new ConflictError(`Phương tiện ${nextVehicle.licensePlate} hiện không ở trạng thái Sẵn sàng cho thuê.`);
       }
+      const nextAssignedDriver = this.getAssignedDriverName(nextVehicle.driverName);
+      if (nextAssignedDriver) {
+        throw new ConflictError(
+          `Phương tiện ${nextVehicle.licensePlate} hiện đã có tài xế phụ trách (${nextAssignedDriver}), không thể chuyển hợp đồng sang xe này.`
+        );
+      }
       updateData.vehicleId = requestedVehicleId;
     }
 
     const updated = await prisma.$transaction(async (tx) => {
       if (isChangingVehicle && requestedVehicleId && existing.status === ContractStatus.ACTIVE) {
+        // Tài xế phụ trách chính là khách hàng thuê xe: giải phóng xe cũ và đồng bộ khách thuê sang xe mới
         await tx.vehicle.update({
           where: { id: existing.vehicleId },
-          data: { status: 'AVAILABLE' },
+          data: { status: 'AVAILABLE', driverName: null, driverPhone: null },
         });
         await tx.vehicle.update({
           where: { id: requestedVehicleId },
-          data: { status: 'RENTED' },
+          data: {
+            status: 'RENTED',
+            driverName: existing.customer?.fullName?.trim() || null,
+            driverPhone: existing.customer?.phone?.trim() || null,
+          },
         });
       }
 
@@ -335,7 +366,7 @@ export class RentalContractService {
   }
 
   /**
-   * Bàn giao xe (CONFIRMED -> ACTIVE, tạo MonitoringSession)
+   * Bàn giao xe (DRAFT | CONFIRMED -> ACTIVE, tạo MonitoringSession)
    */
   public static async handoverVehicle(contractId: number, organizationId: number): Promise<void> {
     const contract = await prisma.rentalContract.findFirst({
@@ -347,8 +378,11 @@ export class RentalContractService {
       throw new AppError('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.', 404);
     }
 
-    if (contract.status !== ContractStatus.CONFIRMED) {
-      throw new ConflictError('Hợp đồng phải được CONFIRMED (xác nhận) mới có thể bàn giao xe.');
+    if (
+      contract.status !== ContractStatus.CONFIRMED &&
+      contract.status !== ContractStatus.DRAFT
+    ) {
+      throw new ConflictError('Chỉ có thể bàn giao xe đối với hợp đồng ở trạng thái DRAFT hoặc CONFIRMED.');
     }
 
     const vehicle = contract.vehicle;
@@ -357,29 +391,45 @@ export class RentalContractService {
     }
 
     // Cập nhật nguyên tử trạng thái hợp đồng & xe chống race condition khi 2 người bàn giao cùng lúc
-    // Nếu xe chưa có tài xế phụ trách riêng thì tự động liên kết tên/SĐT người thuê của hợp đồng bàn giao
+    // Đồng bộ tên & SĐT khách thuê (tài xế tự lái) lên phương tiện để Fleet Management & Live Tracking khớp 100%
     await prisma.$transaction(async (tx) => {
+      const overlapping = await tx.rentalContract.findFirst({
+        where: {
+          id: { not: contractId },
+          vehicleId: contract.vehicleId,
+          status: { in: [ContractStatus.ACTIVE, ContractStatus.CONFIRMED] },
+          startTime: { lt: contract.endTime },
+          endTime: { gt: contract.startTime },
+        },
+        select: { id: true },
+      });
+      if (overlapping) {
+        throw new ConflictError('Phương tiện đã có hợp đồng ACTIVE/CONFIRMED trùng khoảng thời gian.');
+      }
+
       const claimContract = await tx.rentalContract.updateMany({
-        where: { id: contractId, organizationId, status: ContractStatus.CONFIRMED },
+        where: {
+          id: contractId,
+          organizationId,
+          status: { in: [ContractStatus.DRAFT, ContractStatus.CONFIRMED] },
+        },
         data: { status: ContractStatus.ACTIVE },
       });
       if (claimContract.count === 0) {
         throw new ConflictError('Hợp đồng vừa được bàn giao hoặc thay đổi trạng thái.');
       }
 
-      const vehicleUpdateData: { status: string; driverName?: string; driverPhone?: string } = {
+      const vehicleHandoverData: { status: string; driverName?: string; driverPhone?: string | null } = {
         status: 'RENTED',
       };
-      if (!vehicle.driverName?.trim() && contract.customer?.fullName?.trim()) {
-        vehicleUpdateData.driverName = contract.customer.fullName.trim();
-        if (!vehicle.driverPhone?.trim() && contract.customer?.phone?.trim()) {
-          vehicleUpdateData.driverPhone = contract.customer.phone.trim();
-        }
+      if (contract.customer?.fullName?.trim()) {
+        vehicleHandoverData.driverName = contract.customer.fullName.trim();
+        vehicleHandoverData.driverPhone = contract.customer.phone?.trim() || null;
       }
 
       const claimVehicle = await tx.vehicle.updateMany({
         where: { id: vehicle.id, status: { in: ['AVAILABLE', 'RESERVED'] } },
-        data: vehicleUpdateData,
+        data: vehicleHandoverData,
       });
       if (claimVehicle.count === 0) {
         throw new ConflictError('Phương tiện vừa được gán cho một hợp đồng khác.');
@@ -429,6 +479,7 @@ export class RentalContractService {
         throw new ConflictError('Hợp đồng vừa được trả xe hoặc thay đổi bởi người khác.');
       }
 
+      // Giải phóng trạng thái xe nhưng bảo toàn tài xế phụ trách của phương tiện từ Fleet Management
       await tx.vehicle.update({
         where: { id: vehicle.id },
         data: { status: 'AVAILABLE' },
