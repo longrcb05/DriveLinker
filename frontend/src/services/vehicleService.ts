@@ -563,6 +563,45 @@ class VehicleService {
               rawLng >= -180 &&
               rawLng <= 180;
 
+            const hasBeDevices =
+              Array.isArray(beVehicle.devices) ||
+              'gpsSerial' in beVehicle ||
+              'cameraSerial' in beVehicle;
+            const beDevicesList = Array.isArray(beVehicle.devices)
+              ? (beVehicle.devices as Array<Record<string, unknown>>)
+              : [];
+            const findBeDeviceByCat = (cat: 'GPS' | 'CAMERA') =>
+              beDevicesList.find((d) => {
+                const rawCat = String(d.category || '').toUpperCase();
+                if (rawCat === cat) return true;
+                const rawType = String(d.deviceType || '').toUpperCase();
+                return cat === 'GPS'
+                  ? rawType.includes('GPS') || rawType.includes('TRACK')
+                  : rawType.includes('CAM') || rawType.includes('DMS') || rawType.includes('AI');
+              });
+            const beGpsDevice = findBeDeviceByCat('GPS');
+            const beCamDevice = findBeDeviceByCat('CAMERA');
+
+            const resolvedGpsSerial = hasBeDevices
+              ? String(beVehicle.gpsSerial ?? beGpsDevice?.serialNumber ?? beGpsDevice?.deviceCode ?? '').trim()
+              : (existing?.gpsSerial || '');
+            const resolvedGpsImei = hasBeDevices
+              ? String(beVehicle.gpsImei ?? beGpsDevice?.imei ?? '').trim()
+              : (existing?.gpsImei || '');
+            const resolvedGpsInstallDate = hasBeDevices
+              ? String(beVehicle.gpsInstallDate ?? beGpsDevice?.installedAt ?? '').trim()
+              : (existing?.gpsInstallDate || '');
+
+            const resolvedCameraSerial = hasBeDevices
+              ? String(beVehicle.cameraSerial ?? beCamDevice?.serialNumber ?? beCamDevice?.deviceCode ?? '').trim()
+              : (existing?.cameraSerial || '');
+            const resolvedCameraImei = hasBeDevices
+              ? String(beVehicle.cameraImei ?? beCamDevice?.imei ?? '').trim()
+              : (existing?.cameraImei || '');
+            const resolvedCameraInstallDate = hasBeDevices
+              ? String(beVehicle.cameraInstallDate ?? beCamDevice?.installedAt ?? '').trim()
+              : (existing?.cameraInstallDate || '');
+
             syncedForTenant.push({
               ...(existing || {}),
               id: plate,
@@ -582,8 +621,14 @@ class VehicleService {
               lat: hasValidBeCoords ? rawLat : undefined,
               lng: hasValidBeCoords ? rawLng : undefined,
               lastSeenAt: beVehicle.lastSeenAt ? String(beVehicle.lastSeenAt) : undefined,
-              gpsOnline: Boolean(hasValidBeCoords && beVehicle.lastSeenAt),
-              cameraOnline: beVehicle.status === 'RENTED' ? true : (existing?.cameraOnline ?? false),
+              gpsSerial: resolvedGpsSerial,
+              gpsImei: resolvedGpsImei,
+              gpsInstallDate: resolvedGpsInstallDate,
+              cameraSerial: resolvedCameraSerial,
+              cameraImei: resolvedCameraImei,
+              cameraInstallDate: resolvedCameraInstallDate,
+              gpsOnline: Boolean(hasValidBeCoords && beVehicle.lastSeenAt) || Boolean(resolvedGpsSerial),
+              cameraOnline: beVehicle.status === 'RENTED' ? true : Boolean(resolvedCameraSerial),
               tenantId,
               createdAt: beVehicle.createdAt ? new Date(String(beVehicle.createdAt)).getTime() : (existing?.createdAt || Date.now()),
               updatedAt: Date.now()

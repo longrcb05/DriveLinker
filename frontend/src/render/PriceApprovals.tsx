@@ -487,15 +487,19 @@ export default function PriceApprovals() {
                     <div className="w-14 h-14 bg-rose-50 text-rose-600 rounded-2xl flex items-center justify-center mx-auto shadow-inner">
                         <ShieldAlert className="w-8 h-8" />
                     </div>
-                    <h3 className="text-lg font-bold text-slate-800">Truy cập bị từ chối</h3>
+                    <h3 className="text-lg font-bold text-slate-800">
+                        {language === 'vi' ? 'Truy cập bị từ chối' : 'Access Denied'}
+                    </h3>
                     <p className="text-xs text-slate-500 leading-relaxed">
-                        Chức năng Phê duyệt đơn giá chỉ dành riêng cho tài khoản Quản lý (Manager / Admin). Nhân viên (Staff) không có quyền truy cập khu vực này.
+                        {language === 'vi'
+                            ? 'Chức năng Phê duyệt đơn giá chỉ dành riêng cho tài khoản Quản lý (Manager / Admin). Nhân viên (Staff) không có quyền truy cập khu vực này.'
+                            : 'Price Approval is restricted to Manager / Admin accounts. Staff accounts do not have permission to access this area.'}
                     </p>
                     <button
                         onClick={() => navigate('/overview')}
                         className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition cursor-pointer"
                     >
-                        Quay về Trang Tổng quan
+                        {language === 'vi' ? 'Quay về Trang Tổng quan' : 'Back to Dashboard'}
                     </button>
                 </div>
             </div>

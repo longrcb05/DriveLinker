@@ -321,9 +321,13 @@ export class CorePlatformService {
       vehicle = await prisma.vehicle.findUnique({ where: { id: data.vehicleId } });
       if (!vehicle) throw new Error('Không tìm thấy phương tiện cần gắn thiết bị.');
     } else if (cleanPlate) {
+      const compactPlate = cleanPlate.replace(/\./g, '');
+      const plateCandidates = compactPlate !== cleanPlate ? [cleanPlate, compactPlate] : [cleanPlate];
       vehicle = await prisma.vehicle.findFirst({
         where: {
-          licensePlate: { equals: cleanPlate, mode: 'insensitive' },
+          OR: plateCandidates.map((candidate) => ({
+            licensePlate: { equals: candidate, mode: 'insensitive' as const },
+          })),
           ...(targetOrgId ? { organizationId: targetOrgId } : {}),
         },
       });

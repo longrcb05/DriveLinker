@@ -91,11 +91,18 @@
 4. **`BL_06`**: Thêm hàm `validateProofImageFile()` kiểm tra đồng thời MIME type (`image/png`, `image/jpeg`, `image/webp`), đuôi tệp và dung lượng ≤ 5MB trên cả 2 form tải ảnh minh chứng, báo lỗi rõ khi chọn tệp sai định dạng và giữ nguyên xem trước ảnh.
 
 ### Nhóm 6 — Liên kết thiết bị IoT & Giao diện Song ngữ (`IO_04`, `AD_04`)
-1. **`IO_04`**: Cập nhật `CorePlatformService.assignDevice()` phân loại thiết bị theo nhóm (`CAMERA` vs `GPS`). Cho phép mỗi xe gắn đồng thời **01 Camera AI + 01 thiết bị GPS**, chỉ chặn `409 Conflict` khi gắn trùng 2 thiết bị cùng nhóm trên cùng một xe. Cập nhật hướng dẫn rõ tại `AdminDevices.tsx`.
-2. **`AD_04`**: Rà soát và dịch sang song ngữ VI/EN các chuỗi còn hardcode tiếng Việt trên Enterprise Portal:
-   - `FleetManagement.tsx`: bổ sung `formatSeatPayload()` dịch `5 Chỗ`/`7 Chỗ` → `5 Seats`/`7 Seats`, dịch năm sản xuất và các nhãn thông tin GPS/Camera AI trong chi tiết xe.
-   - `ContractManagement.tsx`: dịch toàn bộ nhãn trạng thái hợp đồng (`DRAFT`, `CONFIRMED`, `CANCELLED`), tiến độ thu hồi, nút thao tác (`Sửa`, `Bàn giao xe`, `Sửa giá`, `Chờ duyệt sửa`, `Đã duyệt sửa`, `Bị từ chối`).
-   - `Overview.tsx` & `LiveTracking.tsx`: dịch nhãn tăng trưởng doanh thu, trạng thái an toàn, nút `Bật Camera`, chỉ số `Mệt mỏi`, `Không phát hiện khuôn mặt`.
+1. **`IO_04`**:
+   - **Cho phép gắn đồng thời 01 Camera AI + 01 thiết bị GPS trên cùng một xe**: Cập nhật `CorePlatformService.assignDevice()` phân loại thiết bị theo nhóm (`CAMERA` vs `GPS`), hỗ trợ tìm biển số linh hoạt có dấu chấm hoặc bỏ dấu chấm (VD: `43A-567.89` khớp cả `43A-56789`), tự động chuyển trạng thái thiết bị sang `IN_USE` (`Active/Bound`), và chỉ chặn `409 Conflict` khi gắn trùng 2 thiết bị cùng nhóm trên cùng một xe.
+   - **Hiển thị đầy đủ cả 2 thiết bị trên Hồ sơ Phương tiện (Vehicle Profile)**:
+     - Backend: cập nhật `VehicleService.ts` (`getAllVehicle`, `getVehicleById`, `updateVehicle`, `inspectVehicle`) include quan hệ `devices` và mở rộng `VehicleResponse.ts` trả về danh sách `devices[]` cùng các trường `gpsSerial`, `gpsImei`, `gpsInstallDate`, `cameraSerial`, `cameraImei`, `cameraInstallDate`.
+     - Frontend: cập nhật `vehicleService.ts` (`syncWithBackend`) đồng bộ đầy đủ cả GPS & Camera AI từ API về hồ sơ xe; cập nhật `AdminDevices.tsx` áp dụng kiểm tra cùng loại (`Camera` vs `DL GPS`), luôn cập nhật trạng thái `Đang sử dụng` và đồng bộ tức thì sang `sys_vehicles` cả ở chế độ API lẫn offline/demo; cập nhật thẻ thiết bị trong `FleetManagement.tsx` hiển thị trạng thái thực tế (`Đã kích hoạt / Đã liên kết` / `Active / Bound`).
+2. **`AD_04`**: Rà soát toàn bộ 5 component chính của Enterprise Portal (`Overview`, `FleetManagement`, `ContractManagement`, `LiveTracking`, `Analytics`) cùng `Settings` & `PriceApprovals`, xử lý triệt để các nhãn tiếng Việt còn sót và đồng bộ tức thì huy hiệu cảnh báo 3 cấp độ (**Yellow / Orange / Red**) khi chuyển VI ↔ EN:
+   - `Overview.tsx`: thêm các helper dịch theo ngôn ngữ hiện tại (`localizeOverviewSafetyLabel`, `localizeOverviewDriver`, `localizeOverviewAlertType`, `localizeOverviewAlertMessage`, `localizeOverviewGrowth`), dịch huy hiệu 3 mức trên bản đồ (`Red Alert` / `Orange Alert` / `Yellow Alert` / `Safe`), Popup thông tin xe và ngăn Cảnh báo.
+   - `FleetManagement.tsx`: bổ sung `formatSeatPayload()` dịch `5 Chỗ`/`7 Chỗ` → `5 Seats`/`7 Seats`, dịch nhãn tài xế chưa phân công trong chi tiết xe (`isUnassignedDriverLabel`), nhãn form thêm/sửa xe và trạng thái phần cứng GPS/Camera AI (`Active / Bound` / `Unbound`).
+   - `ContractManagement.tsx`: dịch toàn bộ trạng thái hợp đồng (`DRAFT`, `CONFIRMED`, `CANCELLED`), tiến độ thu hồi, nút thao tác, và các modal Xác nhận bàn giao xe / Xóa bản nháp / Thông báo.
+   - `LiveTracking.tsx`: dịch toàn bộ `formatEmergencyViolationLabel`, `formatEvidenceTypeName`, `formatActionTaken`, tiêu đề `behaviorTitle`, nút `Bật/Tắt Camera`, thanh đồng bộ ngoại tuyến, biểu ngữ khẩn cấp, hành động can thiệp cabin, trạng thái EAR và huy hiệu 3 mức trên từng thẻ bằng chứng (`Red` / `Orange` / `Yellow`).
+   - `Analytics.tsx`: dịch huy hiệu cảnh báo 3 mức (`Red Alert` / `Orange Alert` / `Yellow Alert`), cột tài xế chưa phân công, toàn bộ modal Xử lý sự cố (các biện pháp nhanh, nút `Hủy bỏ` / `Xác nhận đã xử lý`) và toàn bộ modal Xem trước Báo cáo An toàn.
+   - `Settings.tsx` & `PriceApprovals.tsx`: dịch các nhãn cảnh báo trùng IP, tài khoản thiết bị và màn hình từ chối truy cập phân quyền.
 
 ---
 
@@ -113,28 +120,31 @@
 9. `backend-next/src/app/api/contracts/[id]/recall-complete/route.ts`
 10. `backend-next/src/app/api/tenant/settings/route.ts` *(tạo mới)*
 11. `backend-next/src/core/service/CorePlatformService.ts`
+12. `backend-next/src/vehicle/service/VehicleService.ts`
+13. `backend-next/src/vehicle/dto/VehicleResponse.ts`
 
 ### Frontend (`frontend`)
-12. `frontend/src/api/analyticsService.ts`
-13. `frontend/src/api/customerService.ts`
-14. `frontend/src/api/coreAdminService.ts`
-15. `frontend/src/render/Analytics.tsx`
-16. `frontend/src/render/CreateContract.tsx`
-17. `frontend/src/render/ContractManagement.tsx`
-18. `frontend/src/render/PriceApprovals.tsx`
-19. `frontend/src/components/VehicleRecallModal.tsx`
-20. `frontend/src/render/FleetManagement.tsx`
-21. `frontend/src/render/Settings.tsx`
-22. `frontend/src/render/Overview.tsx`
-23. `frontend/src/render/LiveTracking.tsx`
-24. `frontend/src/render/admin/adminBillingShared.ts`
-25. `frontend/src/render/admin/AdminBillingManagement.tsx`
-26. `frontend/src/render/admin/AdminDashboard.tsx`
-27. `frontend/src/render/admin/AdminTenantList.tsx`
-28. `frontend/src/render/admin/AdminDevices.tsx`
+14. `frontend/src/api/analyticsService.ts`
+15. `frontend/src/api/customerService.ts`
+16. `frontend/src/api/coreAdminService.ts`
+17. `frontend/src/services/vehicleService.ts`
+18. `frontend/src/render/Analytics.tsx`
+19. `frontend/src/render/CreateContract.tsx`
+20. `frontend/src/render/ContractManagement.tsx`
+21. `frontend/src/render/PriceApprovals.tsx`
+22. `frontend/src/components/VehicleRecallModal.tsx`
+23. `frontend/src/render/FleetManagement.tsx`
+24. `frontend/src/render/Settings.tsx`
+25. `frontend/src/render/Overview.tsx`
+26. `frontend/src/render/LiveTracking.tsx`
+27. `frontend/src/render/admin/adminBillingShared.ts`
+28. `frontend/src/render/admin/AdminBillingManagement.tsx`
+29. `frontend/src/render/admin/AdminDashboard.tsx`
+30. `frontend/src/render/admin/AdminTenantList.tsx`
+31. `frontend/src/render/admin/AdminDevices.tsx`
 
 ### Test Runner
-29. `tests/test_live_state.js`
+32. `tests/test_live_state.js`
 
 ---
 
@@ -155,8 +165,8 @@
 | Hạng mục kiểm tra | Lệnh thực thi | Kết quả |
 |---|---|---|
 | Backend TypeScript Check | `cd backend-next; npx tsc --noEmit` | **0 lỗi** trên toàn bộ các file đã chỉnh sửa/tạo mới *(5 lỗi pre-existing tại `ZodSchemas.ts` không thuộc phạm vi thay đổi)* |
-| Frontend ESLint Check | `cd frontend; npm run lint` | **PASS — 0 errors** (15 warnings pre-existing) |
-| Frontend Production Build | `cd frontend; npm run build` (`tsc -b && vite build`) | **PASS — Built in 3.52s** (2.046 modules) |
+| Frontend ESLint Check | `cd frontend; npm run lint` | **PASS — 0 errors** (16 warnings pre-existing) |
+| Frontend Production Build | `cd frontend; npm run build` (`tsc -b && vite build`) | **PASS — Built in 3.01s** (2.046 modules) |
 | Project Test Suite (`npm test`) | `npm test` (`test_ai_sync.js && test_live_state.js`) | **PASS — 100%** |
 | Full 22-Case Verification Suite | `node verify_all_22_testcases.js` | **PASS — 22/22** |
 

@@ -1423,7 +1423,11 @@ export default function Analytics() {
                       {e.date} <span className="text-slate-400 ml-1">{e.time}</span>
                     </td>
                     <td className="p-4 font-bold text-slate-800">{e.vehicle}</td>
-                    <td className="p-4 text-slate-600">{e.driver}</td>
+                    <td className="p-4 text-slate-600">
+                      {!e.driver || e.driver === 'Chưa xếp tài' || e.driver === 'Chưa phân công'
+                        ? (language === 'vi' ? 'Chưa phân công' : 'Unassigned')
+                        : e.driver}
+                    </td>
                     <td className="p-4">
                       <span className="font-bold text-slate-700">{getEventTypeName(e.type)}</span>
                       <span className={`ml-2 text-[9px] px-1.5 py-0.5 rounded border font-bold ${e.warningTier === 'RED' || e.severity === 'HIGH' ? 'border-rose-200 text-rose-600 bg-rose-50' :
@@ -1431,10 +1435,10 @@ export default function Analytics() {
                           'border-amber-200 text-amber-700 bg-amber-50'
                         }`}>
                         {e.warningTier === 'RED' || e.severity === 'HIGH'
-                          ? (language === 'vi' ? 'Cảnh báo đỏ' : 'RED')
+                          ? (language === 'vi' ? 'Cảnh báo đỏ' : 'Red Alert')
                           : e.warningTier === 'ORANGE'
-                            ? (language === 'vi' ? 'Cảnh báo cam' : 'ORANGE')
-                            : (language === 'vi' ? 'Cảnh báo vàng' : 'YELLOW')}
+                            ? (language === 'vi' ? 'Cảnh báo cam' : 'Orange Alert')
+                            : (language === 'vi' ? 'Cảnh báo vàng' : 'Yellow Alert')}
                       </span>
                     </td>
                     {/* chức năng " Mới " / " Đang xử lý " / " Đã xử lý " */}
@@ -1547,16 +1551,26 @@ export default function Analytics() {
               {/* Thẻ tóm tắt thông tin vi phạm */}
               <div className="bg-slate-50/80 rounded-xl p-3.5 border border-slate-200/90 grid grid-cols-2 gap-2.5 text-xs">
                 <div>
-                  <span className="text-slate-400 block font-medium">Biển số &amp; Tài xế:</span>
+                  <span className="text-slate-400 block font-medium">
+                    {language === 'vi' ? 'Biển số & Tài xế:' : 'Vehicle & Driver:'}
+                  </span>
                   <span className="font-bold text-slate-900">{pendingEvent.vehicle}</span>
-                  <span className="text-slate-600 ml-1.5">({pendingEvent.driver})</span>
+                  <span className="text-slate-600 ml-1.5">
+                    ({!pendingEvent.driver || pendingEvent.driver === 'Chưa xếp tài' || pendingEvent.driver === 'Chưa phân công'
+                      ? (language === 'vi' ? 'Chưa phân công' : 'Unassigned')
+                      : pendingEvent.driver})
+                  </span>
                 </div>
                 <div>
-                  <span className="text-slate-400 block font-medium">Thời gian ghi nhận:</span>
+                  <span className="text-slate-400 block font-medium">
+                    {language === 'vi' ? 'Thời gian ghi nhận:' : 'Recorded At:'}
+                  </span>
                   <span className="font-semibold text-slate-700 font-mono">{pendingEvent.date} {pendingEvent.time}</span>
                 </div>
                 <div className="col-span-2 flex items-center justify-between pt-2 border-t border-slate-200/60 mt-0.5">
-                  <span className="text-slate-500 font-medium">Hành vi vi phạm:</span>
+                  <span className="text-slate-500 font-medium">
+                    {language === 'vi' ? 'Hành vi vi phạm:' : 'Violation Type:'}
+                  </span>
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-slate-800">{getEventTypeName(pendingEvent.type)}</span>
                     <span className={`text-[10px] px-2 py-0.5 rounded font-bold border ${
@@ -1564,7 +1578,11 @@ export default function Analytics() {
                       pendingEvent.severity === 'MEDIUM' ? 'bg-amber-50 text-amber-600 border-amber-200' :
                       'bg-sky-50 text-sky-600 border-sky-200'
                     }`}>
-                      {pendingEvent.severity === 'HIGH' ? 'Mức độ Cao' : pendingEvent.severity === 'MEDIUM' ? 'Trung bình' : 'Thấp'}
+                      {pendingEvent.severity === 'HIGH'
+                        ? (language === 'vi' ? 'Mức độ Cao' : 'High Severity')
+                        : pendingEvent.severity === 'MEDIUM'
+                          ? (language === 'vi' ? 'Trung bình' : 'Medium')
+                          : (language === 'vi' ? 'Thấp' : 'Low')}
                     </span>
                   </div>
                 </div>
@@ -1573,12 +1591,18 @@ export default function Analytics() {
               {/* Biện pháp can thiệp / xử lý nhanh */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                  Biện pháp can thiệp / xử lý nhanh <span className="text-rose-500">*</span>:
+                  {language === 'vi' ? 'Biện pháp can thiệp / xử lý nhanh' : 'Quick Intervention / Action'} <span className="text-rose-500">*</span>:
                 </label>
                 <div className="grid grid-cols-1 gap-2.5">
                   {RESOLUTION_QUICK_ACTIONS.map(action => {
                     const isSelected = selectedActionId === action.id;
                     const IconComp = action.icon;
+                    const localizedActionLabel =
+                      language === 'vi'
+                        ? action.label
+                        : action.id === 'CONTACT_COMPANION'
+                          ? 'Contact co-driver / companion listed on contract to alert the driver'
+                          : 'Other intervention measure';
                     return (
                       <button
                         key={action.id}
@@ -1591,7 +1615,7 @@ export default function Analytics() {
                             }
                           } else {
                             if (!resolutionNote.trim() || resolutionNote === 'Biện pháp khác') {
-                              setResolutionNote(action.label);
+                              setResolutionNote(localizedActionLabel);
                             }
                           }
                         }}
@@ -1608,12 +1632,12 @@ export default function Analytics() {
                         </div>
                         <div className="flex-1 min-w-0">
                           <p className={`text-xs font-bold leading-snug ${isSelected ? 'text-emerald-900' : 'text-slate-800'}`}>
-                            {action.label}
+                            {localizedActionLabel}
                           </p>
                         </div>
                         {isSelected && (
                           <span className="text-[10px] font-bold text-emerald-600 bg-emerald-100/80 px-2.5 py-0.5 rounded-full shrink-0">
-                            Đang chọn
+                            {language === 'vi' ? 'Đang chọn' : 'Selected'}
                           </span>
                         )}
                       </button>
@@ -1627,10 +1651,10 @@ export default function Analytics() {
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                   {selectedActionId === 'OTHER' ? (
                     <span>
-                      Ghi chú chi tiết biện pháp khác <span className="text-rose-500">*</span>:
+                      {language === 'vi' ? 'Ghi chú chi tiết biện pháp khác' : 'Detailed Note for Other Action'} <span className="text-rose-500">*</span>:
                     </span>
                   ) : (
-                    <span>Ghi chú chi tiết &amp; Tình trạng cụ thể:</span>
+                    <span>{language === 'vi' ? 'Ghi chú chi tiết & Tình trạng cụ thể:' : 'Detailed Notes & Current Status:'}</span>
                   )}
                 </label>
                 <textarea
@@ -1639,8 +1663,12 @@ export default function Analytics() {
                   onChange={e => setResolutionNote(e.target.value)}
                   placeholder={
                     selectedActionId === 'OTHER'
-                      ? "Nhập biện pháp xử lý hoặc tình trạng can thiệp thực tế tại đây..."
-                      : "Nhập thêm thông tin nếu có (ví dụ: Đã gọi người đi cùng lúc 14:35, xác nhận tài xế đã tỉnh táo...)"
+                      ? (language === 'vi'
+                        ? 'Nhập biện pháp xử lý hoặc tình trạng can thiệp thực tế tại đây...'
+                        : 'Enter actual intervention measure or resolution details here...')
+                      : (language === 'vi'
+                        ? 'Nhập thêm thông tin nếu có (ví dụ: Đã gọi người đi cùng lúc 14:35, xác nhận tài xế đã tỉnh táo...)'
+                        : 'Optional details (e.g. Called co-driver at 14:35, confirmed driver is awake and alert...)')
                   }
                   className="w-full text-xs p-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent text-slate-800 placeholder:text-slate-400 resize-none bg-slate-50/50 hover:bg-white focus:bg-white transition-colors"
                 />
@@ -1660,7 +1688,7 @@ export default function Analytics() {
                 onClick={() => { setPendingEvent(null); setResolutionError(''); }}
                 className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
               >
-                Hủy bỏ
+                {language === 'vi' ? 'Hủy bỏ' : 'Cancel'}
               </button>
               <button
                 type="button"
@@ -1668,7 +1696,7 @@ export default function Analytics() {
                 className="rounded-xl bg-emerald-600 px-5 py-2 text-xs font-bold text-white hover:bg-emerald-700 shadow-sm transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Xác nhận đã xử lý</span>
+                <span>{language === 'vi' ? 'Xác nhận đã xử lý' : 'Confirm Resolved'}</span>
               </button>
             </div>
           </section>
@@ -1744,17 +1772,21 @@ export default function Analytics() {
                       </h4>
                     </div>
                     <div className="text-right text-[10px] text-slate-500 font-mono">
-                      <p>MÃ BÁO CÁO: <strong>{reportCode}</strong></p>
-                      <p>NGÀY XUẤT: {new Date().toLocaleDateString('vi-VN')}</p>
+                      <p>{language === 'vi' ? 'MÃ BÁO CÁO:' : 'REPORT ID:'} <strong>{reportCode}</strong></p>
+                      <p>{language === 'vi' ? 'NGÀY XUẤT:' : 'EXPORTED:'} {new Date().toLocaleDateString(language === 'vi' ? 'vi-VN' : 'en-US')}</p>
                     </div>
                   </div>
 
                   <div className="text-center mt-6">
                     <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight uppercase">
-                      BÁO CÁO GIÁM SÁT AN TOÀN VẬN HÀNH &amp; PHÂN TÍCH RỦI RO
+                      {language === 'vi'
+                        ? 'BÁO CÁO GIÁM SÁT AN TOÀN VẬN HÀNH & PHÂN TÍCH RỦI RO'
+                        : 'FLEET SAFETY MONITORING & RISK ANALYTICS REPORT'}
                     </h1>
                     <p className="text-xs text-slate-500 mt-1 italic font-medium">
-                      (Ban hành theo quy chuẩn an toàn vận tải &amp; hệ thống giám sát hành vi tài xế AI)
+                      {language === 'vi'
+                        ? '(Ban hành theo quy chuẩn an toàn vận tải & hệ thống giám sát hành vi tài xế AI)'
+                        : '(Issued under Transport Safety Standards & AI Driver Monitoring System)'}
                     </p>
                   </div>
                 </div>
@@ -1762,14 +1794,14 @@ export default function Analytics() {
                 {/* 2. Thông tin chung doanh nghiệp & Thời gian thống kê */}
                 <div className="grid grid-cols-2 gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs">
                   <div className="space-y-1.5">
-                    <p><span className="text-slate-500 font-medium">Đơn vị vận hành:</span> <strong className="text-slate-900">{tenantName}</strong></p>
-                    <p><span className="text-slate-500 font-medium">Mã doanh nghiệp:</span> <span className="font-mono font-bold text-slate-700">{tenantId}</span></p>
-                    <p><span className="text-slate-500 font-medium">Người lập báo cáo:</span> <strong className="text-slate-900">{userName}</strong></p>
+                    <p><span className="text-slate-500 font-medium">{language === 'vi' ? 'Đơn vị vận hành:' : 'Operating Enterprise:'}</span> <strong className="text-slate-900">{tenantName}</strong></p>
+                    <p><span className="text-slate-500 font-medium">{language === 'vi' ? 'Mã doanh nghiệp:' : 'Enterprise ID:'}</span> <span className="font-mono font-bold text-slate-700">{tenantId}</span></p>
+                    <p><span className="text-slate-500 font-medium">{language === 'vi' ? 'Người lập báo cáo:' : 'Prepared By:'}</span> <strong className="text-slate-900">{userName}</strong></p>
                   </div>
                   <div className="space-y-1.5">
                     <p><span className="text-slate-500 font-medium">{language === 'vi' ? 'Thời gian thống kê:' : 'Reporting Period:'}</span> <strong className="text-slate-900">{dateRangeDisplay}</strong></p>
-                    <p><span className="text-slate-500 font-medium">Tổng sự cố phát hiện:</span> <span className="font-bold text-rose-600">{stats.total} sự cố</span></p>
-                    <p><span className="text-slate-500 font-medium">Tỷ lệ triệt tiêu rủi ro:</span> <span className="font-bold text-emerald-600">{stats.resolveRate}%</span></p>
+                    <p><span className="text-slate-500 font-medium">{language === 'vi' ? 'Tổng sự cố phát hiện:' : 'Total Incidents Detected:'}</span> <span className="font-bold text-rose-600">{stats.total} {language === 'vi' ? 'sự cố' : 'incidents'}</span></p>
+                    <p><span className="text-slate-500 font-medium">{language === 'vi' ? 'Tỷ lệ triệt tiêu rủi ro:' : 'Risk Resolution Rate:'}</span> <span className="font-bold text-emerald-600">{stats.resolveRate}%</span></p>
                   </div>
                 </div>
 
@@ -1777,23 +1809,23 @@ export default function Analytics() {
                 <div>
                   <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
                     <Activity className="w-3.5 h-3.5 text-sky-600" />
-                    I. CHỈ SỐ VẬN HÀNH TRỌNG YẾU (KEY PERFORMANCE INDICATORS)
+                    {language === 'vi' ? 'I. CHỈ SỐ VẬN HÀNH TRỌNG YẾU (KEY PERFORMANCE INDICATORS)' : 'I. KEY PERFORMANCE INDICATORS (KPI)'}
                   </h4>
                   <div className="grid grid-cols-4 gap-3 text-center">
                     <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                      <span className="text-[10px] text-slate-500 uppercase font-bold block mb-1">Tổng vi phạm</span>
+                      <span className="text-[10px] text-slate-500 uppercase font-bold block mb-1">{language === 'vi' ? 'Tổng vi phạm' : 'Total Violations'}</span>
                       <span className="text-xl font-black text-slate-800">{stats.total}</span>
                     </div>
                     <div className="p-3 bg-rose-50 rounded-lg border border-rose-200">
-                      <span className="text-[10px] text-rose-600 uppercase font-bold block mb-1">Rủi ro cao (Ngủ gật)</span>
+                      <span className="text-[10px] text-rose-600 uppercase font-bold block mb-1">{language === 'vi' ? 'Rủi ro cao (Ngủ gật)' : 'High Risk (Drowsiness)'}</span>
                       <span className="text-xl font-black text-rose-600">{stats.highRiskCount}</span>
                     </div>
                     <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-200">
-                      <span className="text-[10px] text-emerald-700 uppercase font-bold block mb-1">Đã xử lý nhắc nhở</span>
+                      <span className="text-[10px] text-emerald-700 uppercase font-bold block mb-1">{language === 'vi' ? 'Đã xử lý nhắc nhở' : 'Resolved & Warned'}</span>
                       <span className="text-xl font-black text-emerald-700">{stats.resolved}</span>
                     </div>
                     <div className="p-3 bg-sky-50 rounded-lg border border-sky-200">
-                      <span className="text-[10px] text-sky-700 uppercase font-bold block mb-1">Điểm an toàn</span>
+                      <span className="text-[10px] text-sky-700 uppercase font-bold block mb-1">{language === 'vi' ? 'Điểm an toàn' : 'Safety Score'}</span>
                       <span className="text-xl font-black text-sky-700">{stats.safetyScore}/100</span>
                     </div>
                   </div>
@@ -1803,27 +1835,29 @@ export default function Analytics() {
                 <div>
                   <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
                     <FileText className="w-3.5 h-3.5 text-sky-600" />
-                    II. BẢNG DỮ LIỆU CHI TIẾT SỰ CỐ VÀ CẢNH BÁO AN TOÀN
+                    {language === 'vi' ? 'II. BẢNG DỮ LIỆU CHI TIẾT SỰ CỐ VÀ CẢNH BÁO AN TOÀN' : 'II. DETAILED INCIDENT & SAFETY ALERT LOG'}
                   </h4>
                   <div className="overflow-x-auto border border-slate-200 rounded-lg">
                     <table className="w-full text-left text-xs border-collapse">
                       <thead className="bg-slate-100 text-slate-700 text-[10px] uppercase font-bold border-b border-slate-200">
                         <tr>
-                          <th className="py-2.5 px-3 border-r border-slate-200 text-center w-10">STT</th>
-                          <th className="py-2.5 px-3 border-r border-slate-200">Mã sự cố</th>
-                          <th className="py-2.5 px-3 border-r border-slate-200">Thời gian</th>
-                          <th className="py-2.5 px-3 border-r border-slate-200">Biển số xe</th>
-                          <th className="py-2.5 px-3 border-r border-slate-200">Tài xế</th>
-                          <th className="py-2.5 px-3 border-r border-slate-200">Hành vi vi phạm</th>
-                          <th className="py-2.5 px-3 border-r border-slate-200 text-center">Mức độ</th>
-                          <th className="py-2.5 px-3 text-center">Trạng thái</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200 text-center w-10">{language === 'vi' ? 'STT' : '#'}</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200">{language === 'vi' ? 'Mã sự cố' : 'Event ID'}</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200">{language === 'vi' ? 'Thời gian' : 'Timestamp'}</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200">{language === 'vi' ? 'Biển số xe' : 'License Plate'}</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200">{language === 'vi' ? 'Tài xế' : 'Driver'}</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200">{language === 'vi' ? 'Hành vi vi phạm' : 'Violation'}</th>
+                          <th className="py-2.5 px-3 border-r border-slate-200 text-center">{language === 'vi' ? 'Mức độ' : 'Level'}</th>
+                          <th className="py-2.5 px-3 text-center">{language === 'vi' ? 'Trạng thái' : 'Status'}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200">
                         {filteredEvents.length === 0 ? (
                           <tr>
                             <td colSpan={8} className="py-6 text-center text-slate-400 italic">
-                              Không có sự cố nào được ghi nhận trong khoảng thời gian này.
+                              {language === 'vi'
+                                ? 'Không có sự cố nào được ghi nhận trong khoảng thời gian này.'
+                                : 'No incidents recorded within this reporting period.'}
                             </td>
                           </tr>
                         ) : (
@@ -1842,20 +1876,26 @@ export default function Analytics() {
                                 {evt.vehicle}
                               </td>
                               <td className="py-2 px-3 border-r border-slate-200 font-medium text-slate-800">
-                                {evt.driver}
+                                {!evt.driver || evt.driver === 'Chưa xếp tài' || evt.driver === 'Chưa phân công'
+                                  ? (language === 'vi' ? 'Chưa phân công' : 'Unassigned')
+                                  : evt.driver}
                               </td>
                               <td className="py-2 px-3 border-r border-slate-200 font-semibold text-slate-800">
-                                {evt.type}
+                                {getEventTypeName(evt.type)}
                               </td>
                               <td className="py-2 px-3 border-r border-slate-200 text-center">
                                 <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
-                                  evt.severity === 'HIGH'
+                                  evt.warningTier === 'RED' || evt.severity === 'HIGH'
                                     ? 'bg-rose-100 text-rose-700'
-                                    : evt.severity === 'MEDIUM'
-                                      ? 'bg-amber-100 text-amber-700'
-                                      : 'bg-slate-100 text-slate-700'
+                                    : evt.warningTier === 'ORANGE'
+                                      ? 'bg-orange-100 text-orange-700'
+                                      : 'bg-amber-100 text-amber-700'
                                 }`}>
-                                  {evt.severity === 'HIGH' ? 'Cao' : evt.severity === 'MEDIUM' ? 'Trung bình' : 'Thấp'}
+                                  {evt.warningTier === 'RED' || evt.severity === 'HIGH'
+                                    ? (language === 'vi' ? 'Cảnh báo đỏ' : 'Red Alert')
+                                    : evt.warningTier === 'ORANGE'
+                                      ? (language === 'vi' ? 'Cảnh báo cam' : 'Orange Alert')
+                                      : (language === 'vi' ? 'Cảnh báo vàng' : 'Yellow Alert')}
                                 </span>
                               </td>
                               <td className="py-2 px-3 text-center">
@@ -1864,7 +1904,9 @@ export default function Analytics() {
                                     ? 'bg-emerald-100 text-emerald-800'
                                     : 'bg-amber-100 text-amber-800'
                                 }`}>
-                                  {evt.status === 'RESOLVED' ? 'Đã xử lý' : 'Chưa xử lý'}
+                                  {evt.status === 'RESOLVED'
+                                    ? (language === 'vi' ? 'Đã xử lý' : 'Resolved')
+                                    : (language === 'vi' ? 'Chưa xử lý' : 'Unresolved')}
                                 </span>
                                 {evt.status === 'RESOLVED' && resolutionNotes[`${evt.date}:${evt.id}`] && (
                                   <p className="text-[9px] text-slate-500 mt-0.5 truncate max-w-[130px] mx-auto font-medium">
@@ -1883,37 +1925,47 @@ export default function Analytics() {
                 {/* 5. Tóm tắt & Đánh giá an toàn */}
                 <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
                   <h4 className="font-bold text-slate-900 uppercase text-[11px]">
-                    III. ĐÁNH GIÁ TỔNG KẾT &amp; KHUYẾN NGHỊ VẬN HÀNH
+                    {language === 'vi' ? 'III. ĐÁNH GIÁ TỔNG KẾT & KHUYẾN NGHỊ VẬN HÀNH' : 'III. EXECUTIVE SUMMARY & SAFETY RECOMMENDATIONS'}
                   </h4>
                   <p className="text-slate-600 leading-relaxed">
-                    - Điểm an toàn chung toàn đội xe đạt <strong>{stats.safetyScore}/100</strong>. Đã xử lý và nhắc nhở thành công <strong>{stats.resolved}/{stats.total}</strong> vi phạm phát hiện ({stats.resolveRate}%).
+                    {language === 'vi' ? (
+                      <>- Điểm an toàn chung toàn đội xe đạt <strong>{stats.safetyScore}/100</strong>. Đã xử lý và nhắc nhở thành công <strong>{stats.resolved}/{stats.total}</strong> vi phạm phát hiện ({stats.resolveRate}%).</>
+                    ) : (
+                      <>- Overall fleet safety score reached <strong>{stats.safetyScore}/100</strong>. Successfully resolved and alerted <strong>{stats.resolved}/{stats.total}</strong> detected incidents ({stats.resolveRate}%).</>
+                    )}
                   </p>
                   <p className="text-slate-600 leading-relaxed">
-                    - <strong>Khuyến nghị an toàn:</strong> Đối với các tài xế phát hiện tình trạng ngáp liên tục hoặc nhắm mắt kéo dài, yêu cầu điều phối viên gọi điện nhắc nhở ngay lập tức hoặc điều hướng xe vào trạm dừng nghỉ gần nhất theo đúng quy chuẩn lái xe an toàn.
+                    {language === 'vi' ? (
+                      <>- <strong>Khuyến nghị an toàn:</strong> Đối với các tài xế phát hiện tình trạng ngáp liên tục hoặc nhắm mắt kéo dài, yêu cầu điều phối viên gọi điện nhắc nhở ngay lập tức hoặc điều hướng xe vào trạm dừng nghỉ gần nhất theo đúng quy chuẩn lái xe an toàn.</>
+                    ) : (
+                      <>- <strong>Safety Recommendation:</strong> For drivers showing continuous yawning or prolonged eye closure, dispatchers should contact them immediately or direct the vehicle to the nearest rest stop in accordance with fleet safety protocols.</>
+                    )}
                   </p>
                 </div>
 
                 {/* 6. Chữ ký xác nhận */}
                 <div className="pt-6 border-t border-slate-200 grid grid-cols-2 text-center text-xs">
                   <div className="space-y-16">
-                    <p className="font-bold uppercase text-slate-800">NGƯỜI LẬP BÁO CÁO</p>
+                    <p className="font-bold uppercase text-slate-800">{language === 'vi' ? 'NGƯỜI LẬP BÁO CÁO' : 'REPORT PREPARER'}</p>
                     <div>
                       <p className="font-bold text-slate-900">{userName}</p>
-                      <p className="text-[10px] text-slate-400">Điều phối viên an toàn</p>
+                      <p className="text-[10px] text-slate-400">{language === 'vi' ? 'Điều phối viên an toàn' : 'Safety Coordinator'}</p>
                     </div>
                   </div>
                   <div className="space-y-16">
-                    <p className="font-bold uppercase text-slate-800">ĐẠI DIỆN DOANH NGHIỆP</p>
+                    <p className="font-bold uppercase text-slate-800">{language === 'vi' ? 'ĐẠI DIỆN DOANH NGHIỆP' : 'ENTERPRISE REPRESENTATIVE'}</p>
                     <div>
                       <p className="font-bold text-slate-900">{tenantName}</p>
-                      <p className="text-[10px] text-slate-400">Giám đốc điều hành / Quản lý đội xe</p>
+                      <p className="text-[10px] text-slate-400">{language === 'vi' ? 'Giám đốc điều hành / Quản lý đội xe' : 'Operations Director / Fleet Manager'}</p>
                     </div>
                   </div>
                 </div>
 
                 {/* Footer văn bản */}
                 <div className="pt-4 border-t border-slate-100 text-[10px] text-slate-400 text-center font-mono">
-                  Bản quyền tài liệu thuộc về Hệ thống DriveLinker Telematics • Báo cáo có giá trị pháp lý nội bộ doanh nghiệp
+                  {language === 'vi'
+                    ? 'Bản quyền tài liệu thuộc về Hệ thống DriveLinker Telematics • Báo cáo có giá trị pháp lý nội bộ doanh nghiệp'
+                    : 'Copyright © DriveLinker Telematics Platform • Official Internal Enterprise Safety Report'}
                 </div>
               </div>
             </div>

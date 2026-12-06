@@ -1591,10 +1591,12 @@ export default function ContractManagement() {
                   </div>
                   <div>
                     <h3 className="text-base font-extrabold text-slate-900 leading-tight">
-                      Xác nhận bàn giao xe
+                      {language === 'vi' ? 'Xác nhận bàn giao xe' : 'Confirm Vehicle Handover'}
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Kích hoạt hợp đồng sang trạng thái Đang hiệu lực (ACTIVE)
+                      {language === 'vi'
+                        ? 'Kích hoạt hợp đồng sang trạng thái Đang hiệu lực (ACTIVE)'
+                        : 'Activate contract to ACTIVE status'}
                     </p>
                   </div>
                 </div>
@@ -1610,27 +1612,27 @@ export default function ContractManagement() {
 
               <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-4 space-y-2.5 text-xs mb-5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 font-medium">Mã hợp đồng</span>
+                  <span className="text-slate-500 font-medium">{language === 'vi' ? 'Mã hợp đồng' : 'Contract ID'}</span>
                   <span className="font-mono font-bold text-slate-800 bg-white px-2 py-0.5 rounded border border-slate-200">
                     {handoverContract.id}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 font-medium">Phương tiện</span>
+                  <span className="text-slate-500 font-medium">{language === 'vi' ? 'Phương tiện' : 'Vehicle'}</span>
                   <span className="font-mono font-bold text-sky-700 bg-sky-50 px-2 py-0.5 rounded border border-sky-200">
                     {handoverContract.carPlate || handoverContract.vehicle?.plate || handoverContract.contractData?.carPlate || '---'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 font-medium">Khách hàng / Tài xế</span>
+                  <span className="text-slate-500 font-medium">{language === 'vi' ? 'Khách hàng / Tài xế' : 'Customer / Driver'}</span>
                   <span className="font-bold text-slate-800 text-right">
-                    {handoverContract.partnerName || handoverContract.partyB?.name || 'Khách hàng'}
+                    {handoverContract.partnerName || handoverContract.partyB?.name || (language === 'vi' ? 'Khách hàng' : 'Customer')}
                     {handoverContract.partnerPhone ? ` · ${handoverContract.partnerPhone}` : ''}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-500 font-medium flex items-center gap-1">
-                    <Calendar className="w-3.5 h-3.5 text-slate-400" /> Thời hạn thuê
+                    <Calendar className="w-3.5 h-3.5 text-slate-400" /> {language === 'vi' ? 'Thời hạn thuê' : 'Rental Period'}
                   </span>
                   <span className="font-mono text-slate-700">
                     {handoverContract.rentStartDate || '---'} ➔ {handoverContract.rentEndDate || '---'}
@@ -1645,7 +1647,7 @@ export default function ContractManagement() {
                   onClick={() => setHandoverContract(null)}
                   className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 transition cursor-pointer disabled:opacity-50"
                 >
-                  Hủy bỏ
+                  {language === 'vi' ? 'Hủy bỏ' : 'Cancel'}
                 </button>
                 <button
                   type="button"
@@ -1656,12 +1658,12 @@ export default function ContractManagement() {
                   {isHandingOver ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      Đang bàn giao...
+                      {language === 'vi' ? 'Đang bàn giao...' : 'Handing over...'}
                     </>
                   ) : (
                     <>
                       <CheckCircle2 className="w-4 h-4" />
-                      Xác nhận bàn giao
+                      {language === 'vi' ? 'Xác nhận bàn giao' : 'Confirm Handover'}
                     </>
                   )}
                 </button>
@@ -1681,7 +1683,7 @@ export default function ContractManagement() {
                 <Trash2 className="w-5 h-5" />
               </div>
               <h3 className="text-base font-extrabold text-slate-900 mb-1.5">
-                Xóa bản nháp hợp đồng?
+                {language === 'vi' ? 'Xóa bản nháp hợp đồng?' : 'Delete contract draft?'}
               </h3>
               <p className="text-xs text-slate-500 leading-relaxed mb-5">
                 {t('contracts.confirmDeleteDraft')} (<strong className="font-mono text-slate-700">{deletingDraftId}</strong>)
@@ -1692,14 +1694,14 @@ export default function ContractManagement() {
                   onClick={() => setDeletingDraftId(null)}
                   className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
                 >
-                  Hủy
+                  {language === 'vi' ? 'Hủy' : 'Cancel'}
                 </button>
                 <button
                   type="button"
                   onClick={handleConfirmDeleteDraft}
                   className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 shadow-sm transition cursor-pointer"
                 >
-                  Xóa bản nháp
+                  {language === 'vi' ? 'Xóa bản nháp' : 'Delete Draft'}
                 </button>
               </div>
             </div>
@@ -1781,7 +1783,7 @@ export default function ContractManagement() {
                         : 'bg-slate-800 hover:bg-slate-900'
                     }`}
                 >
-                  Đã hiểu
+                  {language === 'vi' ? 'Đã hiểu' : 'Got it'}
                 </button>
               </div>
             </div>

@@ -176,10 +176,28 @@ export class VehicleService {
     return new VehicleResponse(newVehicle);
   }
 
+  private static readonly DEVICE_INCLUDE = {
+    devices: {
+      select: {
+        id: true,
+        deviceCode: true,
+        deviceType: true,
+        imei: true,
+        serialNumber: true,
+        inventoryStatus: true,
+        status: true,
+        lastSeenAt: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: 'desc' as const },
+    },
+  };
+
   public static async getAllVehicle(orgId: number): Promise<VehicleResponse[]> {
     // Nguồn dữ liệu chuẩn duy nhất cho tài xế phụ trách phương tiện nằm trực tiếp tại bảng vehicles (Fleet Management)
     const listFromDB = await prisma.vehicle.findMany({
       where: { organizationId: orgId },
+      include: this.DEVICE_INCLUDE,
       orderBy: { createdAt: 'desc' },
       take: 500,
     });
@@ -193,6 +211,7 @@ export class VehicleService {
         id: vehicleId,
         organizationId: orgId,
       },
+      include: this.DEVICE_INCLUDE,
     });
 
     if (!vehicle) {
@@ -279,6 +298,7 @@ export class VehicleService {
 
     const updated = await prisma.vehicle.update({
       where: { id: vehicleId },
+      include: this.DEVICE_INCLUDE,
       data: {
         licensePlate: normalizedUpdatePlate,
         vehicleType: normalizedType,
@@ -337,6 +357,7 @@ export class VehicleService {
 
     const updated = await prisma.vehicle.update({
       where: { id: vehicleId },
+      include: this.DEVICE_INCLUDE,
       data: { status: passed ? 'AVAILABLE' : 'MAINTENANCE' },
     });
 

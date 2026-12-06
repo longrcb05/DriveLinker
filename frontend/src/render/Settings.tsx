@@ -1691,7 +1691,9 @@ export default function Settings() {
                   {t('settings.deviceSectionSubtitle')}
                   {deviceAnomaly.length > 0 && (
                     <span className="text-rose-600 font-bold ml-2">
-                      • Cảnh báo trùng IP: {deviceAnomaly.length} địa chỉ
+                      {language === 'vi'
+                        ? `• Cảnh báo trùng IP: ${deviceAnomaly.length} địa chỉ`
+                        : `• Duplicate IP warning: ${deviceAnomaly.length} addresses`}
                     </span>
                   )}
                 </p>
@@ -1954,7 +1956,7 @@ export default function Settings() {
                         </div>
                         <div className="flex flex-wrap gap-4 text-xs text-slate-600 pl-1">
                           <span>
-                            Tài khoản: <strong className="text-sky-600">{d.account}</strong>
+                            {language === 'vi' ? 'Tài khoản:' : 'Account:'} <strong className="text-sky-600">{d.account}</strong>
                           </span>
                           <span>
                             IP: <strong className="font-mono text-slate-800">{d.ip}</strong>
