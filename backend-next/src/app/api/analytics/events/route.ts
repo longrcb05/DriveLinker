@@ -16,6 +16,8 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
 
     const date = searchParams.get('date') || undefined;
+    const startDate = searchParams.get('startDate') || undefined;
+    const endDate = searchParams.get('endDate') || undefined;
     const status = searchParams.get('status') || undefined;
     const severity = searchParams.get('severity') || undefined;
     const limitParam = searchParams.get('limit');
@@ -23,6 +25,8 @@ export async function GET(request: NextRequest) {
 
     const events = await AnalyticsService.getEvents(user.organizationId, {
       date,
+      startDate,
+      endDate,
       status,
       severity,
       limit,

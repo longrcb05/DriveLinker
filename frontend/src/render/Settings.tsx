@@ -122,7 +122,7 @@ interface ToastMessage {
 
 const DEFAULT_CORE_SERVICES: CoreServicesConfig = {
   gpsTracking: true,
-  aiCamera: false,
+  aiCamera: true,
   speedAlert: true
 };
 
@@ -384,11 +384,29 @@ export default function Settings() {
 
     if (hasRealTenantToken()) {
       try {
-        const [usersRes, devicesRes, logsRes] = await Promise.all([
+        const [usersRes, devicesRes, logsRes, settingsRes] = await Promise.all([
           axiosClient.get('/tenant/users'),
           tenantService.getAccessDevices(),
           tenantService.getAuditLogs(),
+          axiosClient.get('/tenant/settings').catch(() => null),
         ]);
+
+        const liveSettings = settingsRes?.data?.data;
+        if (liveSettings) {
+          if (liveSettings.companyCode) {
+            setCurrentCode(String(liveSettings.companyCode));
+            localStorage.setItem('tenantCode', String(liveSettings.companyCode));
+          }
+          if (liveSettings.coreServices) {
+            const syncedServices: CoreServicesConfig = {
+              gpsTracking: Boolean(liveSettings.coreServices.gpsTracking),
+              aiCamera: Boolean(liveSettings.coreServices.aiCamera),
+              speedAlert: Boolean(liveSettings.coreServices.speedAlert),
+            };
+            setCoreServices(syncedServices);
+            localStorage.setItem(`sys_core_services_${tenantId}`, JSON.stringify(syncedServices));
+          }
+        }
 
         const rawUsers: Array<Record<string, unknown>> = Array.isArray(usersRes.data?.data) ? usersRes.data.data : [];
         setAccountList(
@@ -640,7 +658,16 @@ export default function Settings() {
     setCoreServices((prev) => ({ ...prev, [service]: !prev[service] }));
   };
 
-  const handleSaveCoreServices = () => {
+  const handleSaveCoreServices = async () => {
+    if (!isAdminImpersonating) return;
+    if (hasRealTenantToken()) {
+      try {
+        await axiosClient.put('/tenant/settings', { coreServices });
+      } catch (err: unknown) {
+        showToast('error', getErrorMessage(err, 'Không thể lưu cấu hình dịch vụ lên máy chủ.'));
+        return;
+      }
+    }
     localStorage.setItem(`sys_core_services_${tenantId}`, JSON.stringify(coreServices));
     const activeModules = Object.entries(coreServices)
       .filter(([, isActive]) => isActive)

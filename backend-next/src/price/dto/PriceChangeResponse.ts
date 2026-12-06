@@ -25,6 +25,7 @@ export class PriceChangeResponse {
   // Dữ liệu quan hệ
   staffName?: string;
   managerName?: string;
+  approvedPrice?: number | null;
 
   constructor(req: PriceChangeRequestWithRelations) {
     this.id = req.id;
@@ -44,6 +45,9 @@ export class PriceChangeResponse {
     }
     if (req.reviewedByManager) {
       this.managerName = req.reviewedByManager.fullName;
+    }
+    if (req.status === 'APPROVED') {
+      this.approvedPrice = req.contract?.price ?? req.proposedPrice ?? req.currentPrice;
     }
   }
 }

@@ -2086,11 +2086,11 @@ export default function LiveTracking() {
               href={parallelCameraUrl}
               target={CAMERA_WINDOW_NAME}
               rel="opener"
-              title="Mở tab giả lập Camera song song"
+              title={language === 'vi' ? 'Mở tab giả lập Camera song song' : 'Open parallel Camera Simulator tab'}
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition cursor-pointer bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-700"
             >
               <Power className="w-3 h-3" />
-              <span>Bật Camera</span>
+              <span>{language === 'vi' ? 'Bật Camera' : 'Start Camera'}</span>
             </a>
           ) : (
             <button
@@ -2567,9 +2567,13 @@ export default function LiveTracking() {
                         <ShieldCheck className="w-6 h-6" />
                       </div>
                       <div>
-                        <h5 className="text-sm font-semibold text-white">Lái xe an toàn · Không có vi phạm</h5>
+                        <h5 className="text-sm font-semibold text-white">
+                          {language === 'vi' ? 'Lái xe an toàn · Không có vi phạm' : 'Safe Driving · No Violations'}
+                        </h5>
                         <p className="text-xs text-slate-400 mt-1 max-w-xs">
-                          Chưa ghi nhận cảnh báo hoặc ảnh bằng chứng đối với xe {activeVehicle.plate}.
+                          {language === 'vi'
+                            ? `Chưa ghi nhận cảnh báo hoặc ảnh bằng chứng đối với xe ${activeVehicle.plate}.`
+                            : `No alerts or evidence photos recorded for vehicle ${activeVehicle.plate}.`}
                         </p>
                       </div>
                     </div>
@@ -2604,7 +2608,10 @@ export default function LiveTracking() {
                         <span>
                           {t('tracking.duration')} <strong className="text-slate-800">{currentEvidence?.duration || '0s'}</strong>
                         </span>
-                        <span>Mệt mỏi: <strong className="text-slate-800">{drowsinessScoreValue}/100</strong></span>
+                        <span>
+                          {language === 'vi' ? 'Mệt mỏi:' : 'Fatigue:'}{' '}
+                          <strong className="text-slate-800">{drowsinessScoreValue}/100</strong>
+                        </span>
                       </div>
                     </div>
 
@@ -2921,7 +2928,9 @@ export default function LiveTracking() {
                           </div>
                           <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
                             {isUnknown ? (
-                              <span className="text-slate-500">Không phát hiện khuôn mặt</span>
+                              <span className="text-slate-500">
+                                {language === 'vi' ? 'Không phát hiện khuôn mặt' : 'No face detected'}
+                              </span>
                             ) : (
                               <>
                                 <span>

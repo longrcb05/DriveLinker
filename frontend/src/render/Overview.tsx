@@ -811,22 +811,28 @@ export default function Overview() {
       if (prevMonthContractsTotal > 0) {
         const rate = ((monthContractsTotal - prevMonthContractsTotal) / prevMonthContractsTotal) * 100;
         finalGrowthPercent = (rate >= 0 ? '+' : '') + rate.toFixed(1) + '%';
-        finalGrowthText = (rate >= 0 ? 'Tăng ' : 'Giảm ') + Math.abs(Math.round(rate)) + '%';
+        finalGrowthText =
+          (rate >= 0 ? (language === 'vi' ? 'Tăng ' : 'Up ') : (language === 'vi' ? 'Giảm ' : 'Down ')) +
+          Math.abs(Math.round(rate)) +
+          '%';
       } else {
-        finalGrowthPercent = 'Mới';
-        finalGrowthText = 'Phát sinh mới';
+        finalGrowthPercent = language === 'vi' ? 'Mới' : 'New';
+        finalGrowthText = language === 'vi' ? 'Phát sinh mới' : 'Newly recorded';
       }
     } else if (isRealOrCustom) {
       finalAmount = 0;
       finalGrowthPercent = '0.0%';
-      finalGrowthText = 'Chưa phát sinh doanh thu';
+      finalGrowthText = language === 'vi' ? 'Chưa phát sinh doanh thu' : 'No revenue yet';
     } else {
       const factor = Math.max(0.65, 1 + monthDiff * 0.08);
       finalAmount = parseFloat((baseAmountNum * factor).toFixed(1));
       const prevFactor = Math.max(0.60, 1 + (monthDiff - 1) * 0.08);
       const rate = ((factor - prevFactor) / prevFactor) * 100;
       finalGrowthPercent = (rate >= 0 ? '+' : '') + rate.toFixed(1) + '%';
-      finalGrowthText = (rate >= 0 ? 'Tăng ' : 'Giảm ') + Math.abs(Math.round(rate)) + '%';
+      finalGrowthText =
+        (rate >= 0 ? (language === 'vi' ? 'Tăng ' : 'Up ') : (language === 'vi' ? 'Giảm ' : 'Down ')) +
+        Math.abs(Math.round(rate)) +
+        '%';
     }
 
     const rentalPart = (finalAmount * 0.75).toFixed(1);

@@ -24,6 +24,11 @@ export const customerService = {
   create: async (data: CustomerData) => {
     const res = await axiosClient.post('/customers', data);
     return res.data;
+  },
+
+  update: async (id: number | string, data: Partial<CustomerData>) => {
+    const res = await axiosClient.put(`/customers/${id}`, data);
+    return res.data;
   }
 };
 

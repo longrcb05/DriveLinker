@@ -1,8 +1,9 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   ChevronRight, FileText, Printer,
   User, Eye, Search, ShieldAlert, Edit3, Trash2,
-  RotateCcw, Clock, AlertTriangle, CheckCircle2, Car, X, Loader2, Calendar
+  RotateCcw, Clock, AlertTriangle, CheckCircle2, Car, X, Loader2, Calendar,
+  PenTool, Eraser, Check, Users, Save
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import RequestPriceChangeModal from '../components/RequestPriceChangeModal';
@@ -10,6 +11,7 @@ import VehicleRecallModal from '../components/VehicleRecallModal';
 import { useLanguage } from '../context/languageStore';
 import { isManagerRole } from '../utils/roleUtils';
 import contractService from '../api/contractService';
+import customerService, { type CustomerData } from '../api/customerService';
 import priceService from '../api/priceService';
 import { hasRealTenantToken } from '../api/axiosClient';
 import { printContractElement } from '../utils/contractPrint';
@@ -20,6 +22,28 @@ import {
   subscribeFleetSync,
   vehicleService
 } from '../services/vehicleService';
+
+const computeRentalDays = (startRaw?: string, endRaw?: string, fallbackDays?: number): number => {
+  if (startRaw && endRaw) {
+    const startMs = new Date(startRaw).getTime();
+    const endMs = new Date(endRaw).getTime();
+    if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs > startMs) {
+      return Math.max(1, Math.ceil((endMs - startMs) / (1000 * 60 * 60 * 24)));
+    }
+  }
+  return fallbackDays && fallbackDays > 0 ? fallbackDays : 1;
+};
+
+const isSignatureCanvasBlank = (canvas: HTMLCanvasElement | null): boolean => {
+  if (!canvas) return true;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return true;
+  const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  for (let i = 3; i < data.length; i += 4) {
+    if (data[i] !== 0) return false;
+  }
+  return true;
+};
 
 interface ContractPartyA {
   name?: string;
@@ -233,14 +257,24 @@ function ContractPrintDocument({ contract }: { contract: StoredContractRecord })
 
   const hasInvoice = Boolean(
     contract.hasInvoice ||
-      contract.requireInvoice ||
-      contract.contractData?.requireInvoice
+    contract.requireInvoice ||
+    contract.contractData?.requireInvoice
   );
   const taxCode = contract.taxCode || contract.contractData?.taxCode || '';
   const companyName = contract.companyName || contract.contractData?.companyName || '';
   const companyAddress =
     contract.companyAddress || contract.contractData?.companyAddress || '';
   const signature = contract.signature || contract.contractData?.signatureData || null;
+
+  const resolvedStart = contract.rentStartDate || contract.contractData?.rentStartDate;
+  const resolvedEnd = contract.rentEndDate || contract.contractData?.rentEndDate;
+  const computedDays = computeRentalDays(resolvedStart, resolvedEnd, contract.rentalDays);
+  const numericUnitRate =
+    typeof rawRentPrice === 'number'
+      ? rawRentPrice
+      : Number(String(rawRentPrice || '').replace(/[^\d]/g, '')) || 0;
+  const computedTotalRental =
+    numericUnitRate > 0 ? numericUnitRate * computedDays : contract.totalRentalAmount || undefined;
 
   return (
     <LegalContractDocument
@@ -265,11 +299,11 @@ function ContractPrintDocument({ contract }: { contract: StoredContractRecord })
         guarantorPhone,
         carPlate: plate,
         vehicleModel: contract.vehicle?.model || contract.vehicleModel || undefined,
-        rentStartDate: contract.rentStartDate || contract.contractData?.rentStartDate,
-        rentEndDate: contract.rentEndDate || contract.contractData?.rentEndDate,
-        rentalDays: contract.rentalDays || undefined,
+        rentStartDate: resolvedStart,
+        rentEndDate: resolvedEnd,
+        rentalDays: computedDays,
         rentPrice: rawRentPrice,
-        totalRental: contract.totalRentalAmount || undefined,
+        totalRental: computedTotalRental,
         depositAmount: rawDeposit,
         requireInvoice: hasInvoice,
         companyName,
@@ -282,18 +316,36 @@ function ContractPrintDocument({ contract }: { contract: StoredContractRecord })
 }
 
 export default function ContractManagement() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const navigate = useNavigate();
   const userRole = localStorage.getItem('userRole') || 'TENANT_STAFF';
   const tenantId = localStorage.getItem('tenantId') || 'COMPANY_A';
 
   const isManager = isManagerRole(userRole);
 
-  const [activeTab, setActiveTab] = useState<'OFFICIAL' | 'DRAFT'>('OFFICIAL');
+  const [activeTab, setActiveTab] = useState<'OFFICIAL' | 'DRAFT' | 'CUSTOMERS'>('OFFICIAL');
   const [contracts, setContracts] = useState<StoredContractRecord[]>([]);
   const [drafts, setDrafts] = useState<ContractDraftRecord[]>([]);
+  const [customers, setCustomers] = useState<CustomerData[]>([]);
+  const [editingCustomer, setEditingCustomer] = useState<CustomerData | null>(null);
+  const [customerForm, setCustomerForm] = useState({
+    fullName: '',
+    phone: '',
+    idCardNumber: '',
+    drivingLicense: '',
+    address: '',
+  });
+  const [customerFormError, setCustomerFormError] = useState('');
+  const [isSavingCustomer, setIsSavingCustomer] = useState(false);
+
   const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [viewingContract, setViewingContract] = useState<StoredContractRecord | null>(null);
+  const [isReSigning, setIsReSigning] = useState(false);
+  const [isReSignDrawing, setIsReSignDrawing] = useState(false);
+  const [hasReSignStrokes, setHasReSignStrokes] = useState(false);
+  const [reSignError, setReSignError] = useState('');
+  const reSignCanvasRef = useRef<HTMLCanvasElement>(null);
   const [requestContractId, setRequestContractId] = useState<string | null>(null);
   const [recallingContract, setRecallingContract] = useState<StoredContractRecord | null>(null);
   const [handoverContract, setHandoverContract] = useState<StoredContractRecord | null>(null);
@@ -349,6 +401,10 @@ export default function ContractManagement() {
             const contractCustomerName = bc.customerName || bc.customer?.fullName || cur.partnerName || 'Khách hàng';
             const contractCustomerPhone = bc.customerPhone || bc.customer?.phone || cur.partnerPhone || '';
 
+            const unitRate = Number(bc.price || 0);
+            const rentalDays = computeRentalDays(bc.startTime, bc.endTime, cur.rentalDays);
+            const totalRentalAmount = unitRate > 0 ? unitRate * rentalDays : 0;
+
             return {
               ...cur,
               id: cId,
@@ -369,13 +425,14 @@ export default function ContractManagement() {
               status: bc.status || 'DRAFT',
               recallStatus: normalizedRecall,
               hasPendingRequest: Boolean(bc.hasPendingPriceRequest),
-              totalRentalAmount: bc.price || 0,
-              price: bc.price || 0,
+              rentalDays,
+              totalRentalAmount,
+              price: unitRate,
               depositAmount: bc.depositAmount ?? cur.depositAmount ?? 0,
               notes: bc.notes ?? cur.notes ?? '',
-              value: `${Number(bc.price || 0).toLocaleString('vi-VN')} VNĐ`,
-              rentStartDate: bc.startTime ? bc.startTime.split('T')[0] : '',
-              rentEndDate: bc.endTime ? bc.endTime.split('T')[0] : '',
+              value: `${unitRate.toLocaleString('vi-VN')} VNĐ`,
+              rentStartDate: bc.startTime ? bc.startTime.slice(0, 16) : '',
+              rentEndDate: bc.endTime ? bc.endTime.slice(0, 16) : '',
               date: bc.createdAt ? new Date(bc.createdAt).toLocaleDateString('vi-VN') : '',
               vehicle: bc.vehicle,
               customer: bc.customer
@@ -387,6 +444,17 @@ export default function ContractManagement() {
             ...syncedForTenant
           ];
           localStorage.setItem('sys_e_contracts', JSON.stringify(allContracts));
+        }
+
+        // Tải danh sách hồ sơ khách hàng riêng từ Backend cho tab Hồ sơ khách hàng (CM_05)
+        try {
+          const custRes = await customerService.getAll();
+          const custList = custRes?.data || custRes;
+          if (Array.isArray(custList)) {
+            setCustomers(custList as CustomerData[]);
+          }
+        } catch (custErr) {
+          console.warn('Backend customers sync fallback:', custErr);
         }
       }
     } catch (err) {
@@ -495,27 +563,27 @@ export default function ContractManagement() {
     if (contract.status === 'CANCELLED') {
       return {
         status: 'CANCELLED',
-        badge: 'Đã hủy',
+        badge: language === 'vi' ? 'Đã hủy' : 'Cancelled',
         badgeClass: 'bg-slate-100 text-slate-500 border-slate-300',
-        remainingText: 'Hợp đồng đã hủy',
+        remainingText: language === 'vi' ? 'Hợp đồng đã hủy' : 'Contract cancelled',
       };
     }
 
     if (contract.status === 'DRAFT') {
       return {
         status: 'DRAFT',
-        badge: 'Chờ xác nhận (DRAFT)',
+        badge: language === 'vi' ? 'Chờ xác nhận (DRAFT)' : 'Pending Confirmation (DRAFT)',
         badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
-        remainingText: 'Chưa bàn giao xe',
+        remainingText: language === 'vi' ? 'Chưa bàn giao xe' : 'Not yet handed over',
       };
     }
 
     if (contract.status === 'CONFIRMED') {
       return {
         status: 'CONFIRMED',
-        badge: 'Đã duyệt (Chờ bàn giao)',
+        badge: language === 'vi' ? 'Đã duyệt (Chờ bàn giao)' : 'Confirmed (Awaiting Handover)',
         badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
-        remainingText: 'Chờ bàn giao xe',
+        remainingText: language === 'vi' ? 'Chờ bàn giao xe' : 'Awaiting handover',
       };
     }
 
@@ -566,7 +634,7 @@ export default function ContractManagement() {
       badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
       remainingText: t('contracts.daysRemaining', { days: diffDays }),
     };
-  }, [t]);
+  }, [t, language]);
 
   // Luôn chuyển yêu cầu sửa giá sang trạng thái PENDING để bên Duyệt đơn giá xử lý
   const handleSubmitPriceRequest = async (reason: string, proposedPrice?: number) => {
@@ -736,19 +804,210 @@ export default function ContractManagement() {
     }, 0);
   }, [contracts]);
 
+  const openCustomerEditModal = (cust: CustomerData) => {
+    setEditingCustomer(cust);
+    setCustomerForm({
+      fullName: cust.fullName || '',
+      phone: cust.phone || '',
+      idCardNumber: cust.idCardNumber || '',
+      drivingLicense: cust.drivingLicense || '',
+      address: cust.address || '',
+    });
+    setCustomerFormError('');
+  };
+
+  const handleSaveCustomerProfile = async () => {
+    if (!editingCustomer?.id) return;
+    const cleanName = customerForm.fullName.trim();
+    const cleanPhone = customerForm.phone.trim();
+    const cleanCccd = customerForm.idCardNumber.trim();
+    if (cleanName.length < 2) {
+      setCustomerFormError(language === 'vi' ? 'Vui lòng nhập họ tên khách hàng (tối thiểu 2 ký tự).' : 'Please enter customer full name (min 2 characters).');
+      return;
+    }
+    if (!/^0\d{9}$/.test(cleanPhone)) {
+      setCustomerFormError(language === 'vi' ? 'Số điện thoại phải gồm đúng 10 chữ số và bắt đầu bằng 0.' : 'Phone must be 10 digits starting with 0.');
+      return;
+    }
+    if (!/^\d{12}$/.test(cleanCccd)) {
+      setCustomerFormError(language === 'vi' ? 'Số CCCD bắt buộc gồm đúng 12 chữ số.' : 'Citizen ID must be exactly 12 digits.');
+      return;
+    }
+
+    setIsSavingCustomer(true);
+    setCustomerFormError('');
+    try {
+      await customerService.update(editingCustomer.id, {
+        fullName: cleanName,
+        phone: cleanPhone,
+        idCardNumber: cleanCccd,
+        drivingLicense: customerForm.drivingLicense.trim() || undefined,
+        address: customerForm.address.trim() || undefined,
+      });
+      await loadData();
+      setEditingCustomer(null);
+      setFeedbackModal({
+        type: 'success',
+        title: language === 'vi' ? 'Cập nhật hồ sơ khách hàng thành công' : 'Customer profile updated',
+        message:
+          language === 'vi'
+            ? `Hồ sơ khách hàng "${cleanName}" (CCCD: ${cleanCccd}) đã được lưu vào hệ thống.`
+            : `Customer "${cleanName}" (ID: ${cleanCccd}) has been saved.`,
+      });
+    } catch (err: unknown) {
+      setCustomerFormError(
+        getErrorMessage(
+          err,
+          language === 'vi' ? 'Không thể cập nhật hồ sơ khách hàng.' : 'Failed to update customer profile.'
+        )
+      );
+    } finally {
+      setIsSavingCustomer(false);
+    }
+  };
+
+  // Ký lại điện tử trực tiếp trên bản hợp đồng đã duyệt sửa giá (PC_04 + EC_05)
+  useEffect(() => {
+    if (isReSigning && reSignCanvasRef.current) {
+      const ctx = reSignCanvasRef.current.getContext('2d');
+      if (ctx) {
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = '#000000';
+      }
+    }
+  }, [isReSigning]);
+
+  const startReSignDraw = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = reSignCanvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    canvas.setPointerCapture(e.pointerId);
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+    const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + 0.5, y + 0.5);
+    ctx.stroke();
+    setIsReSignDrawing(true);
+    setHasReSignStrokes(true);
+    if (reSignError) setReSignError('');
+  };
+
+  const moveReSignDraw = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!isReSignDrawing) return;
+    const canvas = reSignCanvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    ctx.lineTo(
+      (e.clientX - rect.left) * (canvas.width / rect.width),
+      (e.clientY - rect.top) * (canvas.height / rect.height)
+    );
+    ctx.stroke();
+    if (!hasReSignStrokes) setHasReSignStrokes(true);
+    if (reSignError) setReSignError('');
+  };
+
+  const stopReSignDraw = () => setIsReSignDrawing(false);
+
+  const clearReSignPad = () => {
+    const canvas = reSignCanvasRef.current;
+    canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+    setHasReSignStrokes(false);
+    setReSignError('');
+  };
+
+  const confirmReSignContract = async () => {
+    if (!viewingContract) return;
+    const canvas = reSignCanvasRef.current;
+    if (!hasReSignStrokes || isSignatureCanvasBlank(canvas)) {
+      setReSignError(
+        language === 'vi'
+          ? 'Vui lòng ký tên vào khung chữ ký trước khi xác nhận ký lại hợp đồng.'
+          : 'Please draw your signature before confirming re-signing.'
+      );
+      return;
+    }
+    const newSigData = canvas?.toDataURL('image/png') || null;
+    if (!newSigData) return;
+
+    const signedAtIso = new Date().toISOString();
+    const updatedViewing: StoredContractRecord = {
+      ...viewingContract,
+      type: 'E_CONTRACT',
+      signature: newSigData,
+      reSignedAt: signedAtIso,
+      contractData: viewingContract.contractData
+        ? { ...viewingContract.contractData, signatureData: newSigData }
+        : { signatureData: newSigData },
+    };
+
+    const allStored: StoredContractRecord[] = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
+    const nextStored = allStored.map((c) =>
+      c.id === viewingContract.id && c.tenantId === tenantId ? updatedViewing : c
+    );
+    localStorage.setItem('sys_e_contracts', JSON.stringify(nextStored));
+    setContracts((prev) => prev.map((c) => (c.id === viewingContract.id ? updatedViewing : c)));
+    setViewingContract(updatedViewing);
+    setIsReSigning(false);
+    setHasReSignStrokes(false);
+    setReSignError('');
+    window.dispatchEvent(new Event('storage'));
+
+    setFeedbackModal({
+      type: 'success',
+      title: language === 'vi' ? 'Đã ký lại bản sửa hợp đồng' : 'Revised contract re-signed',
+      message:
+        language === 'vi'
+          ? `Hợp đồng ${viewingContract.id} đã được cập nhật chữ ký điện tử mới trên bản sửa giá và sẵn sàng in/tải PDF.`
+          : `Contract ${viewingContract.id} has been re-signed with the updated pricing and is ready to print/export.`,
+      contractCode: viewingContract.id,
+      plate: viewingContract.carPlate,
+    });
+  };
+
   const filteredData = useMemo<StoredContractRecord[]>(() => {
     const displayData: StoredContractRecord[] =
       activeTab === 'OFFICIAL' ? contracts : drafts;
-    if (!searchTerm.trim()) return displayData;
-    const lowerSearch = searchTerm.toLowerCase();
-    return displayData.filter(
-      (c) =>
+    const lowerSearch = searchTerm.trim().toLowerCase();
+
+    return displayData.filter((c) => {
+      if (activeTab === 'OFFICIAL' && statusFilter !== 'ALL') {
+        if (statusFilter === 'PENDING_PRICE') {
+          if (!c.hasPendingRequest) return false;
+        } else if (statusFilter === 'PENDING_RECALL') {
+          if (c.recallStatus !== 'PENDING_RECALL' && c.recallStatus !== 'RECEIVED') return false;
+        } else {
+          if (String(c.status || '').toUpperCase() !== statusFilter) return false;
+        }
+      }
+
+      if (!lowerSearch) return true;
+      return (
         (c.partnerName || c.partyB?.name || '').toLowerCase().includes(lowerSearch) ||
+        (c.partnerPhone || c.partyB?.phone || '').toLowerCase().includes(lowerSearch) ||
+        (c.cccdNumber || c.partyB?.cccd || '').toLowerCase().includes(lowerSearch) ||
         (c.driverName || '').toLowerCase().includes(lowerSearch) ||
         (c.carPlate || '').toLowerCase().includes(lowerSearch) ||
         c.id?.toLowerCase().includes(lowerSearch)
+      );
+    });
+  }, [activeTab, contracts, drafts, searchTerm, statusFilter]);
+
+  const filteredCustomers = useMemo<CustomerData[]>(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return customers;
+    return customers.filter(
+      (c) =>
+        (c.fullName || '').toLowerCase().includes(q) ||
+        (c.phone || '').toLowerCase().includes(q) ||
+        (c.idCardNumber || '').toLowerCase().includes(q) ||
+        (c.drivingLicense || '').toLowerCase().includes(q) ||
+        (c.address || '').toLowerCase().includes(q)
     );
-  }, [activeTab, contracts, drafts, searchTerm]);
+  }, [customers, searchTerm]);
 
   const formatMoney = (amount: unknown) => {
     if (!amount) return '0 VNĐ';
@@ -883,15 +1142,15 @@ export default function ContractManagement() {
                 type="button"
                 onClick={() => setActiveTab('OFFICIAL')}
                 className={`px-6 py-4 text-sm font-bold border-b-2 transition-colors cursor-pointer inline-flex items-center gap-2 ${activeTab === 'OFFICIAL'
-                    ? 'border-sky-500 text-sky-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-700'
+                  ? 'border-sky-500 text-sky-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-700'
                   }`}
               >
                 <span>{t('contracts.officialTab')}</span>
                 <span
                   className={`px-2 py-0.5 rounded-full text-xs font-bold ${activeTab === 'OFFICIAL'
-                      ? 'bg-sky-100 text-sky-700'
-                      : 'bg-slate-100 text-slate-600'
+                    ? 'bg-sky-100 text-sky-700'
+                    : 'bg-slate-100 text-slate-600'
                     }`}
                 >
                   {contracts.length}
@@ -901,35 +1160,131 @@ export default function ContractManagement() {
                 type="button"
                 onClick={() => setActiveTab('DRAFT')}
                 className={`px-6 py-4 text-sm font-bold border-b-2 transition-colors cursor-pointer inline-flex items-center gap-2 ${activeTab === 'DRAFT'
-                    ? 'border-amber-500 text-amber-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-700'
+                  ? 'border-amber-500 text-amber-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-700'
                   }`}
               >
                 <span>{t('contracts.draftTab')}</span>
                 <span
                   className={`px-2 py-0.5 rounded-full text-xs font-bold ${activeTab === 'DRAFT'
-                      ? 'bg-amber-100 text-amber-700'
-                      : 'bg-slate-100 text-slate-600'
+                    ? 'bg-amber-100 text-amber-700'
+                    : 'bg-slate-100 text-slate-600'
                     }`}
                 >
                   {drafts.length}
                 </span>
               </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('CUSTOMERS')}
+                className={`px-6 py-4 text-sm font-bold border-b-2 transition-colors cursor-pointer inline-flex items-center gap-2 ${activeTab === 'CUSTOMERS'
+                  ? 'border-emerald-500 text-emerald-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-700'
+                  }`}
+              >
+                <Users className="w-4 h-4" />
+                <span>{language === 'vi' ? 'Hồ sơ khách hàng' : 'Customer Profiles'}</span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-xs font-bold ${activeTab === 'CUSTOMERS'
+                    ? 'bg-emerald-100 text-emerald-700'
+                    : 'bg-slate-100 text-slate-600'
+                    }`}
+                >
+                  {customers.length}
+                </span>
+              </button>
             </div>
 
-            <div className="p-4 border-b border-slate-100 bg-slate-50/50 flex justify-between items-center">
+            <div className="p-4 border-b border-slate-100 bg-slate-50/50 flex flex-wrap justify-between items-center gap-3">
               <div className="relative">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder={t('contracts.searchPlaceholder')}
-                  className="pl-9 pr-4 py-2 text-sm border border-slate-200 rounded-lg outline-none focus:border-sky-500 w-64 bg-white transition-all"
+                  placeholder={
+                    activeTab === 'CUSTOMERS'
+                      ? (language === 'vi' ? 'Tìm tên, SĐT, CCCD, GPLX...' : 'Search name, phone, ID, license...')
+                      : t('contracts.searchPlaceholder')
+                  }
+                  className="pl-9 pr-4 py-2 text-sm border border-slate-200 rounded-lg outline-none focus:border-sky-500 w-72 bg-white transition-all"
                 />
               </div>
+
+              {activeTab === 'OFFICIAL' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="text-xs font-bold text-slate-500">
+                    {language === 'vi' ? 'Trạng thái:' : 'Status:'}
+                  </label>
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                    aria-label={language === 'vi' ? 'Lọc theo trạng thái hợp đồng' : 'Filter by contract status'}
+                    className="px-3 py-2 text-xs font-semibold border border-slate-200 rounded-lg bg-white text-slate-700 outline-none focus:border-sky-500 cursor-pointer"
+                  >
+                    <option value="ALL">{language === 'vi' ? 'Tất cả trạng thái' : 'All Statuses'}</option>
+                    <option value="DRAFT">{language === 'vi' ? 'Chờ xác nhận (DRAFT)' : 'Draft (DRAFT)'}</option>
+                    <option value="CONFIRMED">{language === 'vi' ? 'Đã xác nhận (CONFIRMED)' : 'Confirmed (CONFIRMED)'}</option>
+                    <option value="ACTIVE">{language === 'vi' ? 'Đang hiệu lực (ACTIVE)' : 'Active (ACTIVE)'}</option>
+                    <option value="PENDING_PRICE">{language === 'vi' ? 'Chờ duyệt giá' : 'Pending Price Approval'}</option>
+                    <option value="PENDING_RECALL">{language === 'vi' ? 'Đang thu hồi xe' : 'Pending Recall'}</option>
+                    <option value="COMPLETED">{language === 'vi' ? 'Đã hoàn tất (COMPLETED)' : 'Completed (COMPLETED)'}</option>
+                    <option value="CANCELLED">{language === 'vi' ? 'Đã hủy (CANCELLED)' : 'Cancelled (CANCELLED)'}</option>
+                  </select>
+                </div>
+              )}
             </div>
 
+            {activeTab === 'CUSTOMERS' ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-white text-[10px] font-bold text-slate-400 uppercase border-b border-slate-100">
+                    <tr>
+                      <th className="p-4 pl-6">{language === 'vi' ? 'Họ và tên' : 'Full Name'}</th>
+                      <th className="p-4">{language === 'vi' ? 'Số điện thoại' : 'Phone'}</th>
+                      <th className="p-4">{language === 'vi' ? 'Số CCCD' : 'Citizen ID'}</th>
+                      <th className="p-4">{language === 'vi' ? 'Giấy phép lái xe' : 'Driver License'}</th>
+                      <th className="p-4">{language === 'vi' ? 'Địa chỉ' : 'Address'}</th>
+                      <th className="p-4 text-right pr-6">{language === 'vi' ? 'Thao tác' : 'Actions'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-50 text-xs">
+                    {filteredCustomers.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="p-12 text-center text-slate-500">
+                          <Users className="w-10 h-10 text-slate-200 mx-auto mb-3" />
+                          <p className="font-bold text-slate-600 mb-1">
+                            {language === 'vi' ? 'Không tìm thấy hồ sơ khách hàng phù hợp' : 'No matching customer profiles found'}
+                          </p>
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredCustomers.map((cust) => (
+                        <tr key={`customer-${cust.id}`} className="hover:bg-slate-50/80 transition-colors">
+                          <td className="p-4 pl-6 font-bold text-slate-800">{cust.fullName}</td>
+                          <td className="p-4 font-mono text-slate-700">{cust.phone}</td>
+                          <td className="p-4 font-mono font-semibold text-slate-700">{cust.idCardNumber}</td>
+                          <td className="p-4 text-slate-600">{cust.drivingLicense || '---'}</td>
+                          <td className="p-4 text-slate-600 max-w-xs truncate" title={cust.address || ''}>
+                            {cust.address || '---'}
+                          </td>
+                          <td className="p-4 pr-6 text-right">
+                            <button
+                              type="button"
+                              onClick={() => openCustomerEditModal(cust)}
+                              className="px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 text-xs font-bold rounded-lg inline-flex items-center gap-1.5 transition cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              {language === 'vi' ? 'Sửa hồ sơ' : 'Edit Profile'}
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="bg-white text-[10px] font-bold text-slate-400 uppercase border-b border-slate-100">
@@ -949,7 +1304,9 @@ export default function ContractManagement() {
                         <FileText className="w-12 h-12 text-slate-200 mx-auto mb-3" />
                         <p className="font-bold text-slate-600 mb-1">{t('contracts.noData')}</p>
                         <p className="text-xs text-slate-400 mb-4">
-                          Không tìm thấy dữ liệu phù hợp với bộ lọc hiện tại.
+                          {language === 'vi'
+                            ? 'Không tìm thấy dữ liệu phù hợp với bộ lọc hiện tại.'
+                            : 'No records match your current search or status filter.'}
                         </p>
                       </td>
                     </tr>
@@ -990,7 +1347,7 @@ export default function ContractManagement() {
 
                           <td className="p-4">
                             <p className="font-bold text-slate-800">
-                              {item.partnerName || item.partyB?.name || 'Chưa nhập tên'}
+                              {item.partnerName || item.partyB?.name || (language === 'vi' ? 'Chưa nhập tên' : 'Unnamed Customer')}
                             </p>
                             <p className="text-[10px] font-mono text-slate-500">
                               {item.partnerPhone || item.partyB?.phone || '---'}
@@ -1024,7 +1381,7 @@ export default function ContractManagement() {
                               </div>
                             ) : (
                               <span className="text-[10px] font-bold bg-amber-100 text-amber-700 px-2 py-1 rounded">
-                                Đang soạn thảo
+                                {language === 'vi' ? 'Đang soạn thảo' : 'Drafting'}
                               </span>
                             )}
                           </td>
@@ -1039,24 +1396,24 @@ export default function ContractManagement() {
                                 item.recallStatus === 'RECALLED' ||
                                 item.status === 'COMPLETED' ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-300">
-                                  <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Đã hoàn
-                                  tất thu hồi
+                                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />{' '}
+                                  {language === 'vi' ? 'Đã hoàn tất thu hồi' : 'Recall Completed'}
                                 </span>
                               ) : item.recallStatus === 'RECEIVED' ||
                                 item.status === 'RECEIVED' ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-300">
-                                  <Car className="w-3 h-3 text-sky-600" /> Đã nhận xe / Chờ
-                                  nghiệm thu
+                                  <Car className="w-3 h-3 text-sky-600" />{' '}
+                                  {language === 'vi' ? 'Đã nhận xe / Chờ nghiệm thu' : 'Received / Pending Inspection'}
                                 </span>
                               ) : item.recallStatus === 'PENDING_RECALL' ||
                                 item.status === 'PENDING_RECALL' ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-300">
-                                  <Clock className="w-3 h-3 text-amber-600 animate-spin" /> Chờ
-                                  tiếp nhận xe
+                                  <Clock className="w-3 h-3 text-amber-600 animate-spin" />{' '}
+                                  {language === 'vi' ? 'Chờ tiếp nhận xe' : 'Pending Vehicle Return'}
                                 </span>
                               ) : (
                                 <span className="text-[10px] text-slate-400 font-medium">
-                                  Chưa yêu cầu
+                                  {language === 'vi' ? 'Chưa yêu cầu' : 'Not requested'}
                                 </span>
                               )
                             ) : (
@@ -1084,9 +1441,9 @@ export default function ContractManagement() {
                                         })
                                       }
                                       className="px-2.5 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-600 text-xs font-bold rounded flex items-center gap-1 transition cursor-pointer"
-                                      title="Chỉnh sửa thông tin hợp đồng"
+                                      title={language === 'vi' ? 'Chỉnh sửa thông tin hợp đồng' : 'Edit contract details'}
                                     >
-                                      <Edit3 className="w-3.5 h-3.5" /> Sửa
+                                      <Edit3 className="w-3.5 h-3.5" /> {language === 'vi' ? 'Sửa' : 'Edit'}
                                     </button>
                                   )}
 
@@ -1094,16 +1451,16 @@ export default function ContractManagement() {
                                     <button
                                       onClick={() => setHandoverContract(item)}
                                       className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold rounded flex items-center gap-1 transition cursor-pointer"
-                                      title="Xác nhận & bàn giao xe để chuyển hợp đồng sang ACTIVE"
+                                      title={language === 'vi' ? 'Xác nhận & bàn giao xe để chuyển hợp đồng sang ACTIVE' : 'Confirm & hand over vehicle to activate contract'}
                                     >
                                       <CheckCircle2 className="w-3.5 h-3.5" />
-                                      Bàn giao xe
+                                      {language === 'vi' ? 'Bàn giao xe' : 'Handover'}
                                     </button>
                                   ) : !isLiquidatedOrClosed ? (
                                     <button
                                       onClick={() => setRecallingContract(item)}
                                       className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-bold rounded flex items-center gap-1 transition cursor-pointer"
-                                      title="Quy trình thu hồi phương tiện 3 giai đoạn"
+                                      title={language === 'vi' ? 'Quy trình thu hồi phương tiện 3 giai đoạn' : '3-stage vehicle recall process'}
                                     >
                                       <RotateCcw className="w-3.5 h-3.5" />
                                       {t('contracts.recallBtn')}
@@ -1113,7 +1470,7 @@ export default function ContractManagement() {
                                   {!isLiquidatedOrClosed && (
                                     item.hasPendingRequest ? (
                                       <span className="flex items-center gap-1 text-[10px] font-bold text-amber-500 bg-amber-50 px-2 py-1.5 rounded border border-amber-100">
-                                        <ShieldAlert className="w-3.5 h-3.5" /> Chờ duyệt sửa
+                                        <ShieldAlert className="w-3.5 h-3.5" /> {language === 'vi' ? 'Chờ duyệt sửa' : 'Pending Approval'}
                                       </span>
                                     ) : (
                                       <>
@@ -1122,11 +1479,11 @@ export default function ContractManagement() {
                                             className="flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1.5 rounded border border-emerald-200"
                                             title={
                                               item.lastApprovalNote
-                                                ? `Đã duyệt: ${item.lastApprovalNote}`
-                                                : 'Quản lý đã duyệt cập nhật, sẵn sàng xuất hợp đồng cho khách'
+                                                ? `${language === 'vi' ? 'Đã duyệt' : 'Approved'}: ${item.lastApprovalNote}`
+                                                : (language === 'vi' ? 'Quản lý đã duyệt cập nhật, sẵn sàng xuất hợp đồng cho khách' : 'Approved by manager, ready for customer')
                                             }
                                           >
-                                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Đã duyệt sửa
+                                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> {language === 'vi' ? 'Đã duyệt sửa' : 'Approved'}
                                           </span>
                                         )}
                                         {item.lastApprovalStatus === 'REJECTED' && (
@@ -1134,18 +1491,18 @@ export default function ContractManagement() {
                                             className="flex items-center gap-1 text-[10px] font-bold text-rose-600 bg-rose-50 px-2 py-1.5 rounded border border-rose-200"
                                             title={
                                               item.lastApprovalNote
-                                                ? `Từ chối: ${item.lastApprovalNote}`
-                                                : 'Yêu cầu chỉnh sửa đã bị từ chối'
+                                                ? `${language === 'vi' ? 'Từ chối' : 'Rejected'}: ${item.lastApprovalNote}`
+                                                : (language === 'vi' ? 'Yêu cầu chỉnh sửa đã bị từ chối' : 'Revision request rejected')
                                             }
                                           >
-                                            <AlertTriangle className="w-3.5 h-3.5 text-rose-500" /> Bị từ chối
+                                            <AlertTriangle className="w-3.5 h-3.5 text-rose-500" /> {language === 'vi' ? 'Bị từ chối' : 'Rejected'}
                                           </span>
                                         )}
                                         <button
                                           onClick={() => setRequestContractId(item.id)}
                                           className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 border border-indigo-200 text-xs font-bold rounded flex items-center gap-1 transition cursor-pointer"
                                         >
-                                          <Edit3 className="w-3 h-3" /> Sửa giá
+                                          <Edit3 className="w-3 h-3" /> {language === 'vi' ? 'Sửa giá' : 'Edit Price'}
                                         </button>
                                       </>
                                     )
@@ -1183,6 +1540,7 @@ export default function ContractManagement() {
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         </div>
       </div>
@@ -1244,7 +1602,7 @@ export default function ContractManagement() {
                   type="button"
                   disabled={isHandingOver}
                   onClick={() => setHandoverContract(null)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer disabled:opacity-50"
+                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100   rounded-xl transition cursor-pointer disabled:opacity-50"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1354,24 +1712,22 @@ export default function ContractManagement() {
         <div className="fixed inset-0 z-[190] flex items-center justify-center bg-slate-900/55 backdrop-blur-sm p-4 animate-in fade-in duration-150">
           <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200/80 overflow-hidden animate-in zoom-in-95 duration-200">
             <div
-              className={`h-1.5 w-full ${
-                feedbackModal.type === 'success'
+              className={`h-1.5 w-full ${feedbackModal.type === 'success'
                   ? 'bg-gradient-to-r from-emerald-500 to-teal-500'
                   : feedbackModal.type === 'warning'
                     ? 'bg-gradient-to-r from-amber-500 to-orange-500'
                     : 'bg-gradient-to-r from-rose-500 to-red-500'
-              }`}
+                }`}
             />
             <div className="p-6">
               <div className="flex items-start gap-3.5">
                 <div
-                  className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 border ${
-                    feedbackModal.type === 'success'
+                  className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 border ${feedbackModal.type === 'success'
                       ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
                       : feedbackModal.type === 'warning'
                         ? 'bg-amber-50 border-amber-200 text-amber-600'
                         : 'bg-rose-50 border-rose-200 text-rose-600'
-                  }`}
+                    }`}
                 >
                   {feedbackModal.type === 'success' ? (
                     <CheckCircle2 className="w-5 h-5" />
@@ -1418,17 +1774,133 @@ export default function ContractManagement() {
                 <button
                   type="button"
                   onClick={() => setFeedbackModal(null)}
-                  className={`px-5 py-2 rounded-xl text-xs font-bold text-white shadow-sm transition cursor-pointer ${
-                    feedbackModal.type === 'success'
+                  className={`px-5 py-2 rounded-xl text-xs font-bold text-white shadow-sm transition cursor-pointer ${feedbackModal.type === 'success'
                       ? 'bg-emerald-600 hover:bg-emerald-700'
                       : feedbackModal.type === 'warning'
                         ? 'bg-amber-600 hover:bg-amber-700'
                         : 'bg-slate-800 hover:bg-slate-900'
-                  }`}
+                    }`}
                 >
                   Đã hiểu
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL CHỈNH SỬA HỒ SƠ KHÁCH HÀNG (CM_05) */}
+      {editingCustomer && (
+        <div className="fixed inset-0 z-[195] flex items-center justify-center bg-slate-900/55 backdrop-blur-sm p-4">
+          <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-sky-100 text-sky-600 flex items-center justify-center">
+                  <User className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    {language === 'vi' ? 'Chỉnh sửa hồ sơ khách hàng' : 'Edit Customer Profile'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    ID #{editingCustomer.id}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingCustomer}
+                onClick={() => setEditingCustomer(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              {customerFormError && (
+                <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{customerFormError}</span>
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  {language === 'vi' ? 'Họ và tên khách hàng *' : 'Full Name *'}
+                </label>
+                <input
+                  type="text"
+                  value={customerForm.fullName}
+                  onChange={(e) => setCustomerForm((p) => ({ ...p, fullName: e.target.value }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm outline-none focus:border-sky-500"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    {language === 'vi' ? 'Số điện thoại (10 số) *' : 'Phone (10 digits) *'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={10}
+                    value={customerForm.phone}
+                    onChange={(e) => setCustomerForm((p) => ({ ...p, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono outline-none focus:border-sky-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    {language === 'vi' ? 'Số CCCD (12 số) *' : 'Citizen ID (12 digits) *'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={12}
+                    value={customerForm.idCardNumber}
+                    onChange={(e) => setCustomerForm((p) => ({ ...p, idCardNumber: e.target.value.replace(/\D/g, '').slice(0, 12) }))}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono outline-none focus:border-sky-500"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  {language === 'vi' ? 'Giấy phép lái xe' : 'Driver License'}
+                </label>
+                <input
+                  type="text"
+                  value={customerForm.drivingLicense}
+                  onChange={(e) => setCustomerForm((p) => ({ ...p, drivingLicense: e.target.value }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm outline-none focus:border-sky-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  {language === 'vi' ? 'Địa chỉ thường trú' : 'Address'}
+                </label>
+                <input
+                  type="text"
+                  value={customerForm.address}
+                  onChange={(e) => setCustomerForm((p) => ({ ...p, address: e.target.value }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm outline-none focus:border-sky-500"
+                />
+              </div>
+            </div>
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={isSavingCustomer}
+                onClick={() => setEditingCustomer(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 bg-slate-200 hover:bg-slate-300 cursor-pointer"
+              >
+                {language === 'vi' ? 'Hủy' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={isSavingCustomer}
+                onClick={() => void handleSaveCustomerProfile()}
+                className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {isSavingCustomer ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                {language === 'vi' ? 'Lưu hồ sơ' : 'Save Profile'}
+              </button>
             </div>
           </div>
         </div>
@@ -1443,7 +1915,21 @@ export default function ContractManagement() {
                 HopDong_{viewingContract.id}.pdf
               </span>
             </div>
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-3">
+              {viewingContract.status !== 'COMPLETED' && viewingContract.status !== 'CANCELLED' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsReSigning((prev) => !prev);
+                    setHasReSignStrokes(false);
+                    setReSignError('');
+                  }}
+                  className="px-3.5 py-1.5 bg-sky-500 hover:bg-sky-600 text-white rounded-lg flex items-center gap-2 text-sm font-bold cursor-pointer shadow-sm"
+                >
+                  <PenTool className="w-4 h-4" />
+                  {language === 'vi' ? 'Ký lại bản sửa' : 'Re-sign Revised'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -1459,12 +1945,15 @@ export default function ContractManagement() {
                 <Printer className="w-4 h-4" />
                 {t('contracts.printPdf')}
               </button>
-              <div className="w-px h-6 bg-white/20 mx-2" />
+              <div className="w-px h-6 bg-white/20 mx-1" />
               <button
-                onClick={() => setViewingContract(null)}
+                onClick={() => {
+                  setIsReSigning(false);
+                  setViewingContract(null);
+                }}
                 className="px-5 py-1.5 bg-rose-500 hover:bg-rose-600 text-white text-sm font-bold rounded-lg shadow cursor-pointer"
               >
-                Đóng
+                {language === 'vi' ? 'Đóng' : 'Close'}
               </button>
             </div>
           </div>
@@ -1474,6 +1963,65 @@ export default function ContractManagement() {
               <ContractPrintDocument contract={viewingContract} />
             </div>
           </div>
+
+          {isReSigning && (
+            <div className="no-print bg-white border-t border-slate-200 p-4 shadow-2xl">
+              <div className="max-w-4xl mx-auto space-y-2">
+                {reSignError && (
+                  <div role="alert" className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{reSignError}</span>
+                  </div>
+                )}
+                <div className="flex items-center gap-4">
+                  <div
+                    className={`bg-slate-50 rounded-lg flex-1 border-2 border-dashed overflow-hidden relative ${
+                      reSignError ? 'border-rose-400 bg-rose-50/30' : 'border-sky-400'
+                    }`}
+                    style={{ height: '130px' }}
+                  >
+                    {!isReSignDrawing && !hasReSignStrokes && (
+                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-30 text-sky-900 font-bold tracking-widest text-lg uppercase">
+                        {language === 'vi' ? 'Ký xác nhận bản hợp đồng sửa giá tại đây' : 'Sign revised contract here'}
+                      </div>
+                    )}
+                    <canvas
+                      ref={reSignCanvasRef}
+                      width={800}
+                      height={130}
+                      onPointerDown={startReSignDraw}
+                      onPointerMove={moveReSignDraw}
+                      onPointerUp={stopReSignDraw}
+                      onPointerCancel={stopReSignDraw}
+                      onPointerLeave={stopReSignDraw}
+                      className="w-full h-full cursor-crosshair"
+                      style={{ touchAction: 'none' }}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={clearReSignPad}
+                      className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Eraser className="w-4 h-4" />
+                      {language === 'vi' ? 'Xóa chữ ký' : 'Clear'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void confirmReSignContract()}
+                      className={`px-5 py-2.5 text-white text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 cursor-pointer ${
+                        hasReSignStrokes ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-slate-400 hover:bg-slate-500'
+                      }`}
+                    >
+                      <Check className="w-4 h-4" />
+                      {language === 'vi' ? 'Xác nhận ký lại & Lưu' : 'Confirm Re-Sign & Save'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

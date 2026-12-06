@@ -68,6 +68,10 @@ export interface ServiceTierOption {
   key: ServiceTier;
   label: string;
   description: string;
+  maxVehicles: number | null;
+  maxUsers: number | null;
+  quotaLabel: string;
+  quotaLabelEn: string;
   prices: Record<PackageDuration, number>;
 }
 
@@ -201,6 +205,10 @@ export const SERVICE_TIERS: Record<ServiceTier, ServiceTierOption> = {
     key: 'BASIC',
     label: 'Cơ bản',
     description: 'Giám sát GPS, lộ trình & quản lý đội xe tiêu chuẩn',
+    maxVehicles: 20,
+    maxUsers: 5,
+    quotaLabel: 'Tối đa 20 xe · 5 tài khoản · GPS Tracking',
+    quotaLabelEn: 'Up to 20 vehicles · 5 accounts · GPS Tracking',
     prices: {
       6: 9000000,
       12: 16200000,
@@ -210,6 +218,10 @@ export const SERVICE_TIERS: Record<ServiceTier, ServiceTierOption> = {
     key: 'PRO',
     label: 'Chuyên nghiệp',
     description: 'Đầy đủ giám sát AI Camera, cảnh báo & báo cáo nâng cao',
+    maxVehicles: 100,
+    maxUsers: 20,
+    quotaLabel: 'Tối đa 100 xe · 20 tài khoản · Full AI DMS + GPS',
+    quotaLabelEn: 'Up to 100 vehicles · 20 accounts · Full AI DMS + GPS',
     prices: {
       6: 15000000,
       12: 27000000,
@@ -219,11 +231,35 @@ export const SERVICE_TIERS: Record<ServiceTier, ServiceTierOption> = {
     key: 'ENTERPRISE',
     label: 'Cao cấp',
     description: 'Vận hành quy mô lớn, API mở rộng & ưu tiên hỗ trợ suốt ngày đêm',
+    maxVehicles: null,
+    maxUsers: null,
+    quotaLabel: 'Không giới hạn xe · Không giới hạn tài khoản · API 24/7',
+    quotaLabelEn: 'Unlimited vehicles · Unlimited accounts · 24/7 API',
     prices: {
       6: 24000000,
       12: 43200000,
     },
   },
+};
+
+export const ALLOWED_PROOF_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+export const MAX_PROOF_FILE_BYTES = 5 * 1024 * 1024;
+
+export const validateProofImageFile = (file: File, lang: AdminLang = 'vi'): string | null => {
+  const lowerName = String(file.name || '').toLowerCase();
+  const hasValidExt = /\.(png|jpe?g|webp)$/i.test(lowerName);
+  const hasValidMime = ALLOWED_PROOF_MIME_TYPES.includes(file.type);
+  if (!hasValidMime || !hasValidExt) {
+    return lang === 'en'
+      ? `Invalid file "${file.name}". Only PNG, JPG, JPEG, or WEBP images are accepted.`
+      : `Tệp "${file.name}" không hợp lệ. Chỉ chấp nhận hình ảnh định dạng PNG, JPG, JPEG hoặc WEBP.`;
+  }
+  if (file.size > MAX_PROOF_FILE_BYTES) {
+    return lang === 'en'
+      ? `File "${file.name}" exceeds the 5MB size limit.`
+      : `Tệp "${file.name}" vượt quá dung lượng tối đa 5MB.`;
+  }
+  return null;
 };
 
 export const getPackagePrice = (
@@ -312,10 +348,16 @@ export const formatLocalDateISO = (date: Date): string => {
 };
 
 const parseISODateLocal = (isoDateStr: string): Date => {
-  const parts = isoDateStr.split('-');
+  const normalized = String(isoDateStr || '').trim().slice(0, 10);
+  const parts = normalized.split('-');
   if (parts.length === 3) {
-    const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-    if (!Number.isNaN(d.getTime())) return d;
+    const y = Number(parts[0]);
+    const m = Number(parts[1]);
+    const day = Number(parts[2]);
+    if (Number.isInteger(y) && Number.isInteger(m) && Number.isInteger(day) && m >= 1 && m <= 12 && day >= 1 && day <= 31) {
+      const d = new Date(y, m - 1, day);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
   }
   const fallback = new Date(isoDateStr);
   return Number.isNaN(fallback.getTime()) ? new Date() : fallback;
@@ -431,7 +473,8 @@ export const formatVND = (amount: number): string =>
 
 export const formatDateVN = (isoDate?: string): string => {
   if (!isoDate) return '--/--/----';
-  const parts = isoDate.split('-');
+  const normalized = String(isoDate).trim().slice(0, 10);
+  const parts = normalized.split('-');
   if (parts.length !== 3) return isoDate;
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 };

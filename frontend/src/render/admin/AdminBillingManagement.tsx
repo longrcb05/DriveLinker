@@ -40,6 +40,7 @@ import {
   LEGACY_PLATFORM_SYNC_EVENT,
   MAX_PARTIAL_SETTLE_DAYS,
   compressImageToDataURL,
+  validateProofImageFile,
   formatLocalDateISO,
   calculateExactEndDate,
   addDays,
@@ -222,7 +223,7 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
       paidAmount = 0;
     } else if (paymentMode === 'PARTIAL') {
       const parsed = Number(partialPaidInput.replace(/[^0-9]/g, '')) || 0;
-      paidAmount = Math.min(activePackage.price, Math.max(0, parsed));
+      paidAmount = Math.max(0, parsed);
     }
     const remainingAmount = Math.max(0, activePackage.price - paidAmount);
     return {
@@ -285,6 +286,12 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
   const handleProofUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const validationError = validateProofImageFile(file, adminLang);
+    if (validationError) {
+      setFormError(validationError);
+      e.target.value = '';
+      return;
+    }
     const compressed = await compressImageToDataURL(file);
     setProofImage(compressed);
     if (formError) setFormError('');
@@ -337,6 +344,7 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
 
     const combinedNote = `${channelPrefix} ${note.trim()}`.trim();
 
+    const generatedCode = `INV-${tenantCode.trim().toUpperCase()}-${Date.now().toString().slice(-6)}`;
     if (hasRealCoreToken()) {
       try {
         const bePlan =
@@ -349,12 +357,26 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
         const beInvRes = await coreAdminService.createBillingInvoice({
           organizationId: orgMatch ? Number(orgMatch[1]) : undefined,
           companyCode: tenantCode.trim().toUpperCase(),
+          invoiceCode: generatedCode,
           plan: bePlan,
+          tier: selectedTier,
+          duration: selectedDuration,
           amount: financialSummary.totalAmount,
           paidAmount: financialSummary.paidAmount,
-          status: financialSummary.remainingAmount === 0 ? 'PAID' : 'PENDING',
+          status:
+            financialSummary.remainingAmount === 0
+              ? 'PAID'
+              : financialSummary.paidAmount > 0
+                ? 'PARTIAL'
+                : 'PENDING',
           billingPeriod: `${startDate.slice(0, 7)}-${selectedDuration}M`,
+          startDate,
+          endDate: computedEndDate,
           dueDate: addDays(startDate, 7),
+          remainingDueDate,
+          paymentMethod: channel === 'COUNTER_CONTRACT' ? 'INVOICE' : 'BANK_TRANSFER',
+          proofImage,
+          note: combinedNote,
         });
         const beInvData = beInvRes?.data || beInvRes;
         const resolvedOrgId = beInvData?.organizationId || (orgMatch ? Number(orgMatch[1]) : 0);
@@ -465,9 +487,21 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
                         >
                           {formatVND(tierOpt.prices[selectedDuration])}
                         </div>
+                        <div
+                          className={`text-[9px] font-medium mt-1 leading-tight ${isSelected ? 'text-sky-200' : 'text-slate-400'
+                            }`}
+                        >
+                          {adminLang === 'en' ? tierOpt.quotaLabelEn : tierOpt.quotaLabel}
+                        </div>
                       </button>
                     );
                   })}
+                </div>
+                <div className="mt-2 px-3 py-1.5 rounded-lg bg-sky-50 border border-sky-200/80 text-[11px] font-semibold text-sky-800">
+                  {adminLang === 'en' ? 'Package Quota: ' : 'Hạn mức gói đã chọn: '}
+                  {adminLang === 'en'
+                    ? SERVICE_TIERS[selectedTier].quotaLabelEn
+                    : SERVICE_TIERS[selectedTier].quotaLabel}
                 </div>
               </div>
 
@@ -1005,6 +1039,12 @@ export const AdminBillingManagement: React.FC = () => {
   const handleProofImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const validationError = validateProofImageFile(file, adminLang);
+    if (validationError) {
+      setFormError(validationError);
+      e.target.value = '';
+      return;
+    }
     const compressed = await compressImageToDataURL(file);
     setProofImage(compressed);
     if (formError) setFormError('');
@@ -1115,11 +1155,24 @@ export const AdminBillingManagement: React.FC = () => {
           companyCode: cleanCode,
           invoiceCode: newCode,
           plan: bePlan,
+          tier: selectedTier,
+          duration: activePackage.duration,
           amount: activePackage.price,
           paidAmount,
-          status: remainingAmount === 0 ? 'PAID' : 'PENDING',
+          status:
+            remainingAmount === 0
+              ? 'PAID'
+              : paidAmount > 0
+                ? 'PARTIAL'
+                : 'PENDING',
           billingPeriod: `${effectiveStart.slice(0, 7)}-${activePackage.duration}M`,
+          startDate: effectiveStart,
+          endDate: exactEnd,
           dueDate: dueDate || addDays(effectiveStart, 7),
+          remainingDueDate,
+          paymentMethod,
+          proofImage,
+          note: note.trim() || undefined,
         });
         const createdData = createdRes?.data || createdRes;
         if (createdData?.id) newInvoiceId = String(createdData.id);
@@ -1248,83 +1301,6 @@ export const AdminBillingManagement: React.FC = () => {
     setIsModalOpen(false);
   };
 
-  const handleConfirmPaid = async (inv: BillingInvoice) => {
-    if (hasRealCoreToken()) {
-      try {
-        await coreAdminService.settleInvoice({
-          invoiceId: /^\d+$/.test(String(inv.id)) ? inv.id : undefined,
-          invoiceCode: inv.invoiceCode,
-          amount: Math.max(1, (inv.totalAmount || 0) - (inv.paidAmount || 0)),
-          paymentNote: `Xác nhận thu đủ ${inv.invoiceCode} từ ${inv.tenantName}`
-        });
-      } catch (apiErr: unknown) {
-        alert(getErrorMessage(apiErr, 'Không thể xác nhận thanh toán hóa đơn trên máy chủ.'));
-        return;
-      }
-    }
-
-    const nowIso = new Date().toISOString();
-    const pkg = inv.duration === 12 ? RENTAL_PACKAGES[1] : RENTAL_PACKAGES[0];
-    const pkgPrice = inv.totalAmount || getPackagePrice(inv.tier || 'PRO', inv.duration);
-    const exactEnd = calculateExactEndDate(inv.startDate, inv.duration);
-
-    const nextInvoices = invoices.map((item) =>
-      item.id === inv.id
-        ? {
-          ...item,
-          endDate: exactEnd,
-          totalAmount: pkgPrice,
-          paidAmount: pkgPrice,
-          remainingDueDate: undefined,
-          isAdvanceForNextCycle: false,
-          updatedAt: nowIso,
-        }
-        : item
-    );
-
-    const lifecycle = evaluateTenantLifecycle({
-      rawStatus: 'ACTIVE',
-      expiresAt: exactEnd,
-      totalAmount: pkgPrice,
-      paidAmount: pkgPrice,
-      remainingDueDate: undefined,
-      isAdvanceForNextCycle: false,
-    });
-
-    const nextTenants = tenantList.map((t) => {
-      if (
-        t.id !== inv.tenantId &&
-        t.code.toUpperCase() !== inv.tenantCode.toUpperCase()
-      ) {
-        return t;
-      }
-      return {
-        ...t,
-        tier: inv.tier || t.tier || 'PRO',
-        plan: pkg.planKey,
-        status: lifecycle.status,
-        lifecycleStatus: lifecycle.lifecycleStatus,
-        isPartialPayment: false,
-        paidAmount: pkgPrice,
-        remainingAmount: 0,
-        remainingDueDate: undefined,
-        advanceNextCycleAmount: 0,
-        advanceNextCycleDueDate: undefined,
-        daysUntilExpiry: lifecycle.daysUntilExpiry,
-        packagePrice: pkgPrice,
-        monthlyFee: Math.round(pkgPrice / pkg.duration),
-        expiresAt: exactEnd,
-        updatedAt: nowIso,
-      };
-    });
-
-    persistAll(nextInvoices, nextTenants);
-    logBillingAction(
-      adminLang === 'en' ? 'COLLECT' : 'THU TIỀN',
-      `Xác nhận thu đủ ${formatVND(pkgPrice)} (${inv.invoiceCode}) từ ${inv.tenantName}`
-    );
-  };
-
   const openPartialTopUpModal = (inv: BillingInvoice) => {
     const rem = Math.max(0, (inv.totalAmount || 0) - (inv.paidAmount || 0));
     const exactEnd = calculateExactEndDate(inv.startDate, inv.duration) || inv.endDate;
@@ -1438,12 +1414,13 @@ export const AdminBillingManagement: React.FC = () => {
       };
     });
 
-    if (hasRealCoreToken() && nextRemaining === 0) {
+    if (hasRealCoreToken()) {
       try {
         await coreAdminService.settleInvoice({
           invoiceId: /^\d+$/.test(String(partialTopUpInv.id)) ? partialTopUpInv.id : undefined,
           invoiceCode: partialTopUpInv.invoiceCode,
           amount: addPaid,
+          remainingDueDate: nextRemainingDueDate,
           paymentNote: `Thu thêm ${formatVND(addPaid)} cho ${partialTopUpInv.tenantName} (${partialTopUpInv.invoiceCode})`
         });
       } catch (apiErr: unknown) {
@@ -1830,7 +1807,7 @@ export const AdminBillingManagement: React.FC = () => {
                           {isUnpaid && (
                             <button
                               type="button"
-                              onClick={() => handleConfirmPaid(inv)}
+                              onClick={() => openPartialTopUpModal(inv)}
                               className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors cursor-pointer"
                             >
                               {tr('admin.settleDebtBtn')}
@@ -1999,9 +1976,21 @@ export const AdminBillingManagement: React.FC = () => {
                         >
                           {formatVND(tierOpt.prices[selectedDuration])}
                         </div>
+                        <div
+                          className={`text-[9px] font-medium mt-1 leading-tight ${isSelected ? 'text-sky-200' : 'text-slate-400'
+                            }`}
+                        >
+                          {adminLang === 'en' ? tierOpt.quotaLabelEn : tierOpt.quotaLabel}
+                        </div>
                       </button>
                     );
                   })}
+                </div>
+                <div className="mt-2 px-3 py-1.5 rounded-lg bg-sky-50 border border-sky-200/80 text-[11px] font-semibold text-sky-800">
+                  {adminLang === 'en' ? 'Package Quota: ' : 'Hạn mức gói đã chọn: '}
+                  {adminLang === 'en'
+                    ? SERVICE_TIERS[selectedTier].quotaLabelEn
+                    : SERVICE_TIERS[selectedTier].quotaLabel}
                 </div>
               </div>
 

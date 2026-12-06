@@ -232,6 +232,7 @@ interface StoredDraftItem {
 
 interface RawCustomerApiItem {
     id: number;
+    fullName?: string;
     phone?: string;
     idCardNumber?: string;
 }
@@ -548,6 +549,8 @@ export default function CreateContract() {
     const [isContractModalOpen, setIsContractModalOpen] = useState(false);
     const [signatureData, setSignatureData] = useState<string | null>(null);
     const [isSigning, setIsSigning] = useState(false);
+    const [hasDrawnSignature, setHasDrawnSignature] = useState(false);
+    const [signatureError, setSignatureError] = useState('');
 
     const topContainerRef = useRef<HTMLDivElement>(null);
     const printPortalRef = useRef<HTMLDivElement>(null);
@@ -1064,18 +1067,32 @@ export default function CreateContract() {
         }));
     };
 
+    const isCanvasBlank = (canvas: HTMLCanvasElement | null): boolean => {
+        if (!canvas) return true;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return true;
+        const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        for (let i = 3; i < data.length; i += 4) {
+            if (data[i] !== 0) return false;
+        }
+        return true;
+    };
+
     const startDrawing = (e: React.PointerEvent<HTMLCanvasElement>) => {
         const canvas = canvasRef.current;
         const ctx = canvas?.getContext('2d');
         if (!canvas || !ctx) return;
         canvas.setPointerCapture(e.pointerId);
         const rect = canvas.getBoundingClientRect();
+        const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+        const y = (e.clientY - rect.top) * (canvas.height / rect.height);
         ctx.beginPath();
-        ctx.moveTo(
-            (e.clientX - rect.left) * (canvas.width / rect.width),
-            (e.clientY - rect.top) * (canvas.height / rect.height)
-        );
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + 0.5, y + 0.5);
+        ctx.stroke();
         setIsDrawing(true);
+        setHasDrawnSignature(true);
+        if (signatureError) setSignatureError('');
     };
 
     const draw = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1089,6 +1106,8 @@ export default function CreateContract() {
             (e.clientY - rect.top) * (canvas.height / rect.height)
         );
         ctx.stroke();
+        if (!hasDrawnSignature) setHasDrawnSignature(true);
+        if (signatureError) setSignatureError('');
     };
 
     const stopDrawing = () => setIsDrawing(false);
@@ -1097,11 +1116,23 @@ export default function CreateContract() {
         const canvas = canvasRef.current;
         canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
         setSignatureData(null);
+        setHasDrawnSignature(false);
+        setSignatureError('');
     };
 
     const saveSignature = () => {
+        const canvas = canvasRef.current;
+        if (!hasDrawnSignature || isCanvasBlank(canvas)) {
+            setSignatureError(
+                language === 'vi'
+                    ? 'Vui lòng ký tên vào khung chữ ký trước khi bấm Đồng ý chữ ký.'
+                    : 'Please draw your signature inside the signature pad before accepting.'
+            );
+            return;
+        }
         hasUserEditedRef.current = true;
-        setSignatureData(canvasRef.current?.toDataURL('image/png') || null);
+        setSignatureError('');
+        setSignatureData(canvas?.toDataURL('image/png') || null);
         setIsSigning(false);
     };
 
@@ -1614,18 +1645,45 @@ export default function CreateContract() {
 
             if (isRealSession) {
                 try {
-                    // 1. Phân giải hoặc tự động tạo thông tin khách hàng trên Backend
+                    // 1. Kiểm tra trùng CCCD / SĐT trong cùng doanh nghiệp (CM_03) trước khi phân giải/tạo khách hàng
                     let resolvedCustomerId: number | null = null;
+                    const cleanName = formData.renterName.trim();
                     const cleanPhone = formData.renterPhone.trim();
                     const cleanCccd = formData.cccdNumber.trim();
+                    const normalizeName = (v?: string) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
                     const custRes = await customerService.getAll();
-                    const custList = custRes?.data || custRes || [];
-                    const foundCust = Array.isArray(custList)
-                        ? (custList as RawCustomerApiItem[]).find((c) => c.phone === cleanPhone || (cleanCccd && c.idCardNumber === cleanCccd))
-                        : null;
-                    if (foundCust) {
-                        resolvedCustomerId = foundCust.id;
-                    } else if (formData.renterName.trim()) {
+                    const custList = (custRes?.data || custRes || []) as RawCustomerApiItem[];
+                    const foundByCccd = Array.isArray(custList) && cleanCccd
+                        ? custList.find((c) => String(c.idCardNumber || '').trim() === cleanCccd)
+                        : undefined;
+                    const foundByPhone = Array.isArray(custList) && cleanPhone
+                        ? custList.find((c) => String(c.phone || '').trim() === cleanPhone)
+                        : undefined;
+
+                    if (foundByCccd) {
+                        const sameName = normalizeName(foundByCccd.fullName) === normalizeName(cleanName);
+                        const samePhone = String(foundByCccd.phone || '').trim() === cleanPhone;
+                        if (!sameName || !samePhone) {
+                            throw new Error(
+                                language === 'vi'
+                                    ? `Số CCCD ${cleanCccd} đã tồn tại trong doanh nghiệp với khách hàng "${foundByCccd.fullName || '---'}" (SĐT: ${foundByCccd.phone || '---'}). Không thể dùng trùng CCCD cho thông tin khách hàng khác!`
+                                    : `Citizen ID ${cleanCccd} already belongs to customer "${foundByCccd.fullName || '---'}" (${foundByCccd.phone || '---'}) in this enterprise. Duplicate Citizen ID is not allowed!`
+                            );
+                        }
+                        resolvedCustomerId = foundByCccd.id;
+                    } else if (foundByPhone) {
+                        const sameName = normalizeName(foundByPhone.fullName) === normalizeName(cleanName);
+                        const sameCccd = String(foundByPhone.idCardNumber || '').trim() === cleanCccd;
+                        if (!sameName || !sameCccd) {
+                            throw new Error(
+                                language === 'vi'
+                                    ? `Số điện thoại ${cleanPhone} đã tồn tại trong doanh nghiệp với khách hàng "${foundByPhone.fullName || '---'}" (CCCD: ${foundByPhone.idCardNumber || '---'}). Vui lòng kiểm tra lại hoặc cập nhật hồ sơ khách hàng!`
+                                    : `Phone number ${cleanPhone} already belongs to customer "${foundByPhone.fullName || '---'}" (ID: ${foundByPhone.idCardNumber || '---'}).`
+                            );
+                        }
+                        resolvedCustomerId = foundByPhone.id;
+                    } else if (cleanName) {
                         const licNum = formData.licenseNumber?.trim() || '';
                         const licCls = formData.licenseClass?.trim() || '';
                         const combinedDrivingLicense =
@@ -1633,7 +1691,7 @@ export default function CreateContract() {
                                 ? `${licNum} (Hạng ${licCls})`
                                 : licNum || (licCls ? `Hạng ${licCls}` : undefined);
                         const newCust = await customerService.create({
-                            fullName: formData.renterName.trim(),
+                            fullName: cleanName,
                             phone: cleanPhone,
                             idCardNumber: cleanCccd,
                             drivingLicense: combinedDrivingLicense,
@@ -2824,44 +2882,63 @@ export default function CreateContract() {
 
                         <div className="p-4 bg-white border-t border-slate-200 shrink-0 flex flex-wrap justify-between items-center gap-3 shadow-[0_-4px_10px_-1px_rgba(0,0,0,0.05)]">
                             {isSigning ? (
-                                <div className="w-full flex items-center gap-4 animate-in slide-in-from-bottom-4">
-                                    <div
-                                        className="bg-slate-50 rounded-lg flex-1 border-2 border-dashed border-sky-400 overflow-hidden relative"
-                                        style={{ height: '140px' }}
-                                    >
-                                        {!isDrawing && !signatureData && (
-                                            <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-20 text-sky-900 font-bold tracking-widest text-2xl uppercase">
-                                                {t('createContract.signAreaPrompt')}
-                                            </div>
-                                        )}
-                                        <canvas
-                                            ref={canvasRef}
-                                            width={800}
-                                            height={140}
-                                            onPointerDown={startDrawing}
-                                            onPointerMove={draw}
-                                            onPointerUp={stopDrawing}
-                                            onPointerCancel={stopDrawing}
-                                            onPointerLeave={stopDrawing}
-                                            className="w-full h-full cursor-crosshair"
-                                            style={{ touchAction: 'none' }}
-                                        />
-                                    </div>
-                                    <div className="flex flex-col gap-2 shrink-0">
-                                        <button
-                                            onClick={clearSignature}
-                                            className="px-6 py-2.5 bg-slate-200 text-slate-700 text-sm font-bold rounded-lg flex items-center justify-center gap-2 hover:bg-slate-300 cursor-pointer"
+                                <div className="w-full space-y-2 animate-in slide-in-from-bottom-4">
+                                    {signatureError && (
+                                        <div
+                                            role="alert"
+                                            className="flex items-center gap-2 px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold"
                                         >
-                                            <Eraser className="w-4 h-4" />{' '}
-                                            {t('createContract.clearSign')}
-                                        </button>
-                                        <button
-                                            onClick={saveSignature}
-                                            className="px-6 py-2.5 bg-sky-500 text-white text-sm font-bold rounded-lg flex items-center justify-center gap-2 hover:bg-sky-600 cursor-pointer"
+                                            <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                                            <span>{signatureError}</span>
+                                        </div>
+                                    )}
+                                    <div className="w-full flex items-center gap-4">
+                                        <div
+                                            className={`bg-slate-50 rounded-lg flex-1 border-2 border-dashed overflow-hidden relative ${
+                                                signatureError ? 'border-rose-400 bg-rose-50/30' : 'border-sky-400'
+                                            }`}
+                                            style={{ height: '140px' }}
                                         >
-                                            <Check className="w-4 h-4" />{' '}
-                                            {t('createContract.acceptSign')}
-                                        </button>
+                                            {!isDrawing && !hasDrawnSignature && !signatureData && (
+                                                <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-25 text-sky-900 font-bold tracking-widest text-2xl uppercase">
+                                                    {t('createContract.signAreaPrompt')}
+                                                </div>
+                                            )}
+                                            <canvas
+                                                ref={canvasRef}
+                                                width={800}
+                                                height={140}
+                                                onPointerDown={startDrawing}
+                                                onPointerMove={draw}
+                                                onPointerUp={stopDrawing}
+                                                onPointerCancel={stopDrawing}
+                                                onPointerLeave={stopDrawing}
+                                                className="w-full h-full cursor-crosshair"
+                                                style={{ touchAction: 'none' }}
+                                            />
+                                        </div>
+                                        <div className="flex flex-col gap-2 shrink-0">
+                                            <button
+                                                type="button"
+                                                onClick={clearSignature}
+                                                className="px-6 py-2.5 bg-slate-200 text-slate-700 text-sm font-bold rounded-lg flex items-center justify-center gap-2 hover:bg-slate-300 cursor-pointer"
+                                            >
+                                                <Eraser className="w-4 h-4" />{' '}
+                                                {t('createContract.clearSign')}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={saveSignature}
+                                                className={`px-6 py-2.5 text-white text-sm font-bold rounded-lg flex items-center justify-center gap-2 cursor-pointer transition ${
+                                                    hasDrawnSignature
+                                                        ? 'bg-sky-500 hover:bg-sky-600'
+                                                        : 'bg-slate-400 hover:bg-slate-500'
+                                                }`}
+                                            >
+                                                <Check className="w-4 h-4" />{' '}
+                                                {t('createContract.acceptSign')}
+                                            </button>
+                                        </div>
                                     </div>
                                 </div>
                             ) : (

@@ -1,5 +1,6 @@
 import prisma from '@/lib/prisma';
 import { clampLimit, escapeCsvCell } from '@/common/validation/InputValidator';
+import { AppError } from '@/common/errors/ApiErrorHandler';
 
 function buildDayRange(dateStr: string): { gte: Date; lte: Date } {
   const match = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -17,20 +18,46 @@ function buildDayRange(dateStr: string): { gte: Date; lte: Date } {
       verifyVn.getUTCMonth() + 1 !== month ||
       verifyVn.getUTCDate() !== day
     ) {
-      throw new Error('Ngày không hợp lệ (YYYY-MM-DD).');
+      throw new AppError('Ngày không hợp lệ (YYYY-MM-DD).', 400);
     }
     return { gte, lte };
   }
 
   const parsed = new Date(dateStr);
   if (isNaN(parsed.getTime())) {
-    throw new Error('Định dạng ngày không hợp lệ (YYYY-MM-DD).');
+    throw new AppError('Định dạng ngày không hợp lệ (YYYY-MM-DD).', 400);
   }
   const isoDate = new Date(parsed.getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
   return {
     gte: new Date(`${isoDate}T00:00:00.000+07:00`),
     lte: new Date(`${isoDate}T23:59:59.999+07:00`),
   };
+}
+
+export function buildDateRangeFilter(params: {
+  date?: string;
+  startDate?: string;
+  endDate?: string;
+}): { gte?: Date; lte?: Date } | undefined {
+  const { date, startDate, endDate } = params;
+  if (startDate || endDate) {
+    const startRange = startDate ? buildDayRange(startDate) : undefined;
+    const endRange = endDate ? buildDayRange(endDate) : undefined;
+    if (startRange && endRange && startRange.gte.getTime() > endRange.lte.getTime()) {
+      throw new AppError(
+        'Ngày bắt đầu không được lớn hơn ngày kết thúc (Start date must be before or equal to end date).',
+        400
+      );
+    }
+    return {
+      ...(startRange ? { gte: startRange.gte } : {}),
+      ...(endRange ? { lte: endRange.lte } : {}),
+    };
+  }
+  if (date) {
+    return buildDayRange(date);
+  }
+  return undefined;
 }
 
 export class AnalyticsService {
@@ -41,13 +68,15 @@ export class AnalyticsService {
     organizationId: number,
     options: {
       date?: string;
+      startDate?: string;
+      endDate?: string;
       status?: string;
       severity?: string;
       limit?: number;
       maxLimit?: number;
     } = {}
   ) {
-    const { date, status, severity, limit = 100, maxLimit = 200 } = options;
+    const { date, startDate, endDate, status, severity, limit = 100, maxLimit = 200 } = options;
 
     const whereClause: any = {
       organizationId,
@@ -55,8 +84,9 @@ export class AnalyticsService {
       alertType: { notIn: ['SPEEDING', 'OVERSPEED'] },
     };
 
-    if (date) {
-      whereClause.occurredAt = buildDayRange(date);
+    const dateFilter = buildDateRangeFilter({ date, startDate, endDate });
+    if (dateFilter) {
+      whereClause.occurredAt = dateFilter;
     }
 
     if (status && status !== 'ALL') {
@@ -126,14 +156,22 @@ export class AnalyticsService {
   /**
    * Tính toán chỉ số hiệu suất an toàn (KPIs).
    */
-  static async getKpis(organizationId: number, date?: string) {
+  static async getKpis(
+    organizationId: number,
+    dateOrRange?: string | { date?: string; startDate?: string; endDate?: string }
+  ) {
     const whereClause: any = {
       organizationId,
       alertType: { notIn: ['SPEEDING', 'OVERSPEED'] },
     };
 
-    if (date) {
-      whereClause.occurredAt = buildDayRange(date);
+    const rangeInput =
+      typeof dateOrRange === 'string'
+        ? { date: dateOrRange }
+        : dateOrRange || {};
+    const dateFilter = buildDateRangeFilter(rangeInput);
+    if (dateFilter) {
+      whereClause.occurredAt = dateFilter;
     }
 
     const [totalViolations, resolvedCount, severityGroups, typeGroups] = await Promise.all([
@@ -197,8 +235,19 @@ export class AnalyticsService {
   /**
    * Xuất danh sách sự kiện ra định dạng CSV UTF-8.
    */
-  static async exportEventsCsv(organizationId: number, date?: string) {
-    const events = await this.getEvents(organizationId, { date, limit: 1000, maxLimit: 2000 });
+  static async exportEventsCsv(
+    organizationId: number,
+    dateOrRange?: string | { date?: string; startDate?: string; endDate?: string }
+  ) {
+    const rangeInput =
+      typeof dateOrRange === 'string'
+        ? { date: dateOrRange }
+        : dateOrRange || {};
+    const events = await this.getEvents(organizationId, {
+      ...rangeInput,
+      limit: 1000,
+      maxLimit: 2000,
+    });
 
     const headers = [
       'ID',
