@@ -1335,8 +1335,8 @@ export const AdminBillingManagement: React.FC = () => {
     if (addPaid > currentRemaining) {
       setTopUpError(
         adminLang === 'en'
-          ? `Amount cannot exceed remaining balance (${formatVND(currentRemaining)}).`
-          : `Số tiền thu thêm không được vượt quá số còn nợ (${formatVND(currentRemaining)}).`
+          ? `Payment amount cannot exceed remaining balance (${formatVND(currentRemaining)}).`
+          : `Số tiền thanh toán không được vượt quá công nợ còn lại (${formatVND(currentRemaining)}).`
       );
       return;
     }

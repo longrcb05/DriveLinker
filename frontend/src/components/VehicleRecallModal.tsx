@@ -63,24 +63,47 @@ function parseOdoKm(raw: string | number | undefined | null): number | null {
   return Number.isFinite(num) && num >= 0 ? num : null;
 }
 
-function parseDepositAmount(raw: unknown): number {
+function parseMoneyValue(raw: unknown): number {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) return raw;
   const digits = String(raw ?? '').replace(/[^\d]/g, '');
   return digits ? Number(digits) : 0;
 }
 
-function calculateSettlement(deposit: number, extraDamageFee: number) {
+function computeRentalTotalFromContract(contract: RecallContractInput): number {
+  const directTotal = parseMoneyValue(contract.totalRentalAmount);
+  if (directTotal > 0) return directTotal;
+  const unitPrice = parseMoneyValue(contract.price ?? contract.rentPrice ?? contract.contractData?.rentPrice);
+  if (unitPrice <= 0) return 0;
+  const startRaw = String(contract.rentStartDate || contract.contractData?.rentStartDate || '');
+  const endRaw = String(contract.rentEndDate || contract.contractData?.rentEndDate || '');
+  if (startRaw && endRaw) {
+    const s = new Date(startRaw).getTime();
+    const e = new Date(endRaw).getTime();
+    if (!Number.isNaN(s) && !Number.isNaN(e) && e > s) {
+      const days = Math.max(1, Math.ceil((e - s) / (1000 * 60 * 60 * 24)));
+      return unitPrice * days;
+    }
+  }
+  const days = Number(contract.rentalDays) || 1;
+  return unitPrice * Math.max(1, days);
+}
+
+function calculateSettlement(rentalTotal: number, deposit: number, extraDamageFee: number) {
+  const safeRental = Math.max(0, Number(rentalTotal) || 0);
   const safeDeposit = Math.max(0, Number(deposit) || 0);
   const safeFee = Math.max(0, Number(extraDamageFee) || 0);
-  if (safeDeposit >= safeFee) {
+  const totalCharges = safeRental + safeFee;
+  if (safeDeposit >= totalCharges) {
     return {
-      depositRefund: safeDeposit - safeFee,
+      totalCharges,
+      depositRefund: safeDeposit - totalCharges,
       outstandingDebt: 0,
     };
   }
   return {
+    totalCharges,
     depositRefund: 0,
-    outstandingDebt: safeFee - safeDeposit,
+    outstandingDebt: totalCharges - safeDeposit,
   };
 }
 
@@ -93,7 +116,14 @@ interface RecallContractInput {
   partnerName?: string;
   vehicle?: { licensePlate?: string; plate?: string };
   partyB?: { name?: string };
-  contractData?: { carPlate?: string; renterName?: string; depositAmount?: number | string };
+  contractData?: {
+    carPlate?: string;
+    renterName?: string;
+    depositAmount?: number | string;
+    rentPrice?: number | string;
+    rentStartDate?: string;
+    rentEndDate?: string;
+  };
   [key: string]: unknown;
 }
 
@@ -143,11 +173,12 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
   const [requestDate, setRequestDate] = useState<string>(initialRecall?.requestDate || new Date().toISOString().split('T')[0]);
 
   // Stage 2 fields
-  const contractDeposit = parseDepositAmount(
+  const contractRentalTotal = computeRentalTotalFromContract(contract);
+  const contractDeposit = parseMoneyValue(
     contract.depositAmount ?? contract.contractData?.depositAmount ?? initialRecall?.depositAmount ?? 0
   );
   const initialFee = initialRecall?.damageFee ?? 0;
-  const initialSettlement = calculateSettlement(contractDeposit, initialFee);
+  const initialSettlement = calculateSettlement(contractRentalTotal, contractDeposit, initialFee);
 
   const [receivedBy, setReceivedBy] = useState<string>(initialRecall?.receivedBy || currentUser);
   const [handoverDate, setHandoverDate] = useState<string>(initialRecall?.handoverDate || new Date().toISOString().split('T')[0]);
@@ -176,7 +207,7 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
   const handleDamageFeeChange = (rawValue: string) => {
     const nextFee = Math.max(0, Number(rawValue) || 0);
     setDamageFee(nextFee);
-    const recalculated = calculateSettlement(contractDeposit, nextFee);
+    const recalculated = calculateSettlement(contractRentalTotal, contractDeposit, nextFee);
     setDepositRefund(recalculated.depositRefund);
     setOutstandingDebt(recalculated.outstandingDebt);
   };
@@ -347,7 +378,7 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
       setErrorMsg(
         language === 'vi'
           ? `Số ODO lúc nhận xe (${parsedReturnOdo.toLocaleString('vi-VN')} km) không được nhỏ hơn ODO bàn giao (${parsedHandoverOdo.toLocaleString('vi-VN')} km). Vui lòng kiểm tra lại!`
-          : `Return ODO (${parsedReturnOdo.toLocaleString()} km) cannot be less than Handover ODO (${parsedHandoverOdo.toLocaleString()} km).`
+          : `Return odometer cannot be lower than handover odometer (${parsedReturnOdo.toLocaleString()} km < ${parsedHandoverOdo.toLocaleString()} km).`
       );
       return;
     }
@@ -762,15 +793,21 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
 
               {/* Phần tài chính & Quyết toán (HR_05 — Tự động đồng bộ theo phụ phí & tiền cọc) */}
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
                     <DollarSign className="w-4 h-4 text-emerald-600" />
                     {language === 'vi' ? 'Quyết toán tài chính & Công nợ' : 'Financial Settlement & Balance'}
                   </h4>
-                  <span className="text-[11px] font-semibold text-slate-600">
-                    {language === 'vi' ? 'Tiền cọc HĐ:' : 'Contract Deposit:'}{' '}
-                    <strong className="font-mono text-slate-900">{contractDeposit.toLocaleString('vi-VN')} đ</strong>
-                  </span>
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-600">
+                    <span>
+                      {language === 'vi' ? 'Tiền thuê HĐ:' : 'Rental Total:'}{' '}
+                      <strong className="font-mono text-slate-900">{contractRentalTotal.toLocaleString('vi-VN')} đ</strong>
+                    </span>
+                    <span>
+                      {language === 'vi' ? 'Tiền cọc:' : 'Deposit:'}{' '}
+                      <strong className="font-mono text-emerald-700">{contractDeposit.toLocaleString('vi-VN')} đ</strong>
+                    </span>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-3 gap-3">

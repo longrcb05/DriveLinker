@@ -479,7 +479,14 @@ export default function AdminTenantList() {
     const fetchBackendTenants = async () => {
       if (!hasRealCoreToken()) return;
       try {
-        const res = await coreAdminService.getTenants();
+        const [res, billingRes] = await Promise.all([
+          coreAdminService.getTenants(),
+          coreAdminService.getBillingInvoices().catch(() => null),
+        ]);
+        const beInvoices = billingRes?.data || billingRes;
+        if (Array.isArray(beInvoices) && beInvoices.length > 0) {
+          localStorage.setItem('sys_platform_billing', JSON.stringify(beInvoices));
+        }
         const list = res?.data || res;
         if (Array.isArray(list)) {
           const rawList = list as Array<Record<string, unknown>>;

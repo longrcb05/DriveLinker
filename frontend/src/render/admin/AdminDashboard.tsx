@@ -313,7 +313,17 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                 Promise.allSettled([
                     coreAdminService.getTenants(),
                     coreAdminService.getDevices(),
-                ]).then(([tenantsRes, devicesRes]) => {
+                    coreAdminService.getBillingInvoices(),
+                ]).then(([tenantsRes, devicesRes, billingRes]) => {
+                    let latestSynced = synced;
+                    if (billingRes.status === 'fulfilled') {
+                        const beInvoices = billingRes.value?.data || billingRes.value;
+                        if (Array.isArray(beInvoices) && beInvoices.length > 0) {
+                            localStorage.setItem('sys_platform_billing', JSON.stringify(beInvoices));
+                            latestSynced = syncUnifiedPlatformData();
+                            setInvoices(latestSynced.invoices);
+                        }
+                    }
                     if (tenantsRes.status === 'fulfilled') {
                         const beOrgs: Array<Record<string, unknown>> = Array.isArray(tenantsRes.value?.data)
                             ? tenantsRes.value.data
@@ -335,7 +345,7 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                         };
 
                         const nextCounts: Record<string, number> = { ...counts };
-                        const nextTenantList = [...(synced.tenants as unknown as TenantRecord[])];
+                        const nextTenantList = [...(latestSynced.tenants as unknown as TenantRecord[])];
                         const seenCodes = new Set(
                             nextTenantList.map((t) => String(t.code || '').toUpperCase())
                         );

@@ -75,7 +75,7 @@
 ### Nhóm 4 — Thu hồi xe, Quyết toán, Sự cố & Cài đặt Doanh nghiệp (`HR_04`, `HR_05`, `HR_06`, `ES_01`)
 1. **`HR_04`**: Thêm ô nhập **ODO bàn giao (km)** và **ODO lúc nhận xe (km)** trong Giai đoạn 2 của `VehicleRecallModal.tsx`, đồng thời kiểm tra chặt `returnOdo >= handoverOdo` ở cả Frontend lẫn Backend `RentalContractService.receiveRecalledVehicle()` (trả về HTTP `400` khi `returnOdo < handoverOdo`).
 2. **`HR_05`**:
-   - Tự động tính toán lại `depositRefund` và `outstandingDebt` theo công thức thực tế dựa trên tiền cọc hợp đồng mỗi khi thay đổi phụ phí/hư hỏng (`damageFee`).
+   - Hiển thị đầy đủ **Tiền thuê HĐ** (`rentalTotal`) + **Tiền cọc** (`deposit`) + **Phụ phí / Hư hại** (`damageFee`) và tự động tính toán lại `depositRefund` / `outstandingDebt` theo công thức `Tổng phải thu = Tiền thuê HĐ + Phụ phí − Tiền cọc` (VD: `2.400.000 + 200.000 − 2.000.000 = 600.000đ` công nợ còn phải thanh toán).
    - Cho phép `RentalContractService.receiveRecalledVehicle()` cập nhật idempotent khi hợp đồng đã ở bước `RECEIVED` (khắc phục triệt để lỗi báo cần `PENDING_RECALL` trên HD-21), bổ sung tùy chọn xác nhận đã quyết toán ở cả Giai đoạn 2 và 3, và cập nhật `completeRecall()` chuyển đồng thời hợp đồng sang `COMPLETED` và giải phóng xe (`AVAILABLE` / `MAINTENANCE`) trong cùng Transaction.
 3. **`HR_06`**: Bổ sung chức năng đính kèm nhiều ảnh hiện trường/sự cố (`PNG`/`JPG`/`WEBP`, giới hạn 5MB, chặn tệp không hợp lệ) trong Giai đoạn 2 `VehicleRecallModal.tsx`, lưu metadata vào `recallNote` ở Backend và hiển thị mục **Lịch sử sự cố & Bảo trì** (kèm ODO, phụ phí, ghi chú, ảnh bằng chứng) ngay trong chi tiết xe tại `FleetManagement.tsx`.
 4. **`ES_01`**: Tạo mới endpoint `GET/PUT /api/tenant/settings` truy vấn trực tiếp `Organization.companyCode`, `plan`, `planExpiresAt`, `coreServicesJson` từ PostgreSQL và tích hợp vào `Settings.tsx` để chủ doanh nghiệp luôn xem đúng mã truy cập và cấu hình dịch vụ lõi đang hoạt động.
@@ -86,7 +86,7 @@
    - Lưu đầy đủ metadata hóa đơn (`paidAmount`, `remainingAmount`, `startDate`, `endDate`, `duration`, `tier`, `remainingDueDate`, `paymentMethod`, `proofImage`, `note`) xuống PostgreSQL thông qua bản ghi `AuditLog` (`entityType: 'BILLING_INVOICE'`) trong cùng DB Transaction với `BillingInvoice` và cập nhật `Organization.planExpiresAt`, đồng thời gộp lại đầy đủ trong `CorePlatformService.getBillingInvoices()`. Nhờ đó **tải lại trang (`F5`) bảo toàn 100% thông tin gia hạn, số tiền trả trước 15 triệu, dư nợ 12 triệu và ảnh minh chứng** mà không cần thay đổi cấu trúc bảng DB hiện tại.
    - Chuẩn hóa hàm cộng tháng/định dạng ngày `calculateExactEndDate`, `formatDateVN`, `addMonthsISO` (loại bỏ lệch UTC và không bao giờ sinh tháng 13).
 3. **`BL_04` & `BL_05`**:
-   - Nút **Tất toán công nợ** mở modal nhập số tiền thanh toán (mặc định điền đúng số dư nợ còn lại), hỗ trợ thu thêm 1 phần hoặc tất toán toàn phần (VD: 12 triệu) và đồng bộ trực tiếp về Backend `POST /api/core/billing/settle` (tự động chuyển hóa đơn sang `PAID` và doanh nghiệp sang `ACTIVE`).
+   - Nút **Tất toán công nợ** mở modal nhập số tiền thanh toán (mặc định điền đúng số dư nợ còn lại), hỗ trợ thu thêm 1 phần hoặc tất toán toàn phần (VD: 12 triệu) và đồng bộ trực tiếp về Backend `POST /api/core/billing/settle` (tự động chuyển hóa đơn sang `PAID` và doanh nghiệp sang `ACTIVE`); đồng thời bổ sung đồng bộ `GET /api/core/billing/invoices` trực tiếp trên cả 3 trang Admin (`AdminBillingManagement.tsx`, `AdminTenantList.tsx`, `AdminDashboard.tsx`).
    - Chặn chặt số tiền vượt tổng gói (VD: 28tr/27tr) và vượt công nợ còn lại (VD: 20tr/12tr) ở cả Frontend lẫn Backend (`HTTP 400`), bỏ cơ chế tự kẹp `Math.min` ở `SharedRenewalModal`.
 4. **`BL_06`**: Thêm hàm `validateProofImageFile()` kiểm tra đồng thời MIME type (`image/png`, `image/jpeg`, `image/webp`), đuôi tệp và dung lượng ≤ 5MB trên cả 2 form tải ảnh minh chứng, báo lỗi rõ khi chọn tệp sai định dạng và giữ nguyên xem trước ảnh.
 
@@ -129,19 +129,20 @@
 23. `frontend/src/render/LiveTracking.tsx`
 24. `frontend/src/render/admin/adminBillingShared.ts`
 25. `frontend/src/render/admin/AdminBillingManagement.tsx`
-26. `frontend/src/render/admin/AdminTenantList.tsx`
-27. `frontend/src/render/admin/AdminDevices.tsx`
+26. `frontend/src/render/admin/AdminDashboard.tsx`
+27. `frontend/src/render/admin/AdminTenantList.tsx`
+28. `frontend/src/render/admin/AdminDevices.tsx`
 
 ### Test Runner
-28. `tests/test_live_state.js`
+29. `tests/test_live_state.js`
 
 ---
 
 ## 5. Kết quả kiểm thử sau khi sửa
 
-### 5.1. Kiểm thử Test Runner chính thức của dự án (`TEST_RUNNER_01`)
-- Lệnh chạy: `node tests/test_live_state.js`
-- Kết quả: **Exit code 0 — PASS 100%** (Test 0 cô lập thiết bị, Test 1 SAFE + biển số động, Test 2 YELLOW → ORANGE → RED, Test 3 updateEvidence, Test 4 markOffline).
+### 5.1. Kiểm thử `npm test` chính thức của dự án (`TEST_RUNNER_01`)
+- Lệnh chạy: `npm test` (`node tests/test_ai_sync.js && node tests/test_live_state.js`)
+- Kết quả: **Exit code 0 — PASS 100%** (5/5 suite `test_ai_sync.js` + toàn bộ Test 0–Test 4 `test_live_state.js`: cô lập thiết bị, SAFE + biển số động, YELLOW → ORANGE → RED, `updateEvidence`, `markOffline`).
 
 ### 5.2. Kiểm thử tự động toàn bộ 22 Test Case (`verify_all_22_testcases.js`)
 - Thực thi trực tiếp các service TypeScript thực tế (`LoginRateLimiter`, `AnalyticsService`, `CustomerService`, `PriceChangeService`, `RentalContractService`, `CorePlatformService`) và xác thực đầy đủ logic nghiệp vụ/UI tương ứng của cả 22 case:
@@ -155,8 +156,8 @@
 |---|---|---|
 | Backend TypeScript Check | `cd backend-next; npx tsc --noEmit` | **0 lỗi** trên toàn bộ các file đã chỉnh sửa/tạo mới *(5 lỗi pre-existing tại `ZodSchemas.ts` không thuộc phạm vi thay đổi)* |
 | Frontend ESLint Check | `cd frontend; npm run lint` | **PASS — 0 errors** (15 warnings pre-existing) |
-| Frontend Production Build | `cd frontend; npm run build` (`tsc -b && vite build`) | **PASS — Built in 3.82s** (2.046 modules) |
-| Project Live-State Runner | `node tests/test_live_state.js` | **PASS — 100%** |
+| Frontend Production Build | `cd frontend; npm run build` (`tsc -b && vite build`) | **PASS — Built in 3.52s** (2.046 modules) |
+| Project Test Suite (`npm test`) | `npm test` (`test_ai_sync.js && test_live_state.js`) | **PASS — 100%** |
 | Full 22-Case Verification Suite | `node verify_all_22_testcases.js` | **PASS — 22/22** |
 
 ---
