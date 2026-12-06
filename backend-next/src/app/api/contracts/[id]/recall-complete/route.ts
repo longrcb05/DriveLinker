@@ -21,7 +21,14 @@ export async function POST(
     const user = await RoleGuard.requireAuth(request);
     RoleGuard.requireWriteAccess(user);
 
-    await RentalContractService.completeRecall(contractId, user.organizationId);
+    let body: Record<string, unknown> | undefined;
+    try {
+      body = await request.json();
+    } catch {
+      body = undefined;
+    }
+
+    await RentalContractService.completeRecall(contractId, user.organizationId, body as any);
     return ApiResponse.success(null, 'Đã hoàn tất thu hồi và đóng hợp đồng.');
   } catch (error: unknown) {
     return handleApiError(error, 'Lỗi hoàn tất thu hồi.');

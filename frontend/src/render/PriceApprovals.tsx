@@ -50,6 +50,7 @@ interface PriceRequest {
     suggestedPrice: number;
     status: RequestStatus;
     managerNote?: string;
+    managerName?: string;
     oldPrice?: number;
     approvedPrice?: number;
     reviewedAt?: string;
@@ -63,6 +64,8 @@ interface EContract {
     price: number;
     rentPrice?: string;
     value?: string;
+    rentStartDate?: string;
+    rentEndDate?: string;
     rentalDays?: number;
     totalRentalAmount?: number;
     updatedAt?: string;
@@ -74,16 +77,47 @@ interface RawBackendPriceRequest {
     id: number | string;
     contractId: number | string;
     staffName?: string;
+    managerName?: string;
     requestedByStaff?: { fullName?: string };
+    reviewedByManager?: { fullName?: string };
     requester?: { fullName?: string; username?: string };
     reason?: string;
     proposedPrice?: number | string;
+    approvedPrice?: number | string | null;
     currentPrice?: number;
     status?: string;
     managerNote?: string;
+    createdAt?: string;
     reviewedAt?: string;
     processedAt?: string;
 }
+
+const formatAuditDateTime = (raw?: string): string => {
+    if (!raw) return '---';
+    const parsed = new Date(raw);
+    if (Number.isNaN(parsed.getTime())) return raw;
+    return parsed.toLocaleString('vi-VN', {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+    });
+};
+
+const computeContractDays = (startStr?: string, endStr?: string, fallbackDays?: number): number => {
+    if (startStr && endStr) {
+        const s = new Date(startStr).getTime();
+        const e = new Date(endStr).getTime();
+        if (!Number.isNaN(s) && !Number.isNaN(e) && e > s) {
+            return Math.max(1, Math.ceil((e - s) / (1000 * 60 * 60 * 24)));
+        }
+    }
+    return fallbackDays && fallbackDays > 0 ? fallbackDays : 1;
+};
 
 interface ProcessingRequest extends PriceRequest {
     currentPrice: number;
@@ -200,12 +234,17 @@ export default function PriceApprovals() {
                             beReq.requester?.fullName ||
                             beReq.requester?.username ||
                             'Nhân viên',
+                        managerName: beReq.managerName || beReq.reviewedByManager?.fullName || undefined,
                         reason: beReq.reason || 'Đổi giá hợp đồng',
                         suggestedPrice: Number(beReq.proposedPrice ?? 0),
                         oldPrice: typeof beReq.currentPrice === 'number' ? beReq.currentPrice : undefined,
-                        approvedPrice: beReq.status === 'APPROVED' ? Number(beReq.proposedPrice ?? beReq.currentPrice ?? 0) : undefined,
+                        approvedPrice:
+                            beReq.status === 'APPROVED'
+                                ? Number(beReq.approvedPrice ?? beReq.proposedPrice ?? beReq.currentPrice ?? 0)
+                                : undefined,
                         status: beReq.status === 'PENDING' ? 'PENDING' : beReq.status === 'APPROVED' ? 'APPROVED' : 'REJECTED',
                         managerNote: beReq.managerNote || '',
+                        createdAt: beReq.createdAt || undefined,
                         reviewedAt: reviewedTs,
                         processedAt: reviewedTs,
                     };
@@ -361,18 +400,23 @@ export default function PriceApprovals() {
             const applyContractUpdate = (c: EContract): EContract => {
                 if (c.id !== processingReq.contractId) return c;
                 if (action === 'APPROVED') {
-                    const days = Number(c.rentalDays) || 0;
                     const prevContractData =
                         c.contractData && typeof c.contractData === 'object'
                             ? (c.contractData as Record<string, unknown>)
                             : undefined;
+                    const days = computeContractDays(
+                        c.rentStartDate || (prevContractData?.rentStartDate as string | undefined),
+                        c.rentEndDate || (prevContractData?.rentEndDate as string | undefined),
+                        Number(c.rentalDays) || 0
+                    );
                     return {
                         ...c,
                         hasPendingRequest: false,
                         value: `${numericNewPrice.toLocaleString('vi-VN')} VNĐ`,
                         rentPrice: String(numericNewPrice),
                         price: numericNewPrice,
-                        totalRentalAmount: days > 0 ? days * numericNewPrice : c.totalRentalAmount,
+                        rentalDays: days,
+                        totalRentalAmount: days * numericNewPrice,
                         contractData: prevContractData
                             ? { ...prevContractData, rentPrice: String(numericNewPrice) }
                             : c.contractData,
@@ -530,13 +574,18 @@ export default function PriceApprovals() {
                                 <th className="p-4">{t('approvals.colReason')}</th>
                                 <th className="p-4">{t('approvals.colOldPrice')}</th>
                                 <th className="p-4">{t('approvals.colProposedPrice')}</th>
+                                {activeTab === 'HISTORY' && (
+                                    <th className="p-4">
+                                        {language === 'vi' ? 'Thời điểm xử lý' : 'Processed At'}
+                                    </th>
+                                )}
                                 <th className="p-4 text-center">{t('approvals.colAction')}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
                             {filteredData.length === 0 ? (
                                 <tr>
-                                    <td colSpan={6} className="p-12 text-center text-slate-400">
+                                    <td colSpan={activeTab === 'HISTORY' ? 7 : 6} className="p-12 text-center text-slate-400">
                                         <FileText className="w-8 h-8 mx-auto mb-2 text-slate-300" />
                                         <p>{t('approvals.noRequests')}</p>
                                     </td>
@@ -571,6 +620,25 @@ export default function PriceApprovals() {
                                             <td className="p-4 text-emerald-600 font-bold">
                                                 {formatMoney(displayTargetPrice)}
                                             </td>
+                                            {activeTab === 'HISTORY' && (
+                                                <td className="p-4 text-xs text-slate-600 whitespace-nowrap">
+                                                    <div className="font-mono font-semibold text-slate-800">
+                                                        {formatAuditDateTime(req.reviewedAt || req.processedAt)}
+                                                    </div>
+                                                    {req.managerName && (
+                                                        <div className="text-[11px] text-slate-500 mt-0.5">
+                                                            {language === 'vi' ? 'Người duyệt: ' : 'By: '}
+                                                            {req.managerName}
+                                                        </div>
+                                                    )}
+                                                    {req.createdAt && (
+                                                        <div className="text-[10px] text-slate-400 mt-0.5 font-mono">
+                                                            {language === 'vi' ? 'Đề xuất: ' : 'Requested: '}
+                                                            {formatAuditDateTime(req.createdAt)}
+                                                        </div>
+                                                    )}
+                                                </td>
+                                            )}
                                             <td className="p-4 text-center">
                                                 {req.status === 'PENDING' ? (
                                                     <div className="inline-flex items-center justify-center gap-2">

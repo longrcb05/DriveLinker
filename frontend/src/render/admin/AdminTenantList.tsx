@@ -228,15 +228,32 @@ const addDaysISO = (baseDateStr: string, days: number): string => {
 };
 
 const addMonthsISO = (baseDateStr: string, months: 6 | 12): string => {
-  const base = baseDateStr ? new Date(baseDateStr) : new Date();
-  if (Number.isNaN(base.getTime())) return new Date().toISOString().split('T')[0];
-  base.setMonth(base.getMonth() + months);
-  return base.toISOString().split('T')[0];
+  const normalized = String(baseDateStr || '').trim().slice(0, 10);
+  const parts = normalized.split('-');
+  const start =
+    parts.length === 3
+      ? new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]))
+      : new Date();
+  if (Number.isNaN(start.getTime())) {
+    const now = new Date();
+    const targetMonth = now.getMonth() + months;
+    const d = new Date(now.getFullYear(), targetMonth, now.getDate());
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  const targetYear = start.getFullYear();
+  const targetMonthIndex = start.getMonth() + months;
+  const candidate = new Date(targetYear, targetMonthIndex, start.getDate());
+  const finalDate =
+    candidate.getMonth() !== ((targetMonthIndex % 12) + 12) % 12
+      ? new Date(targetYear, targetMonthIndex + 1, 0)
+      : candidate;
+  return `${finalDate.getFullYear()}-${String(finalDate.getMonth() + 1).padStart(2, '0')}-${String(finalDate.getDate()).padStart(2, '0')}`;
 };
 
 const formatDateVN = (isoDate?: string): string => {
   if (!isoDate) return '--/--/----';
-  const parts = isoDate.split('-');
+  const normalized = String(isoDate).trim().slice(0, 10);
+  const parts = normalized.split('-');
   if (parts.length !== 3) return isoDate;
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 };

@@ -585,10 +585,22 @@ export class RentalContractService {
 
   /**
    * Thu hồi bước 2: Xác nhận đã nhận xe về bãi (PENDING_RECALL -> RECEIVED, xe -> PENDING_INSPECTION)
+   * Hỗ trợ cập nhật idempotent khi đã ở bước RECEIVED (HR_05) và kiểm tra chặt ODO nhận >= ODO giao (HR_04).
    */
   public static async receiveRecalledVehicle(
     contractId: number,
-    organizationId: number
+    organizationId: number,
+    payload?: {
+      handoverOdo?: number | null;
+      returnOdo?: number | null;
+      fuelLevel?: string;
+      exteriorNotes?: string;
+      damageFee?: number;
+      depositRefund?: number;
+      outstandingDebt?: number;
+      isSettled?: boolean;
+      incidentPhotoCount?: number;
+    }
   ): Promise<void> {
     const contract = await prisma.rentalContract.findFirst({
       where: { id: contractId, organizationId },
@@ -602,38 +614,94 @@ export class RentalContractService {
       throw new ConflictError('Chỉ có thể nhận xe thu hồi đối với hợp đồng đang ACTIVE.');
     }
 
-    if (contract.recallStatus !== 'PENDING_RECALL') {
-      throw new ConflictError('Hợp đồng phải ở bước PENDING_RECALL mới có thể xác nhận nhận xe.');
+    if (contract.recallStatus !== 'PENDING_RECALL' && contract.recallStatus !== 'RECEIVED') {
+      throw new ConflictError('Hợp đồng phải ở bước PENDING_RECALL hoặc RECEIVED mới có thể cập nhật tiếp nhận xe.');
     }
 
-    await prisma.$transaction(async (tx) => {
-      const res = await tx.rentalContract.updateMany({
-        where: {
-          id: contractId,
-          organizationId,
-          status: ContractStatus.ACTIVE,
-          recallStatus: 'PENDING_RECALL',
-        },
-        data: {
-          recallStatus: 'RECEIVED',
-          receivedAt: new Date(),
-        },
-      });
-      if (res.count === 0) {
-        throw new ConflictError('Trạng thái thu hồi vừa thay đổi bởi người khác.');
+    if (payload?.returnOdo !== undefined && payload.returnOdo !== null) {
+      const returnOdoNum = Number(payload.returnOdo);
+      if (!Number.isFinite(returnOdoNum) || returnOdoNum < 0) {
+        throw new AppError('Số ODO lúc nhận xe không hợp lệ (phải >= 0).', 400);
       }
+      if (payload?.handoverOdo !== undefined && payload.handoverOdo !== null) {
+        const handoverOdoNum = Number(payload.handoverOdo);
+        if (!Number.isFinite(handoverOdoNum) || handoverOdoNum < 0) {
+          throw new AppError('Số ODO bàn giao không hợp lệ.', 400);
+        }
+        if (returnOdoNum < handoverOdoNum) {
+          throw new AppError(
+            `Số ODO lúc nhận xe (${returnOdoNum.toLocaleString('vi-VN')} km) không được nhỏ hơn ODO bàn giao (${handoverOdoNum.toLocaleString('vi-VN')} km).`,
+            400
+          );
+        }
+      }
+    }
 
-      await tx.vehicle.update({
-        where: { id: contract.vehicleId },
-        data: { status: 'PENDING_INSPECTION' },
-      });
+    const structuredMeta = payload
+      ? JSON.stringify({
+          handoverOdo: payload.handoverOdo ?? null,
+          returnOdo: payload.returnOdo ?? null,
+          fuelLevel: payload.fuelLevel ?? null,
+          exteriorNotes: payload.exteriorNotes ?? null,
+          damageFee: Number(payload.damageFee ?? 0),
+          depositRefund: Number(payload.depositRefund ?? 0),
+          outstandingDebt: Number(payload.outstandingDebt ?? 0),
+          isSettled: Boolean(payload.isSettled),
+          incidentPhotoCount: Number(payload.incidentPhotoCount ?? 0),
+          updatedAt: new Date().toISOString(),
+        })
+      : undefined;
+
+    await prisma.$transaction(async (tx) => {
+      if (contract.recallStatus === 'PENDING_RECALL') {
+        const res = await tx.rentalContract.updateMany({
+          where: {
+            id: contractId,
+            organizationId,
+            status: ContractStatus.ACTIVE,
+            recallStatus: 'PENDING_RECALL',
+          },
+          data: {
+            recallStatus: 'RECEIVED',
+            receivedAt: new Date(),
+            ...(structuredMeta ? { recallNote: structuredMeta } : {}),
+          },
+        });
+        if (res.count === 0) {
+          throw new ConflictError('Trạng thái thu hồi vừa thay đổi bởi người khác.');
+        }
+
+        await tx.vehicle.update({
+          where: { id: contract.vehicleId },
+          data: { status: 'PENDING_INSPECTION' },
+        });
+      } else if (structuredMeta) {
+        await tx.rentalContract.updateMany({
+          where: {
+            id: contractId,
+            organizationId,
+            status: ContractStatus.ACTIVE,
+            recallStatus: 'RECEIVED',
+          },
+          data: {
+            recallNote: structuredMeta,
+          },
+        });
+      }
     });
   }
 
   /**
-   * Thu hồi bước 3: Hoàn tất thu hồi (RECEIVED -> COMPLETED, đóng MonitoringSession)
+   * Thu hồi bước 3: Hoàn tất thu hồi (RECEIVED -> COMPLETED, đóng MonitoringSession, giải phóng hoặc bảo trì xe)
    */
-  public static async completeRecall(contractId: number, organizationId: number): Promise<void> {
+  public static async completeRecall(
+    contractId: number,
+    organizationId: number,
+    payload?: {
+      inspectionResult?: 'PASS' | 'FAIL';
+      isSettled?: boolean;
+    }
+  ): Promise<void> {
     const contract = await prisma.rentalContract.findFirst({
       where: { id: contractId, organizationId },
     });
@@ -647,6 +715,8 @@ export class RentalContractService {
     }
 
     const now = new Date();
+    const targetVehicleStatus = payload?.inspectionResult === 'FAIL' ? 'MAINTENANCE' : 'AVAILABLE';
+
     await prisma.$transaction(async (tx) => {
       const res = await tx.rentalContract.updateMany({
         where: {
@@ -663,6 +733,17 @@ export class RentalContractService {
       });
       if (res.count === 0) {
         throw new ConflictError('Hợp đồng vừa được hoàn tất hoặc thay đổi bởi người khác.');
+      }
+
+      if (payload?.inspectionResult) {
+        await tx.vehicle.update({
+          where: { id: contract.vehicleId },
+          data: {
+            status: targetVehicleStatus,
+            driverName: null,
+            driverPhone: null,
+          },
+        });
       }
 
       await tx.monitoringSession.updateMany({

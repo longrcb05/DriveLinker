@@ -1,6 +1,6 @@
 import prisma from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
-import { ConflictError } from '@/common/errors/ApiErrorHandler';
+import { AppError, ConflictError } from '@/common/errors/ApiErrorHandler';
 import { DeviceAuthenticationFilter } from '@/common/security/DeviceAuthenticationFilter';
 
 const VALID_CORE_ROLES = ['SUPER_ADMIN', 'SUPPORT_ADMIN', 'BILLING_ADMIN'];
@@ -338,15 +338,35 @@ export class CorePlatformService {
     }
 
     if (vehicle) {
-      const conflictingDevice = await prisma.device.findFirst({
+      const resolveDeviceCategory = (rawType: string): 'CAMERA' | 'GPS' | string => {
+        const upper = String(rawType || '').trim().toUpperCase();
+        if (upper.includes('CAM') || upper.includes('DMS') || upper.includes('AI')) return 'CAMERA';
+        if (upper.includes('GPS') || upper.includes('TRACK')) return 'GPS';
+        return upper || 'OTHER';
+      };
+
+      const incomingCategory = resolveDeviceCategory(device.deviceType);
+      const existingOnVehicle = await prisma.device.findMany({
         where: {
           vehicleId: vehicle.id,
           id: { not: deviceId },
         },
-        select: { deviceCode: true },
+        select: { deviceCode: true, deviceType: true },
       });
-      if (conflictingDevice) {
-        throw new ConflictError(`Xe ${vehicle.licensePlate} đã được gắn thiết bị ${conflictingDevice.deviceCode}. Vui lòng tháo thiết bị cũ trước.`);
+
+      const sameCategoryConflict = existingOnVehicle.find(
+        (other) => resolveDeviceCategory(other.deviceType) === incomingCategory
+      );
+      if (sameCategoryConflict) {
+        const catLabel =
+          incomingCategory === 'CAMERA'
+            ? 'Camera AI'
+            : incomingCategory === 'GPS'
+              ? 'thiết bị GPS'
+              : `thiết bị loại ${incomingCategory}`;
+        throw new ConflictError(
+          `Xe ${vehicle.licensePlate} đã được gắn ${catLabel} (${sameCategoryConflict.deviceCode}). Vui lòng tháo thiết bị cùng loại trước khi gắn mới.`
+        );
       }
     }
 
@@ -529,27 +549,83 @@ export class CorePlatformService {
   }
 
   static async getBillingInvoices() {
-    const list = await prisma.billingInvoice.findMany({
-      include: { organization: { select: { id: true, name: true, companyCode: true } } },
-      orderBy: { createdAt: 'desc' },
-      take: 200,
-    });
+    const [list, metaLogs] = await Promise.all([
+      prisma.billingInvoice.findMany({
+        include: { organization: { select: { id: true, name: true, companyCode: true, planExpiresAt: true } } },
+        orderBy: { createdAt: 'desc' },
+        take: 200,
+      }),
+      prisma.auditLog.findMany({
+        where: { entityType: 'BILLING_INVOICE' },
+        orderBy: { createdAt: 'desc' },
+        take: 1000,
+      }),
+    ]);
 
-    return list.map((inv) => ({
-      id: Number(inv.id),
-      invoiceCode: inv.invoiceCode,
-      organizationId: inv.organizationId,
-      organizationName: inv.organization.name,
-      companyCode: inv.organization.companyCode,
-      plan: inv.plan,
-      vehicleCount: inv.vehicleCount,
-      amount: inv.amount,
-      status: inv.status,
-      billingPeriod: inv.billingPeriod,
-      dueDate: inv.dueDate.toISOString(),
-      paidAt: inv.paidAt?.toISOString() || null,
-      createdAt: inv.createdAt.toISOString(),
-    }));
+    const metaByCode = new Map<string, Record<string, unknown>>();
+    for (const log of metaLogs) {
+      const code = String(log.entityId || '').trim();
+      if (!code || metaByCode.has(code)) continue;
+      if (log.metadata) {
+        try {
+          const parsed = JSON.parse(log.metadata);
+          if (parsed && typeof parsed === 'object') {
+            metaByCode.set(code, parsed as Record<string, unknown>);
+          }
+        } catch {
+          // ignore invalid json
+        }
+      }
+    }
+
+    return list.map((inv) => {
+      const meta = metaByCode.get(inv.invoiceCode) || {};
+      const storedPaid =
+        typeof meta.paidAmount === 'number' && Number.isFinite(meta.paidAmount)
+          ? Math.min(inv.amount, Math.max(0, meta.paidAmount))
+          : inv.status === 'PAID'
+            ? inv.amount
+            : 0;
+      const remainingAmount = Math.max(0, inv.amount - storedPaid);
+      const effectiveStatus =
+        remainingAmount === 0 && inv.amount > 0
+          ? 'PAID'
+          : storedPaid > 0
+            ? 'PARTIAL'
+            : inv.status;
+
+      return {
+        id: Number(inv.id),
+        invoiceCode: inv.invoiceCode,
+        organizationId: inv.organizationId,
+        organizationName: inv.organization.name,
+        companyCode: inv.organization.companyCode,
+        plan: inv.plan,
+        tier: typeof meta.tier === 'string' ? meta.tier : undefined,
+        duration: typeof meta.duration === 'number' ? meta.duration : undefined,
+        vehicleCount: inv.vehicleCount,
+        amount: inv.amount,
+        totalAmount: inv.amount,
+        paidAmount: storedPaid,
+        remainingAmount,
+        status: effectiveStatus,
+        billingPeriod: inv.billingPeriod,
+        startDate: typeof meta.startDate === 'string' ? meta.startDate : inv.createdAt.toISOString().slice(0, 10),
+        endDate:
+          typeof meta.endDate === 'string'
+            ? meta.endDate
+            : inv.organization.planExpiresAt
+              ? inv.organization.planExpiresAt.toISOString().slice(0, 10)
+              : undefined,
+        remainingDueDate: typeof meta.remainingDueDate === 'string' ? meta.remainingDueDate : undefined,
+        paymentMethod: typeof meta.paymentMethod === 'string' ? meta.paymentMethod : 'BANK_TRANSFER',
+        proofImage: typeof meta.proofImage === 'string' ? meta.proofImage : undefined,
+        note: typeof meta.note === 'string' ? meta.note : undefined,
+        dueDate: inv.dueDate.toISOString(),
+        paidAt: inv.paidAt?.toISOString() || null,
+        createdAt: inv.createdAt.toISOString(),
+      };
+    });
   }
 
   static async createBillingInvoice(data: {
@@ -557,14 +633,33 @@ export class CorePlatformService {
     companyCode?: string;
     invoiceCode?: string;
     plan?: string;
+    tier?: string;
+    duration?: number;
     amount: number;
     paidAmount?: number;
     status?: string;
     billingPeriod: string;
+    startDate?: string;
+    endDate?: string;
     dueDate: string;
+    remainingDueDate?: string;
+    paymentMethod?: string;
+    proofImage?: string;
+    note?: string;
   }) {
-    if (!Number.isFinite(data.amount) || data.amount < 0 || data.amount > 10_000_000_000) {
-      throw new Error('Số tiền hóa đơn không hợp lệ.');
+    if (!Number.isFinite(data.amount) || data.amount <= 0 || data.amount > 10_000_000_000) {
+      throw new AppError('Số tiền hóa đơn không hợp lệ (phải > 0).', 400);
+    }
+
+    const paidVal = data.paidAmount !== undefined ? Number(data.paidAmount) : (data.status === 'PAID' ? data.amount : 0);
+    if (!Number.isFinite(paidVal) || paidVal < 0) {
+      throw new AppError('Số tiền thanh toán không hợp lệ.', 400);
+    }
+    if (paidVal > data.amount) {
+      throw new AppError(
+        `Số tiền thanh toán (${paidVal.toLocaleString('vi-VN')} đ) không được vượt quá tổng giá trị gói (${data.amount.toLocaleString('vi-VN')} đ).`,
+        400
+      );
     }
 
     const org = data.organizationId
@@ -578,15 +673,17 @@ export class CorePlatformService {
             include: { _count: { select: { vehicles: true } } },
           })
         : null;
-    if (!org) throw new Error('Không tìm thấy doanh nghiệp để lập hóa đơn.');
+    if (!org) throw new AppError('Không tìm thấy doanh nghiệp để lập hóa đơn.', 404);
 
     const invoiceCode = (data.invoiceCode || '').trim() || `INV-${org.companyCode}-${Date.now()}`;
-    const paidVal = Number(data.paidAmount ?? 0);
-    const isPaid =
-      data.status === 'PAID' || (Number.isFinite(paidVal) && paidVal >= data.amount && data.amount > 0);
+    const remainingAmount = Math.max(0, data.amount - paidVal);
+    const isPaid = remainingAmount === 0 && data.amount > 0;
+    const isPartial = paidVal > 0 && remainingAmount > 0;
+    const dbStatus = isPaid ? 'PAID' : isPartial ? 'PARTIAL' : 'PENDING';
+
     const parsedDue = data.dueDate ? new Date(data.dueDate) : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     if (Number.isNaN(parsedDue.getTime())) {
-      throw new Error('Ngày đến hạn hóa đơn (dueDate) không hợp lệ.');
+      throw new AppError('Ngày đến hạn hóa đơn (dueDate) không hợp lệ.', 400);
     }
 
     const normalizedPlan = data.plan
@@ -595,21 +692,62 @@ export class CorePlatformService {
         : String(data.plan).trim().toUpperCase()
       : org.plan;
     if (data.plan && !VALID_PLANS.includes(normalizedPlan)) {
-      throw new Error('Gói SaaS trên hóa đơn không hợp lệ.');
+      throw new AppError('Gói SaaS trên hóa đơn không hợp lệ.', 400);
     }
 
-    const created = await prisma.billingInvoice.create({
-      data: {
-        invoiceCode,
-        organizationId: org.id,
-        plan: normalizedPlan,
-        vehicleCount: org._count.vehicles,
-        amount: data.amount,
-        status: isPaid ? 'PAID' : 'PENDING',
-        billingPeriod: data.billingPeriod?.trim() || `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
-        dueDate: parsedDue,
-        paidAt: isPaid ? new Date() : null,
-      },
+    const created = await prisma.$transaction(async (tx) => {
+      const inv = await tx.billingInvoice.create({
+        data: {
+          invoiceCode,
+          organizationId: org.id,
+          plan: normalizedPlan,
+          vehicleCount: org._count.vehicles,
+          amount: data.amount,
+          status: dbStatus,
+          billingPeriod:
+            data.billingPeriod?.trim() ||
+            `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
+          dueDate: parsedDue,
+          paidAt: isPaid ? new Date() : null,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId: org.id,
+          action: 'BILLING_INVOICE_META',
+          entityType: 'BILLING_INVOICE',
+          entityId: inv.invoiceCode,
+          metadata: JSON.stringify({
+            paidAmount: paidVal,
+            remainingAmount,
+            tier: data.tier || (normalizedPlan === 'STARTER' ? 'BASIC' : normalizedPlan),
+            duration: data.duration === 12 ? 12 : 6,
+            startDate: data.startDate || new Date().toISOString().slice(0, 10),
+            endDate: data.endDate || undefined,
+            remainingDueDate: isPartial ? data.remainingDueDate || undefined : undefined,
+            paymentMethod: data.paymentMethod || 'BANK_TRANSFER',
+            proofImage: data.proofImage || undefined,
+            note: data.note || undefined,
+          }),
+        },
+      });
+
+      if (data.endDate) {
+        const parsedEnd = new Date(data.endDate);
+        if (!Number.isNaN(parsedEnd.getTime())) {
+          await tx.organization.update({
+            where: { id: org.id },
+            data: {
+              plan: normalizedPlan,
+              planExpiresAt: parsedEnd,
+              status: 'ACTIVE',
+            },
+          });
+        }
+      }
+
+      return inv;
     });
 
     return {
@@ -618,6 +756,8 @@ export class CorePlatformService {
       organizationId: created.organizationId,
       status: created.status,
       amount: created.amount,
+      paidAmount: paidVal,
+      remainingAmount,
       paidAt: created.paidAt?.toISOString() || null,
     };
   }
@@ -627,10 +767,15 @@ export class CorePlatformService {
       where: { id: BigInt(invoiceId) },
     });
     if (!existing) {
-      throw new Error('Không tìm thấy hóa đơn cần xóa.');
+      throw new AppError('Không tìm thấy hóa đơn cần xóa.', 404);
     }
-    await prisma.billingInvoice.delete({
-      where: { id: existing.id },
+    await prisma.$transaction(async (tx) => {
+      await tx.billingInvoice.delete({
+        where: { id: existing.id },
+      });
+      await tx.auditLog.deleteMany({
+        where: { entityType: 'BILLING_INVOICE', entityId: existing.invoiceCode },
+      });
     });
     return { id: Number(existing.id), invoiceCode: existing.invoiceCode, deleted: true };
   }
@@ -639,12 +784,14 @@ export class CorePlatformService {
     invoiceId?: number;
     invoiceCode?: string;
     amount?: number;
+    remainingDueDate?: string;
+    paymentNote?: string;
   }) {
     if (!data?.invoiceId && !data?.invoiceCode) {
-      throw new Error('Vui lòng cung cấp invoiceId hoặc invoiceCode để thanh toán.');
+      throw new AppError('Vui lòng cung cấp invoiceId hoặc invoiceCode để thanh toán.', 400);
     }
     if (data.amount !== undefined && (!Number.isFinite(data.amount) || data.amount <= 0)) {
-      throw new Error('Số tiền thanh toán phải lớn hơn 0.');
+      throw new AppError('Số tiền thanh toán phải lớn hơn 0.', 400);
     }
 
     const rawIdStr = data.invoiceId !== undefined && data.invoiceId !== null ? String(data.invoiceId).trim() : '';
@@ -655,32 +802,91 @@ export class CorePlatformService {
         : { invoiceCode: String(data.invoiceCode || rawIdStr).trim() },
     });
     if (!invoice) {
-      throw new Error('Không tìm thấy hóa đơn cần thanh toán.');
+      throw new AppError('Không tìm thấy hóa đơn cần thanh toán.', 404);
     }
     if (invoice.status === 'PAID') {
-      throw new ConflictError('Hóa đơn này đã được thanh toán trước đó.');
-    }
-    if (data.amount !== undefined && data.amount < invoice.amount) {
-      throw new Error(`Số tiền thanh toán (${data.amount}) phải đủ tổng giá trị hóa đơn (${invoice.amount}).`);
+      throw new ConflictError('Hóa đơn này đã được thanh toán đầy đủ trước đó.');
     }
 
-    const now = new Date();
-    const res = await prisma.billingInvoice.updateMany({
-      where: { id: invoice.id, status: { not: 'PAID' } },
-      data: {
-        status: 'PAID',
-        paidAt: now,
-      },
+    // Đọc metadata thanh toán mới nhất để biết chính xác số đã trả và dư nợ hiện tại
+    const latestMetaLog = await prisma.auditLog.findFirst({
+      where: { entityType: 'BILLING_INVOICE', entityId: invoice.invoiceCode },
+      orderBy: { createdAt: 'desc' },
     });
-    if (res.count === 0) {
-      throw new ConflictError('Hóa đơn vừa được thanh toán bởi một quản trị viên khác.');
+    let prevMeta: Record<string, unknown> = {};
+    if (latestMetaLog?.metadata) {
+      try {
+        prevMeta = JSON.parse(latestMetaLog.metadata) as Record<string, unknown>;
+      } catch {
+        prevMeta = {};
+      }
     }
+
+    const currentPaid =
+      typeof prevMeta.paidAmount === 'number' && Number.isFinite(prevMeta.paidAmount)
+        ? Math.min(invoice.amount, Math.max(0, prevMeta.paidAmount))
+        : 0;
+    const remainingDebt = Math.max(0, invoice.amount - currentPaid);
+    const paymentAmount = data.amount !== undefined ? Number(data.amount) : remainingDebt;
+
+    if (paymentAmount > remainingDebt) {
+      throw new AppError(
+        `Số tiền thanh toán (${paymentAmount.toLocaleString('vi-VN')} đ) không được vượt quá công nợ còn lại (${remainingDebt.toLocaleString('vi-VN')} đ).`,
+        400
+      );
+    }
+
+    const nextPaid = Math.min(invoice.amount, currentPaid + paymentAmount);
+    const nextRemaining = Math.max(0, invoice.amount - nextPaid);
+    const nextStatus = nextRemaining === 0 ? 'PAID' : 'PARTIAL';
+    const now = new Date();
+
+    await prisma.$transaction(async (tx) => {
+      const res = await tx.billingInvoice.updateMany({
+        where: { id: invoice.id, status: { not: 'PAID' } },
+        data: {
+          status: nextStatus,
+          ...(nextStatus === 'PAID' ? { paidAt: now } : {}),
+        },
+      });
+      if (res.count === 0) {
+        throw new ConflictError('Hóa đơn vừa được thanh toán bởi một quản trị viên khác.');
+      }
+
+      await tx.auditLog.create({
+        data: {
+          organizationId: invoice.organizationId,
+          action: 'BILLING_INVOICE_META',
+          entityType: 'BILLING_INVOICE',
+          entityId: invoice.invoiceCode,
+          metadata: JSON.stringify({
+            ...prevMeta,
+            paidAmount: nextPaid,
+            remainingAmount: nextRemaining,
+            remainingDueDate: nextRemaining > 0 ? (data.remainingDueDate || prevMeta.remainingDueDate) : undefined,
+            lastPaymentAmount: paymentAmount,
+            lastPaymentAt: now.toISOString(),
+            note: data.paymentNote || prevMeta.note,
+          }),
+        },
+      });
+
+      if (nextStatus === 'PAID') {
+        await tx.organization.update({
+          where: { id: invoice.organizationId },
+          data: { status: 'ACTIVE' },
+        });
+      }
+    });
 
     return {
       id: Number(invoice.id),
       invoiceCode: invoice.invoiceCode,
-      status: 'PAID',
-      paidAt: now.toISOString(),
+      status: nextStatus,
+      amount: invoice.amount,
+      paidAmount: nextPaid,
+      remainingAmount: nextRemaining,
+      paidAt: nextStatus === 'PAID' ? now.toISOString() : null,
     };
   }
 

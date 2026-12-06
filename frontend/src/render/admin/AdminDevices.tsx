@@ -509,7 +509,7 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
                     <form onSubmit={updateLink} role="dialog" aria-modal="true" aria-labelledby="link-title" className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl">
                         <h2 id="link-title" className="flex items-center gap-2 text-lg font-bold"><Link2 className="h-5 w-5 text-rose-600" /> Liên kết thiết bị</h2>
-                        <p className="mt-2 text-sm text-slate-500">Chọn doanh nghiệp và nhập biển số. Để trống doanh nghiệp để tháo liên kết.</p>
+                        <p className="mt-2 text-sm text-slate-500">Chọn doanh nghiệp và nhập biển số. Mỗi xe có thể liên kết đồng thời 01 Camera AI và 01 thiết bị GPS. Để trống doanh nghiệp để tháo liên kết.</p>
                         {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
                         <div className="mt-5 space-y-4">
                             <label className="block text-sm font-semibold">Doanh nghiệp<select className={`${input} mt-1`} value={linkTenant} onChange={e => { setLinkTenant(e.target.value); setLinkVehicle(''); }}><option value="">Chưa liên kết</option>{tenants.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>

@@ -96,6 +96,20 @@ export default function FleetManagement() {
   const [selectedStatus, setSelectedStatus] = useState<VehicleStatus | 'ALL'>('ALL');
   const [refreshToast, setRefreshToast] = useState<{ show: boolean; msg: string; type: 'success' | 'error' } | null>(null);
 
+  const formatSeatPayload = (rawPayload?: string): string => {
+    const clean = String(rawPayload || '').trim();
+    if (!clean) return language === 'vi' ? '5 Chỗ' : '5 Seats';
+    if (language === 'en') {
+      const seatMatch = clean.match(/^(\d+)\s*chỗ(\s*ngồi)?$/i);
+      if (seatMatch) return `${seatMatch[1]} Seats`;
+      return clean
+        .replace(/\bchỗ\s*ngồi\b/gi, 'Seats')
+        .replace(/\bchỗ\b/gi, 'Seats')
+        .replace(/\btấn\b/gi, 'Tons');
+    }
+    return clean;
+  };
+
   // Modals state
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [editingVehicle, setEditingVehicle] = useState<Vehicle | null>(null);
@@ -929,7 +943,7 @@ export default function FleetManagement() {
 
                     {/* Cột 2: Tải trọng quy định */}
                     <td className="p-4">
-                      <p className="font-bold text-slate-800">{v.payload}</p>
+                      <p className="font-bold text-slate-800">{formatSeatPayload(v.payload)}</p>
                     </td>
 
                     {/* Cột 3: Trạng thái */}
@@ -1174,7 +1188,7 @@ export default function FleetManagement() {
                         type="text"
                         value={formData.payload}
                         onChange={e => setFormData({ ...formData, payload: e.target.value })}
-                        placeholder="VD: 5 Chỗ, 7 Chỗ..."
+                        placeholder={language === 'vi' ? 'VD: 5 Chỗ, 7 Chỗ...' : 'e.g., 5 Seats, 7 Seats...'}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium outline-none focus:border-sky-500 focus:bg-white transition"
                       />
                     </div>
@@ -1649,7 +1663,9 @@ export default function FleetManagement() {
               <div className="p-4 bg-slate-50 rounded-xl border border-slate-100 flex items-center justify-between">
                 <div>
                   <span className="font-mono text-lg font-black text-slate-900">{viewingVehicle.plate}</span>
-                  <p className="text-slate-500 mt-0.5">{viewingVehicle.brand} {viewingVehicle.model} • Năm {viewingVehicle.year}</p>
+                  <p className="text-slate-500 mt-0.5">
+                    {viewingVehicle.brand} {viewingVehicle.model} • {language === 'vi' ? 'Năm' : 'Year'} {viewingVehicle.year}
+                  </p>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   {renderStatusBadge(viewingVehicle.status)}
@@ -1674,7 +1690,7 @@ export default function FleetManagement() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div className="p-3 bg-white border border-slate-200/80 rounded-xl">
                   <span className="text-[10px] text-slate-400 block font-bold uppercase">{t('fleet.modalPayload')}</span>
-                  <span className="font-bold text-slate-800">{viewingVehicle.payload}</span>
+                  <span className="font-bold text-slate-800">{formatSeatPayload(viewingVehicle.payload)}</span>
                 </div>
                 <div className="p-3 bg-white border border-slate-200/80 rounded-xl">
                   <span className="text-[10px] text-slate-400 block font-bold uppercase">{t('fleet.modalDriver')}</span>
@@ -1702,20 +1718,20 @@ export default function FleetManagement() {
                         {t('fleet.gpsDeviceTitle')}
                       </span>
                       <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-sky-100 text-sky-700 font-bold">
-                        {viewingVehicle.gpsSerial || 'Chưa gán'}
+                        {viewingVehicle.gpsSerial || (language === 'vi' ? 'Chưa gán' : 'Unassigned')}
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-600 space-y-1">
                       <div className="flex justify-between">
-                        <span className="text-slate-400">Mã IMEI:</span>
-                        <strong className="font-mono text-slate-800">{viewingVehicle.gpsImei || 'Chưa thiết lập'}</strong>
+                        <span className="text-slate-400">{language === 'vi' ? 'Mã IMEI:' : 'IMEI:'}</span>
+                        <strong className="font-mono text-slate-800">{viewingVehicle.gpsImei || (language === 'vi' ? 'Chưa thiết lập' : 'Not set')}</strong>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-slate-400">Ngày lắp đặt:</span>
-                        <strong className="text-slate-800">{viewingVehicle.gpsInstallDate || 'Chưa ghi nhận'}</strong>
+                        <span className="text-slate-400">{language === 'vi' ? 'Ngày lắp đặt:' : 'Install Date:'}</span>
+                        <strong className="text-slate-800">{viewingVehicle.gpsInstallDate || (language === 'vi' ? 'Chưa ghi nhận' : 'Not recorded')}</strong>
                       </div>
                       <div className="flex justify-between items-center pt-1 border-t border-sky-100 text-[10px] text-sky-700 font-medium">
-                        <span>Trạng thái:</span>
+                        <span>{language === 'vi' ? 'Trạng thái:' : 'Status:'}</span>
                         <span className="inline-flex items-center gap-1 text-emerald-600 font-bold">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                           Đã kích hoạt IoT
@@ -1732,22 +1748,22 @@ export default function FleetManagement() {
                         {t('fleet.cameraDeviceTitle')}
                       </span>
                       <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-700 font-bold">
-                        {viewingVehicle.cameraSerial || 'Chưa gán'}
+                        {viewingVehicle.cameraSerial || (language === 'vi' ? 'Chưa gán' : 'Unassigned')}
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-600 space-y-1">
                       <div className="flex justify-between">
-                        <span className="text-slate-400">Mã IMEI:</span>
-                        <strong className="font-mono text-slate-800">{viewingVehicle.cameraImei || 'Chưa thiết lập'}</strong>
+                        <span className="text-slate-400">{language === 'vi' ? 'Mã IMEI:' : 'IMEI:'}</span>
+                        <strong className="font-mono text-slate-800">{viewingVehicle.cameraImei || (language === 'vi' ? 'Chưa thiết lập' : 'Not set')}</strong>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-slate-400">Ngày lắp đặt:</span>
-                        <strong className="text-slate-800">{viewingVehicle.cameraInstallDate || 'Chưa ghi nhận'}</strong>
+                        <span className="text-slate-400">{language === 'vi' ? 'Ngày lắp đặt:' : 'Install Date:'}</span>
+                        <strong className="text-slate-800">{viewingVehicle.cameraInstallDate || (language === 'vi' ? 'Chưa ghi nhận' : 'Not recorded')}</strong>
                       </div>
                       <div className="flex justify-between pt-1 border-t border-indigo-100">
-                        <span className="text-slate-400">Ảnh đầu khi active:</span>
+                        <span className="text-slate-400">{language === 'vi' ? 'Ảnh đầu khi active:' : 'First active photo:'}</span>
                         <strong className="font-mono text-indigo-700">
-                          {viewingVehicle.firstImageReceivedAt ? viewingVehicle.firstImageReceivedAt.replace('T', ' ') : 'Chưa kích hoạt'}
+                          {viewingVehicle.firstImageReceivedAt ? viewingVehicle.firstImageReceivedAt.replace('T', ' ') : (language === 'vi' ? 'Chưa kích hoạt' : 'Not activated')}
                         </strong>
                       </div>
                     </div>
@@ -1761,6 +1777,106 @@ export default function FleetManagement() {
                   <p>{viewingVehicle.notes}</p>
                 </div>
               )}
+
+              {/* LỊCH SỬ SỰ CỐ & BẢO TRÌ LIÊN KẾT TỪ BIÊN BẢN THU HỒI (HR_06) */}
+              {(() => {
+                let vehicleRecalls: Array<{
+                  id: string;
+                  contractId: string;
+                  vehiclePlate?: string;
+                  tenantId?: string;
+                  handoverDate?: string;
+                  completedAt?: string;
+                  handoverOdo?: number;
+                  returnOdo?: number;
+                  mileage?: string;
+                  exteriorNotes?: string;
+                  damageFee?: number;
+                  inspectionResult?: string;
+                  incidentPhotos?: Array<{ id: string; name: string; dataUrl: string }>;
+                }> = [];
+                try {
+                  const raw = JSON.parse(localStorage.getItem('sys_vehicle_recalls') || '[]');
+                  if (Array.isArray(raw)) {
+                    const targetPlate = String(viewingVehicle.plate || '').replace(/\./g, '').toUpperCase();
+                    vehicleRecalls = raw.filter(
+                      (r) =>
+                        String(r?.vehiclePlate || '').replace(/\./g, '').toUpperCase() === targetPlate &&
+                        (!r?.tenantId || r.tenantId === tenantId)
+                    );
+                  }
+                } catch {
+                  vehicleRecalls = [];
+                }
+                if (vehicleRecalls.length === 0) return null;
+                return (
+                  <div className="pt-2">
+                    <h4 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
+                      <Wrench className="w-3.5 h-3.5 text-amber-600" />
+                      <span>
+                        {language === 'vi'
+                          ? `Lịch sử sự cố & Bảo trì (${vehicleRecalls.length})`
+                          : `Incident & Maintenance History (${vehicleRecalls.length})`}
+                      </span>
+                    </h4>
+                    <div className="space-y-2.5">
+                      {vehicleRecalls.map((rec) => (
+                        <div key={rec.id} className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono font-bold text-slate-800">{rec.contractId}</span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                rec.inspectionResult === 'FAIL'
+                                  ? 'bg-amber-100 text-amber-700'
+                                  : 'bg-emerald-100 text-emerald-700'
+                              }`}
+                            >
+                              {rec.inspectionResult === 'FAIL'
+                                ? (language === 'vi' ? 'Cần bảo trì' : 'Maintenance Required')
+                                : (language === 'vi' ? 'Đạt kỹ thuật' : 'Passed Inspection')}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-600 flex flex-wrap gap-3">
+                            <span>
+                              {language === 'vi' ? 'Ngày:' : 'Date:'} <strong>{rec.completedAt || rec.handoverDate || '---'}</strong>
+                            </span>
+                            {(rec.handoverOdo !== undefined || rec.returnOdo !== undefined || rec.mileage) && (
+                              <span>
+                                ODO: <strong>{rec.handoverOdo !== undefined ? `${rec.handoverOdo.toLocaleString('vi-VN')} → ` : ''}{rec.returnOdo !== undefined ? `${rec.returnOdo.toLocaleString('vi-VN')} km` : rec.mileage}</strong>
+                              </span>
+                            )}
+                            {Number(rec.damageFee || 0) > 0 && (
+                              <span className="text-rose-600 font-bold">
+                                {language === 'vi' ? 'Phụ phí:' : 'Damage fee:'} {Number(rec.damageFee).toLocaleString('vi-VN')} đ
+                              </span>
+                            )}
+                          </div>
+                          {rec.exteriorNotes && (
+                            <p className="text-[11px] text-slate-700 bg-white p-2 rounded border border-slate-200/80">
+                              {rec.exteriorNotes}
+                            </p>
+                          )}
+                          {Array.isArray(rec.incidentPhotos) && rec.incidentPhotos.length > 0 && (
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              {rec.incidentPhotos.map((ph) => (
+                                <a
+                                  key={ph.id}
+                                  href={ph.dataUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="block w-16 h-12 rounded overflow-hidden border border-slate-300 hover:ring-2 hover:ring-sky-500"
+                                >
+                                  <img src={ph.dataUrl} alt={ph.name} className="w-full h-full object-cover" />
+                                </a>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-100 flex justify-between items-center">

@@ -12,9 +12,16 @@ export async function GET(request: NextRequest) {
     const user = await RoleGuard.requireAuth(request);
     const { searchParams } = new URL(request.url);
     const date = searchParams.get('date') || undefined;
+    const startDate = searchParams.get('startDate') || undefined;
+    const endDate = searchParams.get('endDate') || undefined;
 
-    const csvData = await AnalyticsService.exportEventsCsv(user.organizationId, date);
-    const filename = `drivelinker_analytics_${date || 'all'}.csv`;
+    const csvData = await AnalyticsService.exportEventsCsv(user.organizationId, {
+      date,
+      startDate,
+      endDate,
+    });
+    const rangeLabel = startDate || endDate ? `${startDate || 'start'}_to_${endDate || 'end'}` : (date || 'all');
+    const filename = `drivelinker_analytics_${rangeLabel}.csv`;
 
     return new NextResponse(csvData, {
       status: 200,

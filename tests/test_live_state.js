@@ -70,21 +70,37 @@ function probeLocalHealth(port) {
   const manager = loadRealAiLiveStateManager();
   assert(manager && typeof manager.updateTelemetry === 'function', 'Không nạp được AiLiveStateManager thực tế');
 
-  // Test 1: Cập nhật biển số động & telemetry SAFE
+  const TEST_DEVICE_CODE = 'PI-001';
+  const TEST_VEHICLE_PLATE = '51F-888.88';
+  const DEVICE_OPTS = { deviceCode: TEST_DEVICE_CODE, vehiclePlate: TEST_VEHICLE_PLATE };
+
+  // Test 0: Thiếu deviceCode phải trả về trạng thái offline an toàn (không rò rỉ dữ liệu liên thiết bị)
+  console.log('Test 0: Kiểm thử cô lập thiết bị khi thiếu options.deviceCode...');
+  const isolatedState = await manager.getLiveState(true, 1001);
+  assert.strictEqual(isolatedState.online, false);
+  assert.strictEqual(isolatedState.liveAlertLevel, 'SAFE');
+  console.log('✅ Test 0 PASS: Thiếu options.deviceCode trả về trạng thái cô lập offline an toàn.\n');
+
+  // Test 1: Cập nhật biển số động & telemetry SAFE theo đúng API đa thiết bị
   console.log('Test 1: Chuyển trạng thái SAFE + đồng bộ biển số xe động...');
-  manager.updateTelemetry({
-    drowsinessScore: 10,
-    eyeStatus: 'OPEN',
-    headPoseStatus: 'NORMAL',
-    ear: 0.31,
-    mar: 0.14,
-    fps: 29.4,
-    alertLevel: 'SAFE',
-    vehiclePlate: '51F-888.88',
-  });
-  let state = await manager.getLiveState(true, 1001);
+  manager.updateTelemetry(
+    {
+      drowsinessScore: 10,
+      eyeStatus: 'OPEN',
+      headPoseStatus: 'NORMAL',
+      ear: 0.31,
+      mar: 0.14,
+      fps: 29.4,
+      alertLevel: 'SAFE',
+      vehiclePlate: TEST_VEHICLE_PLATE,
+      deviceCode: TEST_DEVICE_CODE,
+    },
+    DEVICE_OPTS
+  );
+  let state = await manager.getLiveState(true, 1001, DEVICE_OPTS);
   assert.strictEqual(state.online, true);
-  assert.strictEqual(state.vehiclePlate, '51F-888.88');
+  assert.strictEqual(state.deviceCode, TEST_DEVICE_CODE);
+  assert.strictEqual(state.vehiclePlate, TEST_VEHICLE_PLATE);
   assert.strictEqual(state.liveAlertLevel, 'SAFE');
   assert.strictEqual(state.latestTelemetry.ear, 0.31);
   assert.strictEqual(state.latestTelemetry.mar, 0.14);
@@ -93,24 +109,38 @@ function probeLocalHealth(port) {
 
   // Test 2: Nâng cấp cảnh báo YELLOW -> ORANGE -> RED
   console.log('Test 2: Kiểm thử thang mức độ YELLOW -> ORANGE -> RED...');
-  manager.updateTelemetry({ drowsinessScore: 60, eyeStatus: 'OPEN', headPoseStatus: 'NORMAL', alertLevel: 'YELLOW', ear: 0.24 });
-  assert.strictEqual((await manager.getLiveState(true, 1001)).liveAlertLevel, 'YELLOW');
+  manager.updateTelemetry(
+    { drowsinessScore: 60, eyeStatus: 'OPEN', headPoseStatus: 'NORMAL', alertLevel: 'YELLOW', ear: 0.24, deviceCode: TEST_DEVICE_CODE },
+    DEVICE_OPTS
+  );
+  assert.strictEqual((await manager.getLiveState(true, 1001, DEVICE_OPTS)).liveAlertLevel, 'YELLOW');
 
-  manager.updateTelemetry({ drowsinessScore: 80, eyeStatus: 'OPEN', headPoseStatus: 'NORMAL', alertLevel: 'ORANGE', mar: 0.88 });
-  assert.strictEqual((await manager.getLiveState(true, 1001)).liveAlertLevel, 'ORANGE');
+  manager.updateTelemetry(
+    { drowsinessScore: 80, eyeStatus: 'OPEN', headPoseStatus: 'NORMAL', alertLevel: 'ORANGE', mar: 0.88, deviceCode: TEST_DEVICE_CODE },
+    DEVICE_OPTS
+  );
+  assert.strictEqual((await manager.getLiveState(true, 1001, DEVICE_OPTS)).liveAlertLevel, 'ORANGE');
 
-  manager.updateAlert({
-    eventId: 'ALT-TEST-RED-01',
-    alertType: 'DROWSINESS',
-    severityLevel: 'CRITICAL',
-    drowsinessScore: 100,
-    reason: 'NGU GAT (1.8s)',
-    folder: 'CanhBaoDo',
-    ear: 0.11,
-    mar: 0.16,
-  });
-  manager.updateTelemetry({ drowsinessScore: 100, eyeStatus: 'CLOSED', headPoseStatus: 'DROPPED', alertLevel: 'RED', ear: 0.11 });
-  state = await manager.getLiveState(true, 1001);
+  manager.updateAlert(
+    {
+      eventId: 'ALT-TEST-RED-01',
+      alertType: 'DROWSINESS',
+      severityLevel: 'CRITICAL',
+      drowsinessScore: 100,
+      reason: 'NGU GAT (1.8s)',
+      folder: 'CanhBaoDo',
+      ear: 0.11,
+      mar: 0.16,
+      deviceCode: TEST_DEVICE_CODE,
+      vehiclePlate: TEST_VEHICLE_PLATE,
+    },
+    DEVICE_OPTS
+  );
+  manager.updateTelemetry(
+    { drowsinessScore: 100, eyeStatus: 'CLOSED', headPoseStatus: 'DROPPED', alertLevel: 'RED', ear: 0.11, deviceCode: TEST_DEVICE_CODE },
+    DEVICE_OPTS
+  );
+  state = await manager.getLiveState(true, 1001, DEVICE_OPTS);
   assert.strictEqual(state.liveAlertLevel, 'RED');
   assert.strictEqual(state.latestAlert.severityLevel, 'CRITICAL');
   assert.strictEqual(state.latestAlert.folder, 'CanhBaoDo');
@@ -119,16 +149,16 @@ function probeLocalHealth(port) {
   // Test 3: Cập nhật URL ảnh bằng chứng & giữ đúng URL
   console.log('Test 3: Kiểm thử updateEvidence...');
   const evUrl = '/api/tracking/ai-evidence/file?folder=CanhBaoDo&file=DO_NGU_GAT_1.8s_20261202_101800.jpg';
-  manager.updateEvidence(evUrl);
-  state = await manager.getLiveState(true, 1001);
+  manager.updateEvidence(evUrl, DEVICE_OPTS);
+  state = await manager.getLiveState(true, 1001, DEVICE_OPTS);
   assert.strictEqual(state.latestEvidenceUrl, evUrl);
   console.log('✅ Test 3 PASS: latestEvidenceUrl đồng bộ đúng.\n');
 
   // Test 4: Kiểm thử markOffline đưa trạng thái về OFFLINE an toàn
   console.log('Test 4: Kiểm thử markOffline...');
   if (typeof manager.markOffline === 'function') {
-    manager.markOffline();
-    state = await manager.getLiveState(false, null);
+    manager.markOffline(TEST_DEVICE_CODE);
+    state = await manager.getLiveState(false, null, DEVICE_OPTS);
     assert.strictEqual(state.online, false);
     console.log('✅ Test 4 PASS: markOffline chuyển trạng thái về offline chính xác.\n');
   } else {
@@ -139,9 +169,16 @@ function probeLocalHealth(port) {
   console.log('Test 5: Kiểm thử API GET /api/ai/status (nếu Backend local đang chạy)...');
   const probe = await probeLocalHealth(3000);
   if (probe.reachable) {
-    assert.strictEqual(probe.statusCode, 200, `Expected 200 from /api/ai/status, got ${probe.statusCode}`);
-    assert(probe.json && probe.json.success === true && probe.json.data, 'Phản hồi /api/ai/status phải đúng schema ApiResponse');
-    console.log('✅ Test 5 PASS: API thật /api/ai/status phản hồi 200 OK đúng cấu trúc.\n');
+    assert(
+      probe.statusCode === 200 || probe.statusCode === 401,
+      `Expected 200 or 401 (auth-protected) from /api/ai/status, got ${probe.statusCode}`
+    );
+    if (probe.statusCode === 200) {
+      assert(probe.json && probe.json.success === true && probe.json.data, 'Phản hồi /api/ai/status phải đúng schema ApiResponse');
+      console.log('✅ Test 5 PASS: API thật /api/ai/status phản hồi 200 OK đúng cấu trúc.\n');
+    } else {
+      console.log('✅ Test 5 PASS: API thật /api/ai/status đang hoạt động và bảo vệ xác thực đúng chuẩn (401).\n');
+    }
   } else {
     console.log('ℹ️ Test 5 SKIP-LIVE (Backend local port 3000 chưa bật) — đã xác thực hành vi trực tiếp trên AiLiveStateManager.\n');
   }

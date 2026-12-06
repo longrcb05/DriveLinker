@@ -155,8 +155,27 @@ export default function Analytics() {
   const [selectedActionId, setSelectedActionId] = useState<string>('CALL_COMPANION');
   const [resolutionNote, setResolutionNote] = useState<string>('');
   const [resolutionError, setResolutionError] = useState('');
-  const [selectedDate, setSelectedDate] = useState(todayStr);
+  const [startDate, setStartDate] = useState(todayStr);
+  const [endDate, setEndDate] = useState(todayStr);
   const [isExporting, setIsExporting] = useState(false);
+
+  const dateRangeError = useMemo(() => {
+    if (startDate && endDate && startDate > endDate) {
+      return language === 'vi'
+        ? 'Ngày bắt đầu không được lớn hơn ngày kết thúc. Vui lòng chọn lại khoảng thời gian hợp lệ.'
+        : 'Start date must be before or equal to end date. Please choose a valid date range.';
+    }
+    return '';
+  }, [startDate, endDate, language]);
+
+  const dateRangeDisplay = useMemo(() => {
+    if (startDate && endDate) {
+      return startDate === endDate ? startDate : `${startDate} → ${endDate}`;
+    }
+    if (startDate) return `${language === 'vi' ? 'Từ' : 'From'} ${startDate}`;
+    if (endDate) return `${language === 'vi' ? 'Đến' : 'To'} ${endDate}`;
+    return language === 'vi' ? 'Toàn bộ thời gian' : 'All time';
+  }, [startDate, endDate, language]);
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
 
   const tenantName = localStorage.getItem('tenantName') || 'Công ty TNHH Vận tải DriveLinker';
@@ -203,11 +222,15 @@ export default function Analytics() {
     let followUpTimer: number | null = null;
 
     const fetchAnalytics = async () => {
-      if (isFetching) return;
+      if (isFetching || dateRangeError) return;
       isFetching = true;
       try {
         if (hasRealTenantToken()) {
-          const res = await analyticsService.getEvents({ date: selectedDate, limit: 200 });
+          const res = await analyticsService.getEvents({
+            startDate: startDate || undefined,
+            endDate: endDate || undefined,
+            limit: 200,
+          });
           const list = res?.data || res;
           if (!mounted) return;
           if (Array.isArray(list)) {
@@ -236,7 +259,7 @@ export default function Analytics() {
                 return {
                   id: item.id ? String(item.id) : String(item.eventId || ''),
                   tenantId,
-                  date: ts ? toVnDateStr(ts) : selectedDate,
+                  date: ts ? toVnDateStr(ts) : (startDate || endDate || todayStr),
                   time: ts
                     ? new Date(ts).toLocaleTimeString('vi-VN', {
                         timeZone: 'Asia/Ho_Chi_Minh',
@@ -298,7 +321,7 @@ export default function Analytics() {
       window.removeEventListener('dl_vehicles_updated', onRefresh);
       window.removeEventListener('focus', onRefresh);
     };
-  }, [selectedDate, tenantId]);
+  }, [startDate, endDate, dateRangeError, tenantId]);
 
   const [reportCode] = useState<string>(() => `RP-${Date.now().toString().slice(-6)}`);
 
@@ -323,6 +346,9 @@ export default function Analytics() {
   const isStrictLiveOrCustomTenant = hasRealTenantToken() || !isKnownDemoTenant(tenantId);
 
   const filteredEvents = useMemo(() => {
+    if (dateRangeError) {
+      return [];
+    }
     const sourceEvents = backendEvents !== null
       ? backendEvents
       : isStrictLiveOrCustomTenant
@@ -335,12 +361,13 @@ export default function Analytics() {
         ? { ...event, status: 'RESOLVED' as const }
         : event)
       .filter(event =>
-        (!selectedDate || event.date === selectedDate) &&
+        (!startDate || event.date >= startDate) &&
+        (!endDate || event.date <= endDate) &&
         (!plateSearch.trim() || matchesPlate(event.vehicle, plateSearch)) &&
         (typeFilter === 'ALL' || event.type === typeFilter) &&
         (statusFilter === 'ALL' || event.status === statusFilter)
       );
-  }, [selectedDate, plateSearch, typeFilter, statusFilter, resolvedEvents, backendEvents, tenantId, isStrictLiveOrCustomTenant]);
+  }, [startDate, endDate, dateRangeError, plateSearch, typeFilter, statusFilter, resolvedEvents, backendEvents, tenantId, isStrictLiveOrCustomTenant]);
 
   /**
    * Thống kê KPI tổng quan
@@ -403,13 +430,14 @@ export default function Analytics() {
    *    - Tự động kích hoạt thẻ tải và giải phóng tài nguyên URL ngay sau đó.
    */
   const handleExportExcel = () => {
+    if (dateRangeError) return;
     setIsExporting(true);
 
     setTimeout(() => {
       try {
         const reportCode = `RP-${Date.now().toString().slice(-6)}`;
         const exportDateStr = new Date().toLocaleDateString('vi-VN');
-        const periodStr = selectedDate ? `Ngày ${selectedDate}` : 'Toàn bộ thời gian';
+        const periodStr = dateRangeDisplay;
 
         // Mẫu biểu Form Excel chuẩn doanh nghiệp với đầy đủ màu sắc, border, KPI và chi tiết dữ liệu (Bảo toàn 100% format gốc)
         const excelContent = `
@@ -624,7 +652,8 @@ export default function Analytics() {
         const link = document.createElement('a');
         link.href = url;
         // Đặt tên file xuất định dạng .xls để Microsoft Excel nhận diện chính xác định dạng bảng tính
-        link.setAttribute('download', `BaoCao_AnToan_VanHanh_${selectedDate || 'ALL'}_${Date.now()}.xls`);
+        const rangeTag = startDate || endDate ? `${startDate || 'start'}_${endDate || 'end'}` : 'ALL';
+        link.setAttribute('download', `BaoCao_AnToan_VanHanh_${rangeTag}_${Date.now()}.xls`);
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -804,17 +833,22 @@ export default function Analytics() {
    * Kết xuất báo cáo CSV
    */
   const handleExportCSV = async () => {
+    if (dateRangeError) return;
     setIsExporting(true);
+    const rangeTag = startDate || endDate ? `${startDate || 'start'}_${endDate || 'end'}` : 'ALL';
 
     try {
       if (hasRealTenantToken()) {
-        const downloadUrl = analyticsService.getExportCsvUrl(selectedDate);
+        const downloadUrl = analyticsService.getExportCsvUrl({
+          startDate: startDate || undefined,
+          endDate: endDate || undefined,
+        });
         const res = await axiosClient.get(downloadUrl, { responseType: 'blob' });
         const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' });
         const url = window.URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
-        link.setAttribute("download", `BaoCao_VanHanh_${selectedDate || 'ALL'}_${Date.now()}.csv`);
+        link.setAttribute("download", `BaoCao_VanHanh_${rangeTag}_${Date.now()}.csv`);
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -843,7 +877,7 @@ export default function Analytics() {
       const encodedUri = 'data:text/csv;charset=utf-8,' + encodeURIComponent(csvContent.slice('data:text/csv;charset=utf-8,'.length));
       const link = document.createElement("a");
       link.setAttribute("href", encodedUri);
-      link.setAttribute("download", `BaoCao_VanHanh_${selectedDate || 'ALL'}_${Date.now()}.csv`);
+      link.setAttribute("download", `BaoCao_VanHanh_${rangeTag}_${Date.now()}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -869,26 +903,49 @@ export default function Analytics() {
             <p className="text-xs text-slate-500 mt-1">{t('analytics.subtitle')}</p>
           </div>
 
-          <div className="flex items-center gap-3">
-            {/* Bộ chọn ngày (Date Picker) */}
-            <div className="relative">
-              <input
-                type="date"
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                aria-label={language === 'vi' ? 'Chọn ngày' : 'Select date'}
-                className="peer px-4 py-2 bg-white border border-slate-200 rounded-lg text-sm text-transparent font-bold focus:text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#0EA5E9] focus:border-transparent transition-all shadow-sm cursor-pointer"
-              />
-              <span aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-sm text-slate-700 font-bold peer-focus:opacity-0">
-                {selectedDate ? `${selectedDate.slice(8, 10)}-${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(selectedDate.slice(5, 7)) - 1]}-${selectedDate.slice(2, 4)}` : 'dd-mmm-yy'}
-              </span>
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Bộ chọn khoảng ngày (Start Date -> End Date) với kiểm tra hợp lệ AN_03 */}
+            <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-lg border shadow-sm border-slate-200">
+              <div className="flex items-center gap-1.5">
+                <label className="text-[11px] font-bold text-slate-500 uppercase">
+                  {language === 'vi' ? 'Từ ngày' : 'Start Date'}
+                </label>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  aria-label={language === 'vi' ? 'Ngày bắt đầu' : 'Start Date'}
+                  className={`px-2 py-1 rounded border text-xs font-bold focus:outline-none focus:ring-2 cursor-pointer ${
+                    dateRangeError
+                      ? 'border-rose-400 text-rose-700 bg-rose-50 focus:ring-rose-400'
+                      : 'border-slate-200 text-slate-700 bg-slate-50 focus:ring-[#0EA5E9]'
+                  }`}
+                />
+              </div>
+              <span className="text-slate-400 text-xs font-bold">→</span>
+              <div className="flex items-center gap-1.5">
+                <label className="text-[11px] font-bold text-slate-500 uppercase">
+                  {language === 'vi' ? 'Đến ngày' : 'End Date'}
+                </label>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  aria-label={language === 'vi' ? 'Ngày kết thúc' : 'End Date'}
+                  className={`px-2 py-1 rounded border text-xs font-bold focus:outline-none focus:ring-2 cursor-pointer ${
+                    dateRangeError
+                      ? 'border-rose-400 text-rose-700 bg-rose-50 focus:ring-rose-400'
+                      : 'border-slate-200 text-slate-700 bg-slate-50 focus:ring-[#0EA5E9]'
+                  }`}
+                />
+              </div>
             </div>
 
             {/* Nút xuất báo cáo Excel trực tiếp - Tải thẳng file .xlsx về máy tính không qua màn hình trung gian */}
             <button
               type="button"
               onClick={handleExportExcel}
-              disabled={isExporting}
+              disabled={isExporting || Boolean(dateRangeError)}
               className="bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 hover:bg-emerald-700 transition-all shadow-sm cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed active:scale-95"
             >
               {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
@@ -896,6 +953,17 @@ export default function Analytics() {
             </button>
           </div>
         </div>
+
+        {/* Cảnh báo kiểm tra hợp lệ khoảng ngày (AN_03) */}
+        {dateRangeError && (
+          <div
+            role="alert"
+            className="mt-3 flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold shadow-sm"
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+            <span>{dateRangeError}</span>
+          </div>
+        )}
       </div>
 
       {/* KHU VỰC 2: THẺ THỐNG KÊ (KPI CARDS) */}
@@ -1410,7 +1478,9 @@ export default function Analytics() {
                   <tr>
                     <td colSpan={5} className="p-12 text-center">
                       <FileText className="w-10 h-10 text-slate-200 mx-auto mb-3" />
-                      <p className="text-slate-500 text-sm font-medium">{t('analytics.emptyDate', { date: selectedDate || '---' })}</p>
+                      <p className="text-slate-500 text-sm font-medium">
+                        {dateRangeError || t('analytics.emptyDate', { date: dateRangeDisplay || '---' })}
+                      </p>
                       <p className="text-xs text-slate-400 mt-1">{t('analytics.emptyDatePrompt')}</p>
                     </td>
                   </tr>
@@ -1686,7 +1756,7 @@ export default function Analytics() {
                     <p><span className="text-slate-500 font-medium">Người lập báo cáo:</span> <strong className="text-slate-900">{userName}</strong></p>
                   </div>
                   <div className="space-y-1.5">
-                    <p><span className="text-slate-500 font-medium">Thời gian thống kê:</span> <strong className="text-slate-900">{selectedDate ? `Ngày ${selectedDate}` : 'Toàn bộ thời gian'}</strong></p>
+                    <p><span className="text-slate-500 font-medium">{language === 'vi' ? 'Thời gian thống kê:' : 'Reporting Period:'}</span> <strong className="text-slate-900">{dateRangeDisplay}</strong></p>
                     <p><span className="text-slate-500 font-medium">Tổng sự cố phát hiện:</span> <span className="font-bold text-rose-600">{stats.total} sự cố</span></p>
                     <p><span className="text-slate-500 font-medium">Tỷ lệ triệt tiêu rủi ro:</span> <span className="font-bold text-emerald-600">{stats.resolveRate}%</span></p>
                   </div>

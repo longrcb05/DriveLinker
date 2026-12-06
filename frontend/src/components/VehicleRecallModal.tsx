@@ -6,15 +6,22 @@
  * Giai đoạn 3: Nghiệm thu kỹ thuật & Quyết toán tài chính (COMPLETED)
  */
 
-import { useState } from 'react';
+import { useState, type ChangeEvent } from 'react';
 import {
   RotateCcw, X, AlertTriangle, CheckCircle2,
-  DollarSign, FileText, ShieldAlert
+  DollarSign, FileText, ShieldAlert, Camera, Trash2
 } from 'lucide-react';
 import { vehicleService } from '../services/vehicleService';
 import { useLanguage } from '../context/languageStore';
 import axiosClient, { hasRealTenantToken } from '../api/axiosClient';
 import { getErrorMessage } from '../utils/errorUtils';
+
+export interface IncidentPhotoItem {
+  id: string;
+  name: string;
+  dataUrl: string;
+  uploadedAt: string;
+}
 
 export interface VehicleRecallRecord {
   id: string;
@@ -27,9 +34,13 @@ export interface VehicleRecallRecord {
   requestDate: string;
   receivedBy?: string;
   handoverDate?: string;
+  handoverOdo?: number;
+  returnOdo?: number;
   mileage?: string;
   fuelLevel?: string;
   exteriorNotes?: string;
+  incidentPhotos?: IncidentPhotoItem[];
+  depositAmount?: number;
   damageFee?: number;
   depositRefund?: number;
   outstandingDebt?: number;
@@ -37,6 +48,40 @@ export interface VehicleRecallRecord {
   inspectionResult?: 'PASS' | 'FAIL';
   status: 'PENDING_RECALL' | 'RECEIVED' | 'COMPLETED' | 'CANCELLED';
   completedAt?: string;
+}
+
+const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+
+function parseOdoKm(raw: string | number | undefined | null): number | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw >= 0 ? Math.round(raw) : null;
+  }
+  const cleaned = String(raw).replace(/km/gi, '').replace(/[.,\s]/g, '').trim();
+  if (!cleaned || !/^\d+$/.test(cleaned)) return null;
+  const num = Number(cleaned);
+  return Number.isFinite(num) && num >= 0 ? num : null;
+}
+
+function parseDepositAmount(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) return raw;
+  const digits = String(raw ?? '').replace(/[^\d]/g, '');
+  return digits ? Number(digits) : 0;
+}
+
+function calculateSettlement(deposit: number, extraDamageFee: number) {
+  const safeDeposit = Math.max(0, Number(deposit) || 0);
+  const safeFee = Math.max(0, Number(extraDamageFee) || 0);
+  if (safeDeposit >= safeFee) {
+    return {
+      depositRefund: safeDeposit - safeFee,
+      outstandingDebt: 0,
+    };
+  }
+  return {
+    depositRefund: 0,
+    outstandingDebt: safeFee - safeDeposit,
+  };
 }
 
 interface RecallContractInput {
@@ -48,7 +93,7 @@ interface RecallContractInput {
   partnerName?: string;
   vehicle?: { licensePlate?: string; plate?: string };
   partyB?: { name?: string };
-  contractData?: { carPlate?: string; renterName?: string };
+  contractData?: { carPlate?: string; renterName?: string; depositAmount?: number | string };
   [key: string]: unknown;
 }
 
@@ -59,6 +104,14 @@ interface VehicleRecallModalProps {
 }
 
 const RECALL_STORAGE_KEY = 'sys_vehicle_recalls';
+
+function createRecallId(): string {
+  return `REC-${Date.now().toString().slice(-6)}`;
+}
+
+function createIncidentPhotoId(): string {
+  return `IMG-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+}
 
 function readInitialRecall(contractId: string, tenantId: string): VehicleRecallRecord | null {
   try {
@@ -90,15 +143,94 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
   const [requestDate, setRequestDate] = useState<string>(initialRecall?.requestDate || new Date().toISOString().split('T')[0]);
 
   // Stage 2 fields
+  const contractDeposit = parseDepositAmount(
+    contract.depositAmount ?? contract.contractData?.depositAmount ?? initialRecall?.depositAmount ?? 0
+  );
+  const initialFee = initialRecall?.damageFee ?? 0;
+  const initialSettlement = calculateSettlement(contractDeposit, initialFee);
+
   const [receivedBy, setReceivedBy] = useState<string>(initialRecall?.receivedBy || currentUser);
   const [handoverDate, setHandoverDate] = useState<string>(initialRecall?.handoverDate || new Date().toISOString().split('T')[0]);
-  const [mileage, setMileage] = useState<string>(initialRecall?.mileage || '');
+  const [handoverOdo, setHandoverOdo] = useState<string>(
+    initialRecall?.handoverOdo !== undefined
+      ? String(initialRecall.handoverOdo)
+      : contract.handoverOdo !== undefined
+        ? String(contract.handoverOdo)
+        : ''
+  );
+  const [mileage, setMileage] = useState<string>(
+    initialRecall?.returnOdo !== undefined ? String(initialRecall.returnOdo) : initialRecall?.mileage || ''
+  );
   const [fuelLevel, setFuelLevel] = useState<string>(initialRecall?.fuelLevel || '80%');
   const [exteriorNotes, setExteriorNotes] = useState<string>(initialRecall?.exteriorNotes || 'Thân vỏ bình thường, không trầy xước.');
-  const [damageFee, setDamageFee] = useState<number>(initialRecall?.damageFee ?? 0);
-  const [depositRefund, setDepositRefund] = useState<number>(initialRecall?.depositRefund ?? 1000000);
-  const [outstandingDebt, setOutstandingDebt] = useState<number>(initialRecall?.outstandingDebt ?? 0);
+  const [incidentPhotos, setIncidentPhotos] = useState<IncidentPhotoItem[]>(initialRecall?.incidentPhotos || []);
+  const [damageFee, setDamageFee] = useState<number>(initialFee);
+  const [depositRefund, setDepositRefund] = useState<number>(
+    initialRecall?.depositRefund !== undefined ? initialRecall.depositRefund : initialSettlement.depositRefund
+  );
+  const [outstandingDebt, setOutstandingDebt] = useState<number>(
+    initialRecall?.outstandingDebt !== undefined ? initialRecall.outstandingDebt : initialSettlement.outstandingDebt
+  );
   const [isSettled, setIsSettled] = useState<boolean>(Boolean(initialRecall?.isSettled));
+
+  const handleDamageFeeChange = (rawValue: string) => {
+    const nextFee = Math.max(0, Number(rawValue) || 0);
+    setDamageFee(nextFee);
+    const recalculated = calculateSettlement(contractDeposit, nextFee);
+    setDepositRefund(recalculated.depositRefund);
+    setOutstandingDebt(recalculated.outstandingDebt);
+  };
+
+  const handleIncidentPhotoUpload = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    const invalidFile = files.find((f) => !ALLOWED_IMAGE_TYPES.includes(f.type));
+    if (invalidFile) {
+      setErrorMsg(
+        language === 'vi'
+          ? `Tệp "${invalidFile.name}" không hợp lệ. Chỉ chấp nhận ảnh PNG, JPG hoặc WEBP.`
+          : `Invalid file "${invalidFile.name}". Only PNG, JPG, or WEBP images are allowed.`
+      );
+      e.target.value = '';
+      return;
+    }
+
+    const oversized = files.find((f) => f.size > 5 * 1024 * 1024);
+    if (oversized) {
+      setErrorMsg(
+        language === 'vi'
+          ? `Ảnh "${oversized.name}" vượt quá giới hạn 5MB.`
+          : `Image "${oversized.name}" exceeds 5MB limit.`
+      );
+      e.target.value = '';
+      return;
+    }
+
+    setErrorMsg('');
+    files.forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          setIncidentPhotos((prev) => [
+            ...prev,
+            {
+              id: createIncidentPhotoId(),
+              name: file.name,
+              dataUrl: reader.result as string,
+              uploadedAt: new Date().toISOString(),
+            },
+          ]);
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+    e.target.value = '';
+  };
+
+  const handleRemoveIncidentPhoto = (photoId: string) => {
+    setIncidentPhotos((prev) => prev.filter((p) => p.id !== photoId));
+  };
 
   // Stage 3 fields
   const [inspectionResult, setInspectionResult] = useState<'PASS' | 'FAIL'>(initialRecall?.inspectionResult || 'PASS');
@@ -162,7 +294,7 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
     }
 
     const newRecord: VehicleRecallRecord = {
-      id: existingRecord?.id || `REC-${Date.now().toString().slice(-6)}`,
+      id: existingRecord?.id || createRecallId(),
       contractId: contract.id,
       vehiclePlate: carPlate,
       tenantId,
@@ -180,18 +312,62 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
     setActiveStage(2);
   };
 
-  // XỬ LÝ GIAI ĐOẠN 2: Tiếp nhận bàn giao thực tế tại hiện trường
+  // XỬ LÝ GIAI ĐOẠN 2: Tiếp nhận bàn giao thực tế tại hiện trường (HR_04 + HR_05 + HR_06)
   const handleStage2Submit = async () => {
     if (!mileage.trim()) {
-      setErrorMsg('Vui lòng nhập số km công tơ mét khi tiếp nhận xe.');
+      setErrorMsg(
+        language === 'vi'
+          ? 'Vui lòng nhập số km công tơ mét (ODO) lúc nhận xe.'
+          : 'Please enter the return ODO mileage.'
+      );
       return;
     }
+
+    const parsedReturnOdo = parseOdoKm(mileage);
+    if (parsedReturnOdo === null) {
+      setErrorMsg(
+        language === 'vi'
+          ? 'Số ODO lúc nhận xe không hợp lệ. Vui lòng nhập số km nguyên dương (VD: 15200).'
+          : 'Invalid return ODO mileage. Please enter a positive number.'
+      );
+      return;
+    }
+
+    const parsedHandoverOdo = handoverOdo.trim() ? parseOdoKm(handoverOdo) : null;
+    if (handoverOdo.trim() && parsedHandoverOdo === null) {
+      setErrorMsg(
+        language === 'vi'
+          ? 'Số ODO bàn giao không hợp lệ. Vui lòng nhập số km nguyên dương.'
+          : 'Invalid handover ODO mileage.'
+      );
+      return;
+    }
+
+    if (parsedHandoverOdo !== null && parsedReturnOdo < parsedHandoverOdo) {
+      setErrorMsg(
+        language === 'vi'
+          ? `Số ODO lúc nhận xe (${parsedReturnOdo.toLocaleString('vi-VN')} km) không được nhỏ hơn ODO bàn giao (${parsedHandoverOdo.toLocaleString('vi-VN')} km). Vui lòng kiểm tra lại!`
+          : `Return ODO (${parsedReturnOdo.toLocaleString()} km) cannot be less than Handover ODO (${parsedHandoverOdo.toLocaleString()} km).`
+      );
+      return;
+    }
+
     setErrorMsg('');
 
-    // Đồng bộ Backend TRƯỚC khi ghi local (không nuốt lỗi khi dùng JWT thật)
+    // Đồng bộ Backend TRƯỚC khi ghi local (hỗ trợ cả PENDING_RECALL -> RECEIVED và cập nhật idempotent khi đã RECEIVED)
     if (hasRealTenantToken() && backendContractId) {
       try {
-        await axiosClient.post(`/contracts/${backendContractId}/recall-receive`);
+        await axiosClient.post(`/contracts/${backendContractId}/recall-receive`, {
+          handoverOdo: parsedHandoverOdo,
+          returnOdo: parsedReturnOdo,
+          fuelLevel,
+          exteriorNotes,
+          damageFee: Math.max(0, Number(damageFee) || 0),
+          depositRefund: Math.max(0, Number(depositRefund) || 0),
+          outstandingDebt: Math.max(0, Number(outstandingDebt) || 0),
+          isSettled,
+          incidentPhotoCount: incidentPhotos.length,
+        });
       } catch (beErr: unknown) {
         setErrorMsg(getErrorMessage(beErr, 'Không thể xác nhận tiếp nhận xe thu hồi trên hệ thống.'));
         return;
@@ -199,7 +375,7 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
     }
 
     const baseRecord: VehicleRecallRecord = existingRecord || {
-      id: `REC-${Date.now().toString().slice(-6)}`,
+      id: createRecallId(),
       contractId: contract.id,
       vehiclePlate: carPlate,
       tenantId,
@@ -215,9 +391,13 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
       ...baseRecord,
       receivedBy,
       handoverDate,
-      mileage,
+      handoverOdo: parsedHandoverOdo ?? undefined,
+      returnOdo: parsedReturnOdo,
+      mileage: `${parsedReturnOdo.toLocaleString('vi-VN')} km`,
       fuelLevel,
       exteriorNotes,
+      incidentPhotos,
+      depositAmount: contractDeposit,
       damageFee: Math.max(0, Number(damageFee) || 0),
       depositRefund: Math.max(0, Number(depositRefund) || 0),
       outstandingDebt: Math.max(0, Number(outstandingDebt) || 0),
@@ -263,7 +443,10 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
     // Đồng bộ hoàn tất hợp đồng lên Backend TRƯỚC khi ghi local (không nuốt lỗi khi dùng JWT thật)
     if (hasRealTenantToken() && backendContractId) {
       try {
-        await axiosClient.post(`/contracts/${backendContractId}/recall-complete`);
+        await axiosClient.post(`/contracts/${backendContractId}/recall-complete`, {
+          inspectionResult,
+          isSettled: true,
+        });
       } catch (beErr: unknown) {
         setErrorMsg(getErrorMessage(beErr, 'Không thể hoàn tất quy trình thu hồi trên hệ thống.'));
         return;
@@ -271,7 +454,7 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
     }
 
     const baseRecord: VehicleRecallRecord = existingRecord || {
-      id: `REC-${Date.now().toString().slice(-6)}`,
+      id: createRecallId(),
       contractId: contract.id,
       vehiclePlate: carPlate,
       tenantId,
@@ -482,15 +665,29 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    {language === 'vi' ? 'ODO bàn giao (km)' : 'Handover ODO (km)'}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={handoverOdo}
+                    onChange={e => setHandoverOdo(e.target.value)}
+                    placeholder="VD: 15200"
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg outline-none font-mono font-medium"
+                  />
+                </div>
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">{t('recall.mileageLabel')} *</label>
                   <input
-                    type="text"
+                    type="number"
+                    min={0}
                     value={mileage}
                     onChange={e => setMileage(e.target.value)}
-                    placeholder="VD: 45,210 km"
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg outline-none font-medium"
+                    placeholder="VD: 15500"
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg outline-none font-mono font-medium"
                   />
                 </div>
                 <div>
@@ -499,14 +696,16 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
                     type="text"
                     value={fuelLevel}
                     onChange={e => setFuelLevel(e.target.value)}
-                    placeholder="VD: 85% hoặc 4/5 bình"
+                    placeholder="VD: 85%"
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg outline-none font-medium"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">{t('recall.exteriorLabel')}</label>
+                <label className="block font-bold text-slate-700 mb-1">
+                  {language === 'vi' ? 'Ghi chú ngoại thất / Sự cố hư hỏng' : 'Exterior / Incident & Damage Notes'}
+                </label>
                 <textarea
                   rows={2}
                   value={exteriorNotes}
@@ -515,20 +714,73 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
                 />
               </div>
 
-              {/* Phần tài chính & Quyết toán */}
+              {/* Đính kèm ảnh hiện trường / hư hỏng (HR_06) */}
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-bold text-slate-700 flex items-center gap-1.5">
+                    <Camera className="w-4 h-4 text-sky-600" />
+                    <span>
+                      {language === 'vi'
+                        ? `Ảnh hiện trường / Bằng chứng sự cố (${incidentPhotos.length})`
+                        : `Field / Incident Photos (${incidentPhotos.length})`}
+                    </span>
+                  </label>
+                  <label className="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-[11px] font-bold cursor-pointer inline-flex items-center gap-1.5 transition">
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>{language === 'vi' ? 'Tải ảnh (PNG/JPG)' : 'Upload Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      multiple
+                      onChange={handleIncidentPhotoUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+                {incidentPhotos.length > 0 && (
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 pt-1">
+                    {incidentPhotos.map((photo) => (
+                      <div key={photo.id} className="relative group rounded-lg overflow-hidden border border-slate-200 bg-white">
+                        <img
+                          src={photo.dataUrl}
+                          alt={photo.name}
+                          className="w-full h-20 object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveIncidentPhoto(photo.id)}
+                          title={language === 'vi' ? 'Xóa ảnh' : 'Remove photo'}
+                          className="absolute top-1 right-1 p-1 rounded-full bg-rose-600/90 text-white opacity-90 hover:opacity-100 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Phần tài chính & Quyết toán (HR_05 — Tự động đồng bộ theo phụ phí & tiền cọc) */}
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
-                <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-                  <DollarSign className="w-4 h-4 text-emerald-600" />
-                  {language === 'vi' ? 'Quyết toán tài chính & Công nợ' : 'Financial Settlement & Balance'}
-                </h4>
+                <div className="flex items-center justify-between">
+                  <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                    <DollarSign className="w-4 h-4 text-emerald-600" />
+                    {language === 'vi' ? 'Quyết toán tài chính & Công nợ' : 'Financial Settlement & Balance'}
+                  </h4>
+                  <span className="text-[11px] font-semibold text-slate-600">
+                    {language === 'vi' ? 'Tiền cọc HĐ:' : 'Contract Deposit:'}{' '}
+                    <strong className="font-mono text-slate-900">{contractDeposit.toLocaleString('vi-VN')} đ</strong>
+                  </span>
+                </div>
 
                 <div className="grid grid-cols-3 gap-3">
                   <div>
                     <label className="block text-[10px] font-bold text-slate-500 mb-1">{t('recall.damageFeeLabel')}</label>
                     <input
                       type="number"
+                      min={0}
                       value={damageFee}
-                      onChange={e => setDamageFee(Number(e.target.value))}
+                      onChange={e => handleDamageFeeChange(e.target.value)}
                       className="w-full p-2 bg-white border border-slate-200 rounded-lg font-medium"
                     />
                   </div>
@@ -536,8 +788,9 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
                     <label className="block text-[10px] font-bold text-slate-500 mb-1">{t('recall.refundDepositLabel')}</label>
                     <input
                       type="number"
+                      min={0}
                       value={depositRefund}
-                      onChange={e => setDepositRefund(Number(e.target.value))}
+                      onChange={e => setDepositRefund(Math.max(0, Number(e.target.value) || 0))}
                       className="w-full p-2 bg-white border border-slate-200 rounded-lg font-medium text-emerald-600 font-bold"
                     />
                   </div>
@@ -545,8 +798,9 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
                     <label className="block text-[10px] font-bold text-slate-500 mb-1">{t('recall.outstandingDebtLabel')}</label>
                     <input
                       type="number"
+                      min={0}
                       value={outstandingDebt}
-                      onChange={e => setOutstandingDebt(Number(e.target.value))}
+                      onChange={e => setOutstandingDebt(Math.max(0, Number(e.target.value) || 0))}
                       className="w-full p-2 bg-white border border-slate-200 rounded-lg font-medium text-rose-600 font-bold"
                     />
                   </div>
@@ -603,8 +857,17 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
               </div>
 
               {!isSettled && (
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs">
-                  {t('recall.unsettledWarning')}
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs space-y-2">
+                  <p>{t('recall.unsettledWarning')}</p>
+                  <label className="inline-flex items-center gap-2 font-bold text-slate-800 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={isSettled}
+                      onChange={(e) => setIsSettled(e.target.checked)}
+                      className="w-4 h-4 rounded text-emerald-600 border-slate-300 focus:ring-emerald-500"
+                    />
+                    <span>{t('recall.isSettledLabel')}</span>
+                  </label>
                 </div>
               )}
             </div>

@@ -124,11 +124,19 @@ export const coreAdminService = {
     companyCode?: string;
     invoiceCode?: string;
     plan?: string;
+    tier?: string;
+    duration?: number;
     amount: number;
     paidAmount?: number;
     status?: string;
     billingPeriod: string;
+    startDate?: string;
+    endDate?: string;
     dueDate: string;
+    remainingDueDate?: string;
+    paymentMethod?: string;
+    proofImage?: string;
+    note?: string;
   }) => {
     const res = await axiosClient.post('/core/billing/invoices', data);
     return res.data;
@@ -139,7 +147,13 @@ export const coreAdminService = {
     return res.data;
   },
 
-  settleInvoice: async (data: { invoiceId?: string | number; invoiceCode?: string; amount: number; paymentNote?: string }) => {
+  settleInvoice: async (data: {
+    invoiceId?: string | number;
+    invoiceCode?: string;
+    amount: number;
+    remainingDueDate?: string;
+    paymentNote?: string;
+  }) => {
     const res = await axiosClient.post('/core/billing/settle', data);
     return res.data;
   },

@@ -21,8 +21,15 @@ export async function POST(
     const user = await RoleGuard.requireAuth(request);
     RoleGuard.requireWriteAccess(user);
 
-    await RentalContractService.receiveRecalledVehicle(contractId, user.organizationId);
-    return ApiResponse.success(null, 'Đã nhận xe thu hồi về bãi (Chờ kiểm tra).');
+    let body: Record<string, unknown> | undefined;
+    try {
+      body = await request.json();
+    } catch {
+      body = undefined;
+    }
+
+    await RentalContractService.receiveRecalledVehicle(contractId, user.organizationId, body as any);
+    return ApiResponse.success(null, 'Đã ghi nhận tiếp nhận xe thu hồi và biên bản hiện trường.');
   } catch (error: unknown) {
     return handleApiError(error, 'Lỗi xác nhận nhận xe thu hồi.');
   }
