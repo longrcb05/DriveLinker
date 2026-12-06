@@ -162,8 +162,8 @@ export default function Analytics() {
   const dateRangeError = useMemo(() => {
     if (startDate && endDate && startDate > endDate) {
       return language === 'vi'
-        ? 'Ngày bắt đầu không được lớn hơn ngày kết thúc. Vui lòng chọn lại khoảng thời gian hợp lệ.'
-        : 'Start date must be before or equal to end date. Please choose a valid date range.';
+        ? 'Ngày bắt đầu phải trước ngày kết thúc. Vui lòng chọn lại khoảng thời gian hợp lệ.'
+        : 'Start date must be before end date.';
     }
     return '';
   }, [startDate, endDate, language]);
@@ -939,6 +939,17 @@ export default function Analytics() {
                   }`}
                 />
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!dateRangeError) {
+                    window.dispatchEvent(new Event('dl_vehicles_updated'));
+                  }
+                }}
+                className="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold cursor-pointer transition"
+              >
+                {language === 'vi' ? 'Áp dụng' : 'Apply'}
+              </button>
             </div>
 
             {/* Nút xuất báo cáo Excel trực tiếp - Tải thẳng file .xlsx về máy tính không qua màn hình trung gian */}

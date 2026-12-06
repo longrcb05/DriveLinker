@@ -1125,8 +1125,8 @@ export default function CreateContract() {
         if (!hasDrawnSignature || isCanvasBlank(canvas)) {
             setSignatureError(
                 language === 'vi'
-                    ? 'Vui lòng ký tên vào khung chữ ký trước khi bấm Đồng ý chữ ký.'
-                    : 'Please draw your signature inside the signature pad before accepting.'
+                    ? 'Chữ ký khách hàng là bắt buộc. Vui lòng ký tên vào khung chữ ký trước khi xác nhận.'
+                    : 'Customer signature is required.'
             );
             return;
         }
@@ -1668,7 +1668,7 @@ export default function CreateContract() {
                             throw new Error(
                                 language === 'vi'
                                     ? `Số CCCD ${cleanCccd} đã tồn tại trong doanh nghiệp với khách hàng "${foundByCccd.fullName || '---'}" (SĐT: ${foundByCccd.phone || '---'}). Không thể dùng trùng CCCD cho thông tin khách hàng khác!`
-                                    : `Citizen ID ${cleanCccd} already belongs to customer "${foundByCccd.fullName || '---'}" (${foundByCccd.phone || '---'}) in this enterprise. Duplicate Citizen ID is not allowed!`
+                                    : `Customer with this Citizen ID already exists (${foundByCccd.fullName || '---'}).`
                             );
                         }
                         resolvedCustomerId = foundByCccd.id;
