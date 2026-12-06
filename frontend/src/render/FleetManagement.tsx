@@ -1116,7 +1116,9 @@ export default function FleetManagement() {
                         {t('fleet.basicInfoTitle')}
                       </h4>
                     </div>
-                    <span className="text-[11px] text-slate-400 font-medium">Bắt buộc nhập biển số</span>
+                    <span className="text-[11px] text-slate-400 font-medium">
+                      {language === 'vi' ? 'Bắt buộc nhập biển số' : 'License plate is required'}
+                    </span>
                   </div>
 
                   {/* Grid thông tin xe */}
@@ -1132,7 +1134,7 @@ export default function FleetManagement() {
                         disabled={!!editingVehicle}
                         value={formData.plate}
                         onChange={e => setFormData({ ...formData, plate: e.target.value.toUpperCase() })}
-                        placeholder="VD: 43A-123.45"
+                        placeholder={language === 'vi' ? 'VD: 43A-123.45' : 'e.g., 43A-123.45'}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono font-bold uppercase outline-none focus:border-sky-500 focus:bg-white disabled:opacity-60 transition"
                       />
                     </div>
@@ -1484,7 +1486,7 @@ export default function FleetManagement() {
                                     className="mt-2 text-[11px] font-bold text-indigo-700 hover:text-indigo-900 flex items-center gap-1 cursor-pointer bg-white/80 hover:bg-white px-2 py-1 rounded border border-amber-200 transition"
                                   >
                                     <Camera className="w-3 h-3 text-indigo-600" />
-                                    <span>Ghi nhận mốc ảnh đầu tiên ngay</span>
+                                    <span>{language === 'vi' ? 'Ghi nhận mốc ảnh đầu tiên ngay' : 'Record first photo timestamp now'}</span>
                                   </button>
                                 )}
                               </div>
@@ -1647,7 +1649,9 @@ export default function FleetManagement() {
                 </div>
                 <div>
                   <h3 className="font-bold text-slate-900 text-base">{t('fleet.modalDetailsTitle')}</h3>
-                  <p className="text-[11px] text-slate-400">Hồ sơ phương tiện và phần cứng giám sát</p>
+                  <p className="text-[11px] text-slate-400">
+                    {language === 'vi' ? 'Hồ sơ phương tiện và phần cứng giám sát' : 'Vehicle profile & monitoring hardware'}
+                  </p>
                 </div>
               </div>
               <button
@@ -1694,7 +1698,9 @@ export default function FleetManagement() {
                 </div>
                 <div className="p-3 bg-white border border-slate-200/80 rounded-xl">
                   <span className="text-[10px] text-slate-400 block font-bold uppercase">{t('fleet.modalDriver')}</span>
-                  <span className="font-bold text-slate-800 truncate block">{viewingVehicle.driver || t('fleet.unassignedDriver')}</span>
+                  <span className="font-bold text-slate-800 truncate block">
+                    {!isUnassignedDriverLabel(viewingVehicle.driver) ? viewingVehicle.driver : t('fleet.unassignedDriver')}
+                  </span>
                 </div>
                 <div className="p-3 bg-white border border-slate-200/80 rounded-xl">
                   <span className="text-[10px] text-slate-400 block font-bold uppercase">{t('fleet.modalGps')}</span>
@@ -1732,10 +1738,17 @@ export default function FleetManagement() {
                       </div>
                       <div className="flex justify-between items-center pt-1 border-t border-sky-100 text-[10px] text-sky-700 font-medium">
                         <span>{language === 'vi' ? 'Trạng thái:' : 'Status:'}</span>
-                        <span className="inline-flex items-center gap-1 text-emerald-600 font-bold">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                          Đã kích hoạt IoT
-                        </span>
+                        {viewingVehicle.gpsSerial ? (
+                          <span className="inline-flex items-center gap-1 text-emerald-600 font-bold">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                            {language === 'vi' ? 'Đã kích hoạt / Đã liên kết' : 'Active / Bound'}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-slate-400 font-semibold">
+                            <span className="w-1.5 h-1.5 rounded-full bg-slate-300" />
+                            {language === 'vi' ? 'Chưa liên kết' : 'Unbound'}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1759,6 +1772,20 @@ export default function FleetManagement() {
                       <div className="flex justify-between">
                         <span className="text-slate-400">{language === 'vi' ? 'Ngày lắp đặt:' : 'Install Date:'}</span>
                         <strong className="text-slate-800">{viewingVehicle.cameraInstallDate || (language === 'vi' ? 'Chưa ghi nhận' : 'Not recorded')}</strong>
+                      </div>
+                      <div className="flex justify-between items-center pt-1 border-t border-indigo-100 text-[10px] text-indigo-700 font-medium">
+                        <span>{language === 'vi' ? 'Trạng thái:' : 'Status:'}</span>
+                        {viewingVehicle.cameraSerial ? (
+                          <span className="inline-flex items-center gap-1 text-emerald-600 font-bold">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                            {language === 'vi' ? 'Đã kích hoạt / Đã liên kết' : 'Active / Bound'}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-slate-400 font-semibold">
+                            <span className="w-1.5 h-1.5 rounded-full bg-slate-300" />
+                            {language === 'vi' ? 'Chưa liên kết' : 'Unbound'}
+                          </span>
+                        )}
                       </div>
                       <div className="flex justify-between pt-1 border-t border-indigo-100">
                         <span className="text-slate-400">{language === 'vi' ? 'Ảnh đầu khi active:' : 'First active photo:'}</span>

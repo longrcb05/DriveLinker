@@ -231,6 +231,71 @@ const VIETNAM_OVERVIEW_CENTER: [number, number] = [16.0471, 108.2068];
 const DEFAULT_DATA = MOCK_DATA_BY_TENANT['COMPANY_A'];
 const GPS_STALE_MS = 15 * 60 * 1000;
 
+const localizeOverviewDriver = (raw: string | undefined | null, language: 'vi' | 'en'): string => {
+  const val = String(raw || '').trim();
+  if (!val || val === 'Chưa xếp tài' || val === 'Chưa phân công' || val.toLowerCase() === 'unassigned') {
+    return language === 'vi' ? 'Chưa phân công' : 'Unassigned';
+  }
+  return val;
+};
+
+const localizeOverviewSafetyLabel = (
+  safetyStatus: string | undefined,
+  rawLabel: string | undefined,
+  language: 'vi' | 'en'
+): string => {
+  const val = String(rawLabel || '').trim();
+  if (language === 'vi') return val || 'Lái xe an toàn / Tỉnh táo';
+  const lower = val.toLowerCase();
+  if (lower.includes('bảo dưỡng')) return 'Scheduled Maintenance';
+  if (lower.includes('ngủ gật')) return 'Red Alert / Drowsiness Risk';
+  if (lower.includes('mệt mỏi tích lũy') || lower.includes('ngáp sâu')) return 'Orange Alert / Accumulated Fatigue';
+  if (lower.includes('mất tập trung')) return 'Yellow Alert / Mild Distraction';
+  if (lower.includes('chú ý lái xe')) return 'Yellow Alert / Drive Attentively';
+  if (lower.includes('sẵn sàng')) return 'Safe / Ready for Dispatch';
+  if (lower.includes('an toàn') || lower.includes('tỉnh táo')) return 'Safe Driving / Alert';
+  if (safetyStatus === 'RED') return 'Red Alert / Drowsiness Risk';
+  if (safetyStatus === 'ORANGE') return 'Orange Alert / Accumulated Fatigue';
+  if (safetyStatus === 'YELLOW') return 'Yellow Alert / Mild Distraction';
+  return val || 'Safe Driving / Alert';
+};
+
+const localizeOverviewAlertType = (rawType: string | undefined, language: 'vi' | 'en'): string => {
+  const val = String(rawType || '').trim();
+  if (language === 'vi') return val || 'Cảnh báo an toàn';
+  const lower = val.toLowerCase();
+  if (lower.includes('ngủ gật') || lower.includes('drows')) return 'Drowsiness Alert';
+  if (lower.includes('ngáp') || lower.includes('yawn')) return 'Yawning Alert';
+  if (lower.includes('mất tập trung') || lower.includes('distract')) return 'Distraction Alert';
+  if (lower.includes('chớp mắt') || lower.includes('blink')) return 'Slow Blink Alert';
+  if (lower.includes('cảnh báo an toàn')) return 'Safety Alert';
+  return val || 'Safety Alert';
+};
+
+const localizeOverviewAlertMessage = (rawMsg: string | undefined, language: 'vi' | 'en'): string => {
+  const val = String(rawMsg || '').trim();
+  if (language === 'vi') return val || 'Phát hiện dấu hiệu rủi ro an toàn từ camera AI';
+  const lower = val.toLowerCase();
+  if (lower.includes('phát hiện dấu hiệu rủi ro an toàn từ camera ai')) {
+    return 'Safety risk behavior detected by AI DMS camera';
+  }
+  if (lower.includes('tích lũy') && lower.includes('cảnh báo vàng')) {
+    return 'Orange Alert: Accumulated yellow warnings within 10 minutes';
+  }
+  if (lower.includes('ngủ gật')) return 'Dangerous drowsiness behavior detected';
+  if (lower.includes('ngáp')) return 'Continuous yawning / fatigue detected';
+  if (lower.includes('mất tập trung') || lower.includes('không thấy khuôn mặt')) {
+    return 'Driver distraction / face not visible';
+  }
+  return val || 'Safety risk behavior detected by AI DMS camera';
+};
+
+const localizeOverviewGrowth = (rawGrowth: string | undefined, language: 'vi' | 'en'): string => {
+  const val = String(rawGrowth || '').trim();
+  if (language === 'vi') return val;
+  return val.replace(/^Tăng\s*/i, 'Up ').replace(/^Giảm\s*/i, 'Down ');
+};
+
 const isValidGpsCoord = (lat?: number | null, lng?: number | null): boolean =>
   typeof lat === 'number' &&
   typeof lng === 'number' &&
@@ -1284,16 +1349,16 @@ export default function Overview() {
                                   : 'bg-emerald-100 text-emerald-800'
                               }`}>
                               {vehicle.safetyStatus === 'RED'
-                                ? (language === 'vi' ? 'Cảnh báo đỏ' : 'RED')
+                                ? (language === 'vi' ? 'Cảnh báo đỏ' : 'Red Alert')
                                 : vehicle.safetyStatus === 'ORANGE'
-                                  ? (language === 'vi' ? 'Cảnh báo cam' : 'ORANGE')
+                                  ? (language === 'vi' ? 'Cảnh báo cam' : 'Orange Alert')
                                   : vehicle.safetyStatus === 'YELLOW'
-                                    ? (language === 'vi' ? 'Cảnh báo vàng' : 'YELLOW')
-                                    : (language === 'vi' ? 'An toàn' : 'SAFE')}
+                                    ? (language === 'vi' ? 'Cảnh báo vàng' : 'Yellow Alert')
+                                    : (language === 'vi' ? 'An toàn' : 'Safe')}
                             </span>
                           </div>
                           <div className="space-y-1.5 text-xs text-slate-600">
-                            <p>👤 {t('overview.driverLabel')}: <strong className="text-slate-800">{vehicle.driver}</strong></p>
+                            <p>👤 {t('overview.driverLabel')}: <strong className="text-slate-800">{localizeOverviewDriver(vehicle.driver, language)}</strong></p>
                             <p>
                               🚗 {language === 'vi' ? 'Trạng thái xe' : 'Vehicle'}:{' '}
                               <strong className="text-slate-800">{vehicleStatusText}</strong>
@@ -1310,7 +1375,7 @@ export default function Overview() {
                                       ? 'text-amber-600'
                                       : 'text-emerald-600'
                               }>
-                                {vehicle.safetyLabel}
+                                {localizeOverviewSafetyLabel(vehicle.safetyStatus, vehicle.safetyLabel, language)}
                               </strong>
                             </p>
                             <p className="text-[11px] text-slate-700 leading-snug">
@@ -1446,7 +1511,7 @@ export default function Overview() {
                         : 'bg-rose-50 text-rose-700 border border-rose-200/80'
                         }`}>
                         <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
-                        {revenueData.growthPercent || revenueData.growth}
+                        {localizeOverviewGrowth(revenueData.growthPercent || revenueData.growth, language)}
                       </span>
                       <span className="text-[9px] text-slate-400 mt-0.5 font-medium">
                         {t('overview.vsPrevious')}
@@ -1650,14 +1715,14 @@ export default function Overview() {
                   <div key={`alert-${a.id}-${idx}`} className="p-4 border border-rose-100 bg-white rounded-xl shadow-xs hover:border-rose-300 hover:shadow-sm transition-all">
                     <div className="flex justify-between items-start mb-2">
                       <span className="font-bold text-rose-600 text-sm flex items-center gap-1.5">
-                        <AlertTriangle className="w-3.5 h-3.5" /> {a.type}
+                        <AlertTriangle className="w-3.5 h-3.5" /> {localizeOverviewAlertType(a.type, language)}
                       </span>
                       <span className="text-[11px] font-mono text-slate-400 flex items-center gap-1">
-                        <Clock className="w-3 h-3" /> {a.time}
+                        <Clock className="w-3 h-3" /> {language === 'en' && a.time === 'Vừa xong' ? 'Just now' : a.time}
                       </span>
                     </div>
                     <p className="text-xs text-slate-800 mb-1">{t('overview.vehicleLabel')} <span className="font-bold font-mono">{a.vehicle}</span></p>
-                    <p className="text-xs text-slate-500 mb-3 bg-slate-50 p-2 rounded border border-slate-100">{a.message}</p>
+                    <p className="text-xs text-slate-500 mb-3 bg-slate-50 p-2 rounded border border-slate-100">{localizeOverviewAlertMessage(a.message, language)}</p>
                     <button onClick={() => navigate(`/tracking?plate=${encodeURIComponent(a.vehicle)}`)} className="text-xs font-bold bg-rose-50 text-rose-600 hover:bg-rose-500 hover:text-white border border-rose-200 py-1.5 rounded-lg transition-colors w-full cursor-pointer flex items-center justify-center gap-1">
                       <span>{t('overview.verifyNowBtn')}</span>
                       <ArrowUpRight className="w-3.5 h-3.5" />
@@ -1709,8 +1774,8 @@ export default function Overview() {
                       </div>
                     </div>
                     <div className="space-y-1 text-xs text-slate-500">
-                      <p className="font-medium text-slate-700">{v.type}</p>
-                      <p>{t('overview.driverLabel')} <span className="text-slate-800 font-semibold">{v.driver}</span></p>
+                      <p className="font-medium text-slate-700">{language === 'en' && v.type === 'Xe giám sát AI' ? 'AI Monitored Vehicle' : v.type}</p>
+                      <p>{t('overview.driverLabel')} <span className="text-slate-800 font-semibold">{localizeOverviewDriver(v.driver, language)}</span></p>
                       <p className="text-[11px] text-slate-500 truncate">
                         📍 {hasCoords
                           ? (addr || `${(v.lat as number).toFixed(5)}, ${(v.lng as number).toFixed(5)}`)

@@ -769,7 +769,11 @@ export default function LiveTracking() {
 
   const formatEmergencyViolationLabel = (rawText?: string) => {
     const raw = (rawText || '').trim();
-    if (!raw) return 'Phát hiện dấu hiệu nguy hiểm cần kiểm tra ngay';
+    if (!raw) {
+      return language === 'vi'
+        ? 'Phát hiện dấu hiệu nguy hiểm cần kiểm tra ngay'
+        : 'Dangerous driving behavior detected — check immediately';
+    }
 
     const durMatch = raw.match(/\(([^)]*\d+[^)]*s[^)]*)\)/i);
     const durSuffix = durMatch ? ` (${durMatch[1].trim()})` : '';
@@ -780,39 +784,69 @@ export default function LiveTracking() {
       .toUpperCase();
 
     if (upper.includes('GUC DAU') && (upper.includes('NHAM MAT') || upper.includes('NGU'))) {
-      return `Gục đầu nhắm mắt nguy hiểm${durSuffix}`;
+      return language === 'vi'
+        ? `Gục đầu nhắm mắt nguy hiểm${durSuffix}`
+        : `Dangerous Head Drop & Eye Closure${durSuffix}`;
     }
     if (upper.includes('NGU GAT') || upper.includes('MICROSLEEP') || upper === 'DROWSINESS' || upper === 'DROWSY') {
-      return `Phát hiện ngủ gật nguy hiểm${durSuffix}`;
+      return language === 'vi'
+        ? `Phát hiện ngủ gật nguy hiểm${durSuffix}`
+        : `Dangerous Drowsiness Detected${durSuffix}`;
     }
-    if (upper.includes('GUC DAU') || upper.includes('HEAD_DROP') || upper.includes('HEAD DROP')) {
-      return `Phát hiện gục đầu nguy hiểm${durSuffix}`;
+    if (upper.includes('GUC DAU') || upper.includes('CUI DAU') || upper.includes('HEAD_DROP') || upper.includes('HEAD DROP')) {
+      return language === 'vi'
+        ? `Phát hiện gục đầu nguy hiểm${durSuffix}`
+        : `Dangerous Head Drop Detected${durSuffix}`;
     }
-    if (upper.includes('CANH BAO CAM') || upper.includes('5 LAN VANG')) {
-      return 'Cảnh báo cam: Tích lũy 5 lần cảnh báo vàng trong 10 phút';
+    if (upper.includes('CANH BAO CAM') || upper.includes('5 LAN VANG') || upper.includes('TICH LUY')) {
+      return language === 'vi'
+        ? 'Cảnh báo cam: Tích lũy 5 lần cảnh báo vàng trong 10 phút'
+        : 'Orange Alert: 5 Yellow Warnings accumulated within 10 minutes';
     }
     if (upper.includes('NGAP SAU')) {
-      return `Phát hiện ngáp sâu kéo dài${durSuffix}`;
+      return language === 'vi'
+        ? `Phát hiện ngáp sâu kéo dài${durSuffix}`
+        : `Prolonged Deep Yawning Detected${durSuffix}`;
     }
     if (upper.includes('NGAP NHE') || upper.includes('NGAP') || upper.includes('YAWN')) {
-      return `Phát hiện ngáp liên tục${durSuffix}`;
+      return language === 'vi'
+        ? `Phát hiện ngáp liên tục${durSuffix}`
+        : `Continuous Yawning Detected${durSuffix}`;
     }
     if (upper.includes('CHOP MAT CHAM') || upper.includes('SLOW_BLINK')) {
-      return `Phát hiện chớp mắt chậm${durSuffix}`;
+      return language === 'vi'
+        ? `Phát hiện chớp mắt chậm${durSuffix}`
+        : `Slow Blink Detected${durSuffix}`;
     }
-    if (upper.includes('KHONG THAY KHUON MAT') || upper.includes('NO_FACE') || upper.includes('MAT MAT')) {
-      return `Không phát hiện khuôn mặt tài xế${durSuffix}`;
+    if (upper.includes('KHONG THAY KHUON MAT') || upper.includes('KHONG PHAT HIEN KHUON MAT') || upper.includes('NO_FACE') || upper.includes('MAT MAT')) {
+      return language === 'vi'
+        ? `Không phát hiện khuôn mặt tài xế${durSuffix}`
+        : `Driver Face Not Detected${durSuffix}`;
     }
     if (upper.includes('NHAM MAT')) {
-      return `Phát hiện nhắm mắt kéo dài${durSuffix}`;
+      return language === 'vi'
+        ? `Phát hiện nhắm mắt kéo dài${durSuffix}`
+        : `Prolonged Eye Closure Detected${durSuffix}`;
+    }
+    if (upper.includes('MAT TAP TRUNG') || upper.includes('DISTRACT')) {
+      return language === 'vi'
+        ? `Phát hiện mất tập trung${durSuffix}`
+        : `Driver Distraction Detected${durSuffix}`;
     }
     return raw;
   };
 
   const formatEvidenceTypeName = (typeName: string) => {
     if (!typeName) return '';
+    if (typeName.includes('Chưa có cảnh báo')) {
+      return language === 'vi' ? typeName : 'No alerts yet';
+    }
     if (typeName.includes('Lái xe an toàn') || typeName.includes('Tỉnh táo') || typeName.includes('Bình thường')) {
       return t('tracking.statusSafeNormal');
+    }
+    if (language === 'en') {
+      const translated = formatEmergencyViolationLabel(typeName);
+      if (translated !== typeName) return translated;
     }
     if (typeName.includes('Ngủ gật')) {
       return t('tracking.statusDrowsy');
@@ -823,6 +857,9 @@ export default function LiveTracking() {
     if (typeName.includes('Mất tập trung') || typeName.includes('Cúi đầu')) {
       return t('tracking.statusDistracted');
     }
+    if (language === 'en' && typeName.includes('Cảnh báo an toàn')) {
+      return 'Safety Alert';
+    }
     return typeName;
   };
 
@@ -830,6 +867,19 @@ export default function LiveTracking() {
     if (!action) return '';
     if (action.includes('an toàn') && action.includes('Không có vi phạm')) {
       return t('tracking.actionSafe');
+    }
+    if (language === 'en') {
+      if (action === 'Đang theo dõi') return 'Monitoring';
+      if (action === 'Chờ xử lý') return 'Pending Review';
+      if (action.includes('còi báo động khẩn cấp') || action.includes('còi khẩn cấp')) {
+        return 'AI triggered emergency cabin alarm & notified dispatch';
+      }
+      if (action.includes('giọng nói nhắc nhở') || action.includes('loa cabin') || action.includes('nghỉ ngơi')) {
+        return 'AI played cabin voice alert reminding driver to stay focused';
+      }
+      if (action.includes('đèn vàng') || action.includes('nhắc nhở nhẹ') || action.includes('cảnh báo vàng')) {
+        return 'Displayed yellow warning indicator on cabin dashboard';
+      }
     }
     return action;
   };
@@ -1731,7 +1781,7 @@ export default function LiveTracking() {
       otherRedCount: Math.max(0, redVehicles.length - 1),
       isSelected: isTargetActive,
     };
-  }, [vehicles, activeVehicle, previewEvidence, currentEvidence, aiServiceStatus, dismissedEmergencyKey]);
+  }, [vehicles, activeVehicle, previewEvidence, currentEvidence, aiServiceStatus, dismissedEmergencyKey, language]);
 
   // Tiêu đề hành vi vi phạm: Đồng bộ 100% với bức ảnh chụp vi phạm đang hiển thị
   const behaviorTitle = useMemo(() => {
@@ -1742,10 +1792,10 @@ export default function LiveTracking() {
       return formatEvidenceTypeName(currentEvidence.typeName);
     }
     if (aiServiceStatus?.latestAlert?.reason) {
-      return aiServiceStatus.latestAlert.reason;
+      return formatEmergencyViolationLabel(aiServiceStatus.latestAlert.reason);
     }
-    return 'Lái xe an toàn / Tỉnh táo';
-  }, [previewEvidence?.typeName, currentEvidence?.typeName, aiServiceStatus?.latestAlert?.reason]);
+    return t('tracking.statusSafeNormal');
+  }, [previewEvidence?.typeName, currentEvidence?.typeName, aiServiceStatus?.latestAlert?.reason, language, t]);
 
   // Trích xuất và suy luận đồng bộ các thông số tương ứng 100% với bức ảnh chụp vi phạm đang hiển thị
   const displayedMetrics = useMemo(() => {
@@ -2097,7 +2147,11 @@ export default function LiveTracking() {
               type="button"
               onClick={handleToggleCamera}
               disabled={isTogglingCamera}
-              title={aiServiceStatus?.online ? 'Tắt Camera đang chạy' : 'Bật Camera giám sát'}
+              title={
+                aiServiceStatus?.online
+                  ? (language === 'vi' ? 'Tắt Camera đang chạy' : 'Stop Running Camera')
+                  : (language === 'vi' ? 'Bật Camera giám sát' : 'Start Monitoring Camera')
+              }
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
                 aiServiceStatus?.online
                   ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
@@ -2112,11 +2166,11 @@ export default function LiveTracking() {
               <span>
                 {isTogglingCamera
                   ? aiServiceStatus?.online
-                    ? 'Đang tắt...'
-                    : 'Đang bật...'
+                    ? (language === 'vi' ? 'Đang tắt...' : 'Stopping...')
+                    : (language === 'vi' ? 'Đang bật...' : 'Starting...')
                   : aiServiceStatus?.online
-                    ? 'Tắt Camera'
-                    : 'Bật Camera'}
+                    ? (language === 'vi' ? 'Tắt Camera' : 'Stop Camera')
+                    : (language === 'vi' ? 'Bật Camera' : 'Start Camera')}
               </span>
             </button>
           )}
@@ -2140,7 +2194,9 @@ export default function LiveTracking() {
             )}
             <span className="truncate">
               {offlineSyncState.counts.totalItems > 0
-                ? `Đang chờ đồng bộ ngoại tuyến: ${offlineSyncState.counts.alertCount} cảnh báo • ${offlineSyncState.counts.evidenceCount} ảnh vi phạm`
+                ? (language === 'vi'
+                  ? `Đang chờ đồng bộ ngoại tuyến: ${offlineSyncState.counts.alertCount} cảnh báo • ${offlineSyncState.counts.evidenceCount} ảnh vi phạm`
+                  : `Pending offline sync: ${offlineSyncState.counts.alertCount} alerts • ${offlineSyncState.counts.evidenceCount} evidence photos`)
                 : offlineSyncState.lastSyncNotice}
             </span>
           </div>
@@ -2154,7 +2210,11 @@ export default function LiveTracking() {
               <RefreshCw
                 className={`w-3.5 h-3.5 ${offlineSyncState.isSyncing ? 'animate-spin' : ''}`}
               />
-              <span>{offlineSyncState.isSyncing ? 'Đang đồng bộ...' : 'Đồng bộ ngay'}</span>
+              <span>
+                {offlineSyncState.isSyncing
+                  ? (language === 'vi' ? 'Đang đồng bộ...' : 'Syncing...')
+                  : (language === 'vi' ? 'Đồng bộ ngay' : 'Sync Now')}
+              </span>
             </button>
           )}
         </div>
@@ -2169,12 +2229,14 @@ export default function LiveTracking() {
               <span className="truncate">{cabinAlarmAlert}</span>
             ) : liveEmergencyBanner ? (
               <span className="truncate">
-                Cảnh báo khẩn cấp xe <strong>{liveEmergencyBanner.plate}</strong>
+                {language === 'vi' ? 'Cảnh báo khẩn cấp xe ' : 'Emergency Alert — Vehicle '}<strong>{liveEmergencyBanner.plate}</strong>
                 {liveEmergencyBanner.driverName ? ` (${liveEmergencyBanner.driverName})` : ''}:{' '}
                 {liveEmergencyBanner.reasonText}
                 {liveEmergencyBanner.timeLabel ? ` · ${liveEmergencyBanner.timeLabel}` : ''}
                 {liveEmergencyBanner.otherRedCount > 0
-                  ? ` (+${liveEmergencyBanner.otherRedCount} xe khác)`
+                  ? (language === 'vi'
+                    ? ` (+${liveEmergencyBanner.otherRedCount} xe khác)`
+                    : ` (+${liveEmergencyBanner.otherRedCount} more)`)
                   : ''}
               </span>
             ) : null}
@@ -2189,7 +2251,7 @@ export default function LiveTracking() {
                 }}
                 className="px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 text-white text-[11px] font-semibold cursor-pointer transition-colors"
               >
-                Xem xe
+                {language === 'vi' ? 'Xem xe' : 'View Vehicle'}
               </button>
             )}
             <button
@@ -2202,7 +2264,7 @@ export default function LiveTracking() {
                 }
               }}
               className="p-1 hover:bg-rose-700 rounded-md cursor-pointer"
-              aria-label="Đóng thông báo"
+              aria-label={language === 'vi' ? 'Đóng thông báo' : 'Dismiss notification'}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -2406,9 +2468,13 @@ export default function LiveTracking() {
           {!activeVehicle ? (
             <div className="flex-1 bg-white rounded-2xl border border-slate-200/90 shadow-xs flex flex-col items-center justify-center p-8 text-center text-slate-500">
               <Truck className="w-12 h-12 text-slate-300 mb-3" />
-              <p className="text-sm font-bold text-slate-700">Chưa có phương tiện đang giám sát</p>
+              <p className="text-sm font-bold text-slate-700">
+                {language === 'vi' ? 'Chưa có phương tiện đang giám sát' : 'No vehicles currently monitored'}
+              </p>
               <p className="text-xs text-slate-400 mt-1 max-w-sm">
-                Doanh nghiệp này hiện chưa có xe hoặc thiết bị Edge AI nào kết nối. Hãy thêm xe trong Quản lý đội xe hoặc gắn thiết bị để theo dõi trực tuyến.
+                {language === 'vi'
+                  ? 'Doanh nghiệp này hiện chưa có xe hoặc thiết bị Edge AI nào kết nối. Hãy thêm xe trong Quản lý đội xe hoặc gắn thiết bị để theo dõi trực tuyến.'
+                  : 'This enterprise currently has no vehicles or Edge AI devices connected. Add a vehicle in Fleet Management or bind a device to monitor live.'}
               </p>
             </div>
           ) : (
@@ -2421,8 +2487,14 @@ export default function LiveTracking() {
               </span>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <h3 className="text-sm font-bold text-slate-900 truncate">{activeVehicle.driver}</h3>
-                  <span className="text-xs text-slate-400 truncate">· {activeVehicle.model}</span>
+                  <h3 className="text-sm font-bold text-slate-900 truncate">
+                    {!activeVehicle.driver || activeVehicle.driver === 'Chưa xếp tài' || activeVehicle.driver === 'Chưa phân công'
+                      ? (language === 'vi' ? 'Chưa phân công' : 'Unassigned')
+                      : activeVehicle.driver}
+                  </h3>
+                  <span className="text-xs text-slate-400 truncate">
+                    · {language === 'en' && activeVehicle.model === 'Xe giám sát AI' ? 'AI Monitored Vehicle' : activeVehicle.model}
+                  </span>
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
                   <span className="inline-flex items-center gap-1 font-mono">
@@ -2443,8 +2515,10 @@ export default function LiveTracking() {
                       resolvedAddr ||
                       (!isGenericOrRawCoords ? rawLoc : '') ||
                       (hasCoords && activeHeaderCoords
-                        ? `Đang xác định địa chỉ (${activeHeaderCoords.lat.toFixed(4)}, ${activeHeaderCoords.lng.toFixed(4)})`
-                        : 'Chưa xác định vị trí');
+                        ? (language === 'vi'
+                          ? `Đang xác định địa chỉ (${activeHeaderCoords.lat.toFixed(4)}, ${activeHeaderCoords.lng.toFixed(4)})`
+                          : `Resolving address (${activeHeaderCoords.lat.toFixed(4)}, ${activeHeaderCoords.lng.toFixed(4)})`)
+                        : (language === 'vi' ? 'Chưa xác định vị trí' : 'Location unavailable'));
                     return (
                       <span
                         className="inline-flex items-center gap-1 truncate max-w-[380px]"
@@ -2504,7 +2578,7 @@ export default function LiveTracking() {
                   </h4>
                   {isNewAlertFlash && (
                     <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-600 text-white">
-                      • Mới cập nhật
+                      {language === 'vi' ? '• Mới cập nhật' : '• Just updated'}
                     </span>
                   )}
                 </div>
@@ -2516,7 +2590,7 @@ export default function LiveTracking() {
                       onClick={() => setPreviewEvidence(null)}
                       className="px-2.5 py-1 bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-700 rounded-lg font-semibold text-[11px] transition cursor-pointer"
                     >
-                      ← Xem ảnh mới nhất
+                      {language === 'vi' ? '← Xem ảnh mới nhất' : '← View latest photo'}
                     </button>
                   )}
                   <span className="font-mono text-[11px] text-slate-600 bg-slate-100 px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5 tabular-nums">
@@ -2652,7 +2726,7 @@ export default function LiveTracking() {
                           {earValue < 0.25
                             ? t('tracking.earDanger')
                             : earValue <= 0.30
-                              ? 'Lờ đờ / Chớp mắt chậm'
+                              ? (language === 'vi' ? 'Lờ đờ / Chớp mắt chậm' : 'Fatigued / Slow Blink')
                               : t('tracking.earNormal')}
                         </span>
                       </div>
@@ -2703,13 +2777,21 @@ export default function LiveTracking() {
                       <BellRing className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
                       <p className="text-[11px] text-slate-600 leading-relaxed">
                         {currentAlertLevel === 'RED'
-                          ? 'AI kích hoạt còi báo động khẩn cấp Cabin · Đánh thức tài xế tức thì'
+                          ? (language === 'vi'
+                            ? 'AI kích hoạt còi báo động khẩn cấp Cabin · Đánh thức tài xế tức thì'
+                            : 'AI triggered emergency cabin siren · Immediate driver wake-up')
                           : currentAlertLevel === 'ORANGE'
-                            ? 'AI phát giọng nói nhắc nhở qua loa Cabin · Cảnh báo tập trung lái xe'
+                            ? (language === 'vi'
+                              ? 'AI phát giọng nói nhắc nhở qua loa Cabin · Cảnh báo tập trung lái xe'
+                              : 'AI played cabin speaker voice reminder · Stay focused warning')
                             : currentAlertLevel === 'YELLOW'
-                              ? 'AI hiển thị cảnh báo đèn vàng trên màn hình taplo Cabin'
+                              ? (language === 'vi'
+                                ? 'AI hiển thị cảnh báo đèn vàng trên màn hình taplo Cabin'
+                                : 'AI displayed yellow caution indicator on cabin dashboard')
                               : currentAlertLevel === 'UNKNOWN'
-                                ? 'AI phát cảnh báo giọng nói: Camera không thấy khuôn mặt tài xế'
+                                ? (language === 'vi'
+                                  ? 'AI phát cảnh báo giọng nói: Camera không thấy khuôn mặt tài xế'
+                                  : 'AI voice alert: Driver face not visible to camera')
                                 : (formatActionTaken(currentEvidence?.actionTaken || '') || t('tracking.actionSafe'))}
                       </p>
                     </div>
@@ -2898,7 +2980,13 @@ export default function LiveTracking() {
                                     : 'bg-amber-500/90 text-white'
                             }`}
                           >
-                            {isUnknown ? 'Unknown' : isRed ? 'Đỏ' : isOrange ? 'Cam' : 'Vàng'}
+                            {isUnknown
+                              ? 'Unknown'
+                              : isRed
+                                ? (language === 'vi' ? 'Đỏ' : 'Red')
+                                : isOrange
+                                  ? (language === 'vi' ? 'Cam' : 'Orange')
+                                  : (language === 'vi' ? 'Vàng' : 'Yellow')}
                           </span>
 
                           {/* Nút phóng to khi hover */}

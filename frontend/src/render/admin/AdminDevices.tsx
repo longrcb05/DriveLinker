@@ -291,6 +291,81 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
         }
         save(devices.map(d => d.id === device.id ? { ...d, status: next, history: [{ time: new Date().toISOString(), detail }, ...(d.history || [])] } : d), 'Đã cập nhật trạng thái.', `${device.serial}: ${detail}`);
     };
+// Đồng bộ thông tin thiết bị GPS / Camera AI đã liên kết sang hồ sơ phương tiện (sys_vehicles)
+    const syncDeviceToVehicleProfile = (
+        prevDevice: Device,
+        nextTenantId: string,
+        nextVehiclePlate: string
+    ) => {
+        try {
+            const rawVehicles = localStorage.getItem('sys_vehicles');
+            if (!rawVehicles) return;
+            const parsed = JSON.parse(rawVehicles);
+            if (!Array.isArray(parsed)) return;
+
+            const normalizePlate = (p: string) => p.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+            const prevPlateNorm = normalizePlate(prevDevice.vehicle || '');
+            const nextPlateNorm = normalizePlate(nextVehiclePlate || '');
+            const isGps = prevDevice.type === 'DL GPS';
+            const today = new Date().toISOString().slice(0, 10);
+            let changed = false;
+
+            const updated = (parsed as Array<Record<string, unknown>>).map((v) => {
+                const vPlateNorm = normalizePlate(String(v.plate || v.id || ''));
+                const vTenant = String(v.tenantId || '');
+
+                // Nếu thiết bị trước đây gắn ở xe khác và nay bị tháo/chuyển sang xe mới -> xóa slot cũ
+                if (
+                    prevPlateNorm &&
+                    vPlateNorm === prevPlateNorm &&
+                    (!prevDevice.tenantId || vTenant === prevDevice.tenantId) &&
+                    (nextPlateNorm !== prevPlateNorm || nextTenantId !== prevDevice.tenantId)
+                ) {
+                    if (isGps && String(v.gpsSerial || '').toUpperCase() === prevDevice.serial.toUpperCase()) {
+                        changed = true;
+                        return { ...v, gpsSerial: '', gpsImei: '', gpsInstallDate: '', updatedAt: Date.now() };
+                    }
+                    if (!isGps && String(v.cameraSerial || '').toUpperCase() === prevDevice.serial.toUpperCase()) {
+                        changed = true;
+                        return { ...v, cameraSerial: '', cameraImei: '', cameraInstallDate: '', updatedAt: Date.now() };
+                    }
+                }
+
+                // Gắn thiết bị mới vào đúng xe của doanh nghiệp (hỗ trợ đồng thời 1 GPS + 1 Camera AI)
+                if (nextTenantId && nextPlateNorm && vPlateNorm === nextPlateNorm && vTenant === nextTenantId) {
+                    changed = true;
+                    if (isGps) {
+                        return {
+                            ...v,
+                            gpsSerial: prevDevice.serial,
+                            gpsImei: prevDevice.imei,
+                            gpsInstallDate: prevDevice.received || today,
+                            gpsOnline: true,
+                            updatedAt: Date.now(),
+                        };
+                    }
+                    return {
+                        ...v,
+                        cameraSerial: prevDevice.serial,
+                        cameraImei: prevDevice.imei,
+                        cameraInstallDate: prevDevice.received || today,
+                        cameraOnline: true,
+                        updatedAt: Date.now(),
+                    };
+                }
+
+                return v;
+            });
+
+            if (changed) {
+                localStorage.setItem('sys_vehicles', JSON.stringify(updated));
+                window.dispatchEvent(new Event('drivelinker_fleet_sync'));
+            }
+        } catch {
+            // ignore
+        }
+    };
+
 // Liên kết hoặc tháo liên kết thiết bị với doanh nghiệp và phương tiện.
     const updateLink = async (event: FormEvent) => {
         event.preventDefault();
@@ -300,8 +375,27 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
         if (vehicle && !linkTenant) { setError('Vui lòng chọn doanh nghiệp trước khi nhập phương tiện.'); return; }
         const matchedTenant = tenants.find(t => t.id === linkTenant);
         if (linkTenant && !matchedTenant) { setError('Doanh nghiệp không còn tồn tại.'); return; }
+
+        // IO_04: Cho phép mỗi xe gắn đồng thời 01 Camera AI và 01 thiết bị GPS, chỉ chặn trùng cùng loại thiết bị
+        if (linkTenant && vehicle) {
+            const normalizePlate = (p: string) => p.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+            const targetNormPlate = normalizePlate(vehicle);
+            const sameTypeConflict = devices.find(
+                (other) =>
+                    other.id !== device.id &&
+                    other.type === device.type &&
+                    other.tenantId === linkTenant &&
+                    normalizePlate(other.vehicle || '') === targetNormPlate
+            );
+            if (sameTypeConflict) {
+                const label = device.type === 'DL GPS' ? 'thiết bị GPS' : 'Camera AI';
+                setError(`Xe ${vehicle} đã được liên kết ${label} (${sameTypeConflict.serial}). Vui lòng tháo thiết bị cùng loại trước khi gắn mới.`);
+                return;
+            }
+        }
+
         const detail = linkTenant ? `Liên kết với ${tenantName(linkTenant)}${vehicle ? ` · xe ${vehicle}` : ''}` : 'Đã tháo liên kết doanh nghiệp và phương tiện';
-        let nextStatus: Status = device.status;
+        const nextStatus: Status = !linkTenant ? 'Tồn kho' : vehicle ? 'Đang sử dụng' : 'Đang lắp đặt';
 
         if (hasRealCoreToken() && /^\d+$/.test(String(device.id))) {
             try {
@@ -322,7 +416,6 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
                     licensePlate: linkTenant && vehicle ? vehicle : null,
                     note: detail,
                 });
-                nextStatus = !linkTenant ? 'Tồn kho' : vehicle ? 'Đang sử dụng' : 'Đang lắp đặt';
             } catch (apiErr: unknown) {
                 setError(getErrorMessage(apiErr, 'Không thể đồng bộ liên kết thiết bị lên máy chủ.'));
                 return;
@@ -330,6 +423,7 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
         }
 
         if (save(devices.map(d => d.id === device.id ? { ...d, status: nextStatus, tenantId: linkTenant, vehicle, history: [{ time: new Date().toISOString(), detail }, ...(d.history || [])] } : d), 'Đã cập nhật liên kết.', `${device.serial}: ${detail}`)) {
+            syncDeviceToVehicleProfile(device, linkTenant, vehicle);
             setLinkTarget(null);
         }
     };
