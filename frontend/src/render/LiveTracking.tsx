@@ -2152,8 +2152,16 @@ export default function LiveTracking() {
             <span className="truncate">
               {offlineSyncState.counts.totalItems > 0
                 ? (language === 'vi'
-                  ? `Đã lưu cục bộ: ${offlineSyncState.counts.alertCount} cảnh báo • ${offlineSyncState.counts.evidenceCount} ảnh vi phạm`
-                  : `Saved locally: ${offlineSyncState.counts.alertCount} alerts • ${offlineSyncState.counts.evidenceCount} evidence photos`)
+                  ? `Đã lưu cục bộ: ${offlineSyncState.counts.alertCount} cảnh báo • ${offlineSyncState.counts.evidenceCount} ảnh vi phạm${
+                      offlineSyncState.counts.gpsCount > 0
+                        ? ` • ${offlineSyncState.counts.gpsCount} điểm GPS`
+                        : ''
+                    }`
+                  : `Saved locally: ${offlineSyncState.counts.alertCount} alerts • ${offlineSyncState.counts.evidenceCount} evidence photos${
+                      offlineSyncState.counts.gpsCount > 0
+                        ? ` • ${offlineSyncState.counts.gpsCount} GPS points`
+                        : ''
+                    }`)
                 : offlineSyncState.lastSyncNotice}
             </span>
           </div>

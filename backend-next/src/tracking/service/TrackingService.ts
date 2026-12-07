@@ -260,23 +260,34 @@ export class TrackingService {
     const nextMovement =
       payload.movementStatus || (resolvedSpeed >= 3 ? 'MOVING' : vehicle.movementStatus || 'MOVING');
 
-    await prisma.vehicle.update({
-      where: { id: vehicle.id },
-      data: {
-        lastLatitude: lat,
-        lastLongitude: lng,
-        lastSpeed: resolvedSpeed,
-        lastSeenAt: validRecordedAt,
-        movementStatus: nextMovement,
-      },
-    });
+    // Chỉ cập nhật vị trí hiện tại của xe nếu điểm GPS mới hơn hoặc bằng mốc gần nhất,
+    // tránh điểm GPS ngoại tuyến cũ (đồng bộ bù sau) ghi đè ngược vị trí trực tiếp mới hơn.
+    const isNewerOrEqual =
+      !vehicle.lastSeenAt || validRecordedAt.getTime() >= vehicle.lastSeenAt.getTime();
 
-    // Ghi bổ sung vào bảng gpslogs nếu khởi tạo được phiên giám sát (không chặn cập nhật vị trí xe nếu doanh nghiệp chưa có hợp đồng nào)
+    if (isNewerOrEqual) {
+      await prisma.vehicle.update({
+        where: { id: vehicle.id },
+        data: {
+          lastLatitude: lat,
+          lastLongitude: lng,
+          lastSpeed: resolvedSpeed,
+          lastSeenAt: validRecordedAt,
+          movementStatus: nextMovement,
+        },
+      });
+    }
+
+    // Ghi bổ sung vào bảng gpslogs theo đúng mốc thời gian recordedAt gốc (giữ đủ tuyến đường ngoại tuyến
+    // cho tính năng Xem lại lộ trình) với eventId chống trùng lặp khi retry đồng bộ.
     try {
       const session = await resolveOrCreateMonitoringSession(vehicle.id, organizationId, 'GPS');
-      await prisma.gpsLog.create({
-        data: {
-          eventId: `CGPS-${vehicle.id}-${Date.now().toString(36)}`,
+      const gpsEventId = `CGPS-${vehicle.id}-${validRecordedAt.getTime().toString(36)}`;
+      await prisma.gpsLog.upsert({
+        where: { eventId: gpsEventId },
+        update: {},
+        create: {
+          eventId: gpsEventId,
           vehicleId: vehicle.id,
           monitoringSessionId: session.id,
           latitude: lat,
@@ -292,11 +303,13 @@ export class TrackingService {
     return {
       vehicleId: vehicle.id,
       plateNumber: vehicle.licensePlate,
-      latitude: lat,
-      longitude: lng,
-      speed: resolvedSpeed,
-      movementStatus: nextMovement,
-      lastSeenAt: validRecordedAt.toISOString(),
+      latitude: isNewerOrEqual ? lat : (vehicle.lastLatitude ?? lat),
+      longitude: isNewerOrEqual ? lng : (vehicle.lastLongitude ?? lng),
+      speed: isNewerOrEqual ? resolvedSpeed : (vehicle.lastSpeed ?? resolvedSpeed),
+      movementStatus: isNewerOrEqual ? nextMovement : (vehicle.movementStatus ?? nextMovement),
+      lastSeenAt: isNewerOrEqual
+        ? validRecordedAt.toISOString()
+        : (vehicle.lastSeenAt?.toISOString() ?? validRecordedAt.toISOString()),
       gpsStatus: 'VALID' as VehicleGpsStatus,
     };
   }
