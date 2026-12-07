@@ -362,6 +362,11 @@ export default function DriverCamera() {
   const lastVibrateAtRef = useRef<number>(0);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const lastFallbackBeepAtRef = useRef<number>(0);
+  const lastSignalBeepRef = useRef<{ kind: 'OFFLINE' | 'ONLINE' | null; at: number }>({
+    kind: null,
+    at: 0,
+  });
+  const prevNetworkOnlineRef = useRef<boolean>(getOfflineSyncSnapshot().isOnline);
 
   const silenceRemoteCabinAudio = () => {
     if (remoteAlarmTimerRef.current) {
@@ -530,6 +535,80 @@ export default function DriverCamera() {
       osc.stop(ctx.currentTime + (urgent ? 0.28 : 0.18));
     } catch {
       // Bỏ qua
+    }
+  };
+
+  /**
+   * Phát tiếng bíp còi áp điện (piezo buzzer) đặc trưng của thiết bị định vị hành trình TCTGPS (QCVN 31):
+   * - Sóng vuông qua bộ lọc bandpass ~2.95kHz tạo âm "Bíp" phần cứng sắc gọn, hoạt động 100% offline.
+   * - OFFLINE (Mất mạng tạm thời): 3 tiếng bíp ngắn cảnh báo mất tín hiệu (Bíp · Bíp · Bíp).
+   * - ONLINE (Có mạng trở lại): 2 tiếng bíp lên tông xác nhận có tín hiệu (Bíp · Bíiip).
+   */
+  const playTctGpsSignalBeep = (kind: 'OFFLINE' | 'ONLINE') => {
+    if (!soundEnabledRef.current) return;
+    const now = nowEpochMs();
+    if (
+      lastSignalBeepRef.current.kind === kind &&
+      now - lastSignalBeepRef.current.at < 1500
+    ) {
+      return;
+    }
+    lastSignalBeepRef.current = { kind, at: now };
+
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!audioCtxRef.current) {
+        audioCtxRef.current = new AudioCtx();
+      }
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') {
+        void ctx.resume();
+      }
+
+      const pattern: Array<{ freq: number; duration: number; gapAfter: number }> =
+        kind === 'OFFLINE'
+          ? [
+              { freq: 2950, duration: 0.105, gapAfter: 0.085 },
+              { freq: 2850, duration: 0.105, gapAfter: 0.085 },
+              { freq: 2700, duration: 0.12, gapAfter: 0 },
+            ]
+          : [
+              { freq: 2750, duration: 0.085, gapAfter: 0.075 },
+              { freq: 3150, duration: 0.21, gapAfter: 0 },
+            ];
+
+      let cursor = ctx.currentTime + 0.015;
+      for (const step of pattern) {
+        const osc = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(step.freq, cursor);
+
+        // Mô phỏng cộng hưởng loa piezo hộp đen TCTGPS (~2.95 kHz)
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(step.freq, cursor);
+        filter.Q.setValueAtTime(3.2, cursor);
+
+        gain.gain.setValueAtTime(0.0001, cursor);
+        gain.gain.linearRampToValueAtTime(0.24, cursor + 0.006);
+        gain.gain.setValueAtTime(0.24, cursor + Math.max(0.012, step.duration - 0.012));
+        gain.gain.exponentialRampToValueAtTime(0.0001, cursor + step.duration);
+
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+
+        osc.start(cursor);
+        osc.stop(cursor + step.duration + 0.008);
+        cursor += step.duration + step.gapAfter;
+      }
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn phát âm thanh trước khi người dùng tương tác
     }
   };
 
@@ -1697,6 +1776,11 @@ export default function DriverCamera() {
     });
 
     const unsubscribeSync = subscribeOfflineSyncState((syncState) => {
+      const prevOnline = prevNetworkOnlineRef.current;
+      prevNetworkOnlineRef.current = syncState.isOnline;
+      if (prevOnline !== syncState.isOnline) {
+        playTctGpsSignalBeep(syncState.isOnline ? 'ONLINE' : 'OFFLINE');
+      }
       setIsOnline(syncState.isOnline);
       setPendingOfflineCounts(syncState.counts);
       setIsSyncingOffline(syncState.isSyncing);
@@ -1709,6 +1793,8 @@ export default function DriverCamera() {
       }
     };
     const handleOnline = () => {
+      prevNetworkOnlineRef.current = true;
+      playTctGpsSignalBeep('ONLINE');
       void syncOfflineQueueGlobally();
       if (
         isRunningRef.current &&
@@ -1722,6 +1808,8 @@ export default function DriverCamera() {
       }
     };
     const handleOffline = () => {
+      prevNetworkOnlineRef.current = false;
+      playTctGpsSignalBeep('OFFLINE');
       clearReconnectTimer();
       clearFrameLoop();
       awaitingReplyRef.current = false;
@@ -1829,7 +1917,13 @@ export default function DriverCamera() {
 
             <button
               type="button"
-              onClick={() => setSoundEnabled((v) => !v)}
+              onClick={() => {
+                setSoundEnabled((v) => {
+                  const next = !v;
+                  if (next) unlockAudioOnUserGesture();
+                  return next;
+                });
+              }}
               className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${soundEnabled
                 ? 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
                 : 'border-slate-200 bg-slate-100 text-slate-400'
