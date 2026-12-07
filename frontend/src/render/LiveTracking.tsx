@@ -54,7 +54,7 @@ import {
   ZoomIn, Download, Truck, User,
   History, MapPin, Phone, BellRing,
   Flame, ShieldCheck, Siren, Power, Loader2,
-  CloudUpload, CheckCircle2, RefreshCw, Route
+  CloudUpload, CheckCircle2, RefreshCw, Route, UserX
 } from 'lucide-react';
 import VehicleRoutePlayback from '../components/VehicleRoutePlayback';
 
@@ -98,7 +98,7 @@ export interface LiveVehicle {
   driverPhone: string;
   vehicleStatus?: string;
   speed: number;
-  status: 'ALERT_RED' | 'ALERT_ORANGE' | 'WARNING_YELLOW' | 'NORMAL' | 'ALERT_DROWSY' | 'WARNING_YAWN' | 'ALERT_DISTRACTED';
+  status: 'ALERT_RED' | 'ALERT_ORANGE' | 'WARNING_YELLOW' | 'ALERT_UNKNOWN' | 'NORMAL' | 'ALERT_DROWSY' | 'WARNING_YAWN' | 'ALERT_DISTRACTED';
   statusLabel: string;
   lat: number;
   lng: number;
@@ -726,6 +726,7 @@ export default function LiveTracking() {
     if (status === 'ALERT_RED' || status === 'ALERT_DROWSY') return t('tracking.statusRedAlert');
     if (status === 'ALERT_ORANGE') return t('tracking.statusOrangeAlert');
     if (status === 'WARNING_YELLOW' || status === 'WARNING_YAWN' || status === 'ALERT_DISTRACTED') return t('tracking.statusYellowAlert');
+    if (status === 'ALERT_UNKNOWN') return language === 'vi' ? 'Không thấy mặt' : 'No Face';
     return fallback;
   };
 
@@ -919,7 +920,21 @@ export default function LiveTracking() {
   const [vehicles, setVehicles] = useState<LiveVehicle[]>(tenantFleet);
   const [selectedVehicleId, setSelectedVehicleId] = useState<string>(tenantFleet[0]?.id || '');
   const [searchTerm, setSearchTerm] = useState<string>('');
-  const [filterStatus, setFilterStatus] = useState<'ALL' | 'RED' | 'ORANGE' | 'YELLOW' | 'NORMAL'>('ALL');
+  const [filterStatus, setFilterStatus] = useState<'ALL' | 'RED' | 'ORANGE' | 'YELLOW' | 'UNKNOWN' | 'NORMAL'>('ALL');
+  // Ghi nhớ tham số URL đã áp dụng để không kéo giật lại xe cũ mỗi khi danh sách vehicles cập nhật
+  const appliedUrlSelectionRef = useRef<string>('');
+  // Giữ trạng thái cảnh báo AI trực tiếp theo từng biển số (chống chớp ngược về "An toàn" sau 0.2s hoặc bị polling 5s ghi đè)
+  const liveCameraAlertHoldRef = useRef<
+    Record<
+      string,
+      {
+        status: LiveVehicle['status'];
+        levelRank: number;
+        holdUntil: number;
+        lastFrameAt: number;
+      }
+    >
+  >({});
   // Trạng thái báo động còi cabin khẩn cấp (chỉ dùng cho thao tác của người điều hành)
   const [cabinAlarmAlert, setCabinAlarmAlert] = useState<string | null>(null);
   // Ghi nhớ khóa cảnh báo đỏ đã được người dùng chủ động đóng để không tự bật lại sau mỗi chu kỳ polling
@@ -985,8 +1000,18 @@ export default function LiveTracking() {
           const key = normalizeKey(plate);
           if (!key) continue;
           const sev = String(a.severityLevel || '').toUpperCase();
-          const status: LiveVehicle['status'] =
-            sev === 'CRITICAL' || sev === 'HIGH' ? 'ALERT_RED' : sev === 'DANGER' || a.alertType === 'YAWN' ? 'ALERT_ORANGE' : 'WARNING_YELLOW';
+          const typeUpper = String(a.alertType || '').toUpperCase();
+          const isNoFace =
+            typeUpper === 'NO_FACE' ||
+            typeUpper === 'UNKNOWN' ||
+            typeUpper.includes('KHONG_THAY_KHUON_MAT');
+          const status: LiveVehicle['status'] = isNoFace
+            ? 'ALERT_UNKNOWN'
+            : sev === 'CRITICAL' || sev === 'HIGH'
+              ? 'ALERT_RED'
+              : sev === 'DANGER' || a.alertType === 'YAWN'
+                ? 'ALERT_ORANGE'
+                : 'WARNING_YELLOW';
           const occurredMs = a.occurredAt ? new Date(a.occurredAt).getTime() : Date.now();
           const existing = alertByPlate.get(key);
           const mergedList = existing ? [...existing.list, a] : [a];
@@ -1019,9 +1044,17 @@ export default function LiveTracking() {
               const existing = (numericVehicleId ? prevByBackendId.get(numericVehicleId) : undefined) || prevByKey.get(key);
               const foundAlert = alertByPlate.get(key);
               const parsedSeen = p?.lastSeenAt ? new Date(p.lastSeenAt).getTime() : NaN;
-              const nextStatus = foundAlert ? foundAlert.status : (existing?.status || 'NORMAL');
-              const statusChanged = Boolean(existing && nextStatus !== existing.status);
               const now = Date.now();
+              const liveHold = liveCameraAlertHoldRef.current[key];
+              const hasActiveLiveHold = Boolean(
+                liveHold && (now < liveHold.holdUntil || now - liveHold.lastFrameAt < 10000)
+              );
+              const nextStatus: LiveVehicle['status'] = hasActiveLiveHold && liveHold
+                ? liveHold.status
+                : foundAlert
+                  ? foundAlert.status
+                  : existing?.status || 'NORMAL';
+              const statusChanged = Boolean(existing && nextStatus !== existing.status);
 
               const statusLabel =
                 nextStatus === 'ALERT_RED'
@@ -1030,7 +1063,9 @@ export default function LiveTracking() {
                     ? 'Cảnh báo ngáp liên tục'
                     : nextStatus === 'WARNING_YELLOW'
                       ? 'Mất tập trung nhẹ'
-                      : 'Bình thường / An toàn';
+                      : nextStatus === 'ALERT_UNKNOWN'
+                        ? 'Không thấy khuôn mặt'
+                        : 'Bình thường / An toàn';
 
               const vehicleAlerts = foundAlert?.list || [];
               const evidences: AiEvidenceItem[] = vehicleAlerts.map((a) => {
@@ -1193,12 +1228,12 @@ export default function LiveTracking() {
     pid?: number | null;
     deviceCode?: string;
     vehiclePlate?: string;
-    liveAlertLevel?: 'SAFE' | 'YELLOW' | 'ORANGE' | 'RED';
+    liveAlertLevel?: 'SAFE' | 'UNKNOWN' | 'YELLOW' | 'ORANGE' | 'RED';
     latestTelemetry?: {
       drowsinessScore: number;
       eyeStatus: 'OPEN' | 'CLOSED';
       headPoseStatus: 'NORMAL' | 'DROPPED';
-      alertLevel?: 'SAFE' | 'YELLOW' | 'ORANGE' | 'RED';
+      alertLevel?: 'SAFE' | 'UNKNOWN' | 'YELLOW' | 'ORANGE' | 'RED';
       ear?: number;
       mar?: number;
       fps?: number;
@@ -1209,9 +1244,9 @@ export default function LiveTracking() {
       eventId: string;
       alertType: string;
       severityLevel: 'WARNING' | 'DANGER' | 'CRITICAL';
-      alertLevel: 'YELLOW' | 'ORANGE' | 'RED';
+      alertLevel: 'UNKNOWN' | 'YELLOW' | 'ORANGE' | 'RED';
       reason: string;
-      folder: 'CanhBaoVang' | 'CanhBaoCam' | 'CanhBaoDo';
+      folder: 'CanhBaoVang' | 'CanhBaoCam' | 'CanhBaoDo' | 'Unknown';
       drowsinessScore?: number;
       occurredAt: string;
       updatedAt?: number;
@@ -1237,9 +1272,16 @@ export default function LiveTracking() {
   // Trạng thái đang xử lý nút Bật / Tắt Camera phục vụ demo
   const [isTogglingCamera, setIsTogglingCamera] = useState<boolean>(false);
 
-  // Tự động chọn xe & chuyển tab khi bấm từ Chuông cảnh báo hoặc trang Tổng quan
+  // Tự động chọn xe & chuyển tab ĐÚNG 1 LẦN khi bấm từ Chuông cảnh báo hoặc trang Tổng quan
+  // (không chạy lặp lại mỗi khi danh sách vehicles cập nhật để tránh nhảy lộn xe khi người dùng đã chọn xe khác)
   useEffect(() => {
-    if (!plateParam && !viewParam) return;
+    if (!plateParam && !viewParam) {
+      appliedUrlSelectionRef.current = '';
+      return;
+    }
+    const targetKey = `${plateParam || ''}|${viewParam || ''}`;
+    if (appliedUrlSelectionRef.current === targetKey) return;
+
     const found = plateParam
       ? vehicles.find(
           (v) =>
@@ -1248,6 +1290,10 @@ export default function LiveTracking() {
             matchesPlate(v.plate, plateParam)
         )
       : undefined;
+
+    if (plateParam && !found) return;
+    appliedUrlSelectionRef.current = targetKey;
+
     const timer = window.setTimeout(() => {
       if (found) setSelectedVehicleId(found.id);
       if (viewParam === 'ai') setRightViewMode('AI_MONITOR');
@@ -1330,8 +1376,27 @@ export default function LiveTracking() {
 
   // Đồng bộ thời gian thực 2 chiều giữa tab Hệ thống (/tracking) và tab Camera giả lập (/camera)
   useEffect(() => {
+    const normalizeKey = (plate: string) => plate.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const getStatusSeverityRank = (status: LiveVehicle['status']): number => {
+      if (status === 'ALERT_RED' || status === 'ALERT_DROWSY') return 4;
+      if (status === 'ALERT_ORANGE') return 3;
+      if (status === 'WARNING_YELLOW' || status === 'WARNING_YAWN' || status === 'ALERT_DISTRACTED') return 2;
+      if (status === 'ALERT_UNKNOWN') return 1;
+      return 0;
+    };
+
     const unsubscribe = subscribeCameraSync((msg) => {
       if (msg.type === 'CAMERA_STARTED') {
+        const key = normalizeKey(msg.plate || '');
+        if (key) {
+          const prevHold = liveCameraAlertHoldRef.current[key];
+          liveCameraAlertHoldRef.current[key] = {
+            status: prevHold?.status || 'NORMAL',
+            levelRank: prevHold?.levelRank || 0,
+            holdUntil: prevHold?.holdUntil || 0,
+            lastFrameAt: Date.now(),
+          };
+        }
         setAiServiceStatus((prev) => ({
           ...(prev || { online: true }),
           online: true,
@@ -1339,27 +1404,102 @@ export default function LiveTracking() {
           deviceCode: msg.deviceCode || prev?.deviceCode,
         }));
       } else if (msg.type === 'CAMERA_STOPPED') {
-        setAiServiceStatus((prev) => (prev ? { ...prev, online: false } : { online: false }));
+        const key = normalizeKey(msg.plate || '');
+        if (key && liveCameraAlertHoldRef.current[key]) {
+          liveCameraAlertHoldRef.current[key].lastFrameAt = 0;
+        }
+        setAiServiceStatus((prev) => {
+          if (!prev) return { online: false };
+          if (msg.plate && prev.vehiclePlate && !matchesPlate(prev.vehiclePlate, msg.plate)) {
+            return prev;
+          }
+          return { ...prev, online: false };
+        });
       } else if (msg.type === 'CAMERA_FRAME') {
-        const liveLevel: 'SAFE' | 'YELLOW' | 'ORANGE' | 'RED' =
+        const liveLevel: 'SAFE' | 'UNKNOWN' | 'YELLOW' | 'ORANGE' | 'RED' =
           msg.alertLevel === 'RED'
             ? 'RED'
             : msg.alertLevel === 'ORANGE'
               ? 'ORANGE'
               : msg.alertLevel === 'YELLOW'
                 ? 'YELLOW'
-                : 'SAFE';
+                : msg.alertLevel === 'UNKNOWN'
+                  ? 'UNKNOWN'
+                  : 'SAFE';
+        const nowTs = Date.now();
+        const incomingStatus: LiveVehicle['status'] =
+          msg.alertLevel === 'RED'
+            ? 'ALERT_RED'
+            : msg.alertLevel === 'ORANGE'
+              ? 'ALERT_ORANGE'
+              : msg.alertLevel === 'YELLOW'
+                ? 'WARNING_YELLOW'
+                : msg.alertLevel === 'UNKNOWN'
+                  ? 'ALERT_UNKNOWN'
+                  : 'NORMAL';
+        const incomingRank = getStatusSeverityRank(incomingStatus);
+        const plateKey = normalizeKey(msg.plate || '');
+
+        let effectiveStatus: LiveVehicle['status'] = incomingStatus;
+        if (plateKey) {
+          const prevHold = liveCameraAlertHoldRef.current[plateKey];
+          if (incomingRank > 0) {
+            // Giữ cảnh báo mức cao hơn nếu vẫn trong 15s (tránh Đỏ bị hạ ngay xuống Vàng/Unknown/An toàn)
+            if (prevHold && nowTs < prevHold.holdUntil && prevHold.levelRank > incomingRank) {
+              effectiveStatus = prevHold.status;
+              liveCameraAlertHoldRef.current[plateKey] = {
+                ...prevHold,
+                lastFrameAt: nowTs,
+              };
+            } else {
+              effectiveStatus = incomingStatus;
+              liveCameraAlertHoldRef.current[plateKey] = {
+                status: incomingStatus,
+                levelRank: incomingRank,
+                holdUntil: nowTs + 15000,
+                lastFrameAt: nowTs,
+              };
+            }
+          } else if (prevHold && nowTs < prevHold.holdUntil) {
+            // Tài xế vừa mở mắt ngay sau cảnh báo Đỏ/Cam/Vàng -> giữ hiển thị cảnh báo đủ 15s để khớp ảnh vi phạm vừa chụp
+            effectiveStatus = prevHold.status;
+            liveCameraAlertHoldRef.current[plateKey] = {
+              ...prevHold,
+              lastFrameAt: nowTs,
+            };
+          } else {
+            effectiveStatus = 'NORMAL';
+            liveCameraAlertHoldRef.current[plateKey] = {
+              status: 'NORMAL',
+              levelRank: 0,
+              holdUntil: 0,
+              lastFrameAt: nowTs,
+            };
+          }
+        }
+
+        const effectiveLiveLevel: 'SAFE' | 'UNKNOWN' | 'YELLOW' | 'ORANGE' | 'RED' =
+          effectiveStatus === 'ALERT_RED'
+            ? 'RED'
+            : effectiveStatus === 'ALERT_ORANGE'
+              ? 'ORANGE'
+              : effectiveStatus === 'WARNING_YELLOW'
+                ? 'YELLOW'
+                : effectiveStatus === 'ALERT_UNKNOWN'
+                  ? 'UNKNOWN'
+                  : liveLevel;
+
         setAiServiceStatus((prev) => ({
           ...(prev || { online: true }),
           online: true,
           vehiclePlate: msg.plate || prev?.vehiclePlate,
           deviceCode: msg.deviceCode || prev?.deviceCode,
-          liveAlertLevel: liveLevel,
+          liveAlertLevel: effectiveLiveLevel,
           latestTelemetry: {
             drowsinessScore: msg.score,
-            eyeStatus: msg.ear !== null && msg.ear <= 0.21 ? 'CLOSED' : 'OPEN',
-            headPoseStatus: msg.pitch !== null && msg.pitch > 18 ? 'DROPPED' : 'NORMAL',
-            alertLevel: liveLevel,
+            eyeStatus: msg.ear !== null && msg.ear <= 0.25 ? 'CLOSED' : 'OPEN',
+            headPoseStatus: msg.pitch !== null && msg.pitch > 15 ? 'DROPPED' : 'NORMAL',
+            alertLevel: effectiveLiveLevel,
             ear: msg.ear ?? undefined,
             mar: msg.mar ?? undefined,
             fps: msg.fps,
@@ -1375,20 +1515,12 @@ export default function LiveTracking() {
         }
 
         if (msg.plate) {
-          const nextStatus: LiveVehicle['status'] =
-            msg.alertLevel === 'RED'
-              ? 'ALERT_RED'
-              : msg.alertLevel === 'ORANGE'
-                ? 'ALERT_ORANGE'
-                : msg.alertLevel === 'YELLOW'
-                  ? 'WARNING_YELLOW'
-                  : 'NORMAL';
           setVehicles((prev) =>
             prev.map((v) => {
               if (!matchesPlate(v.plate, msg.plate)) return v;
               return {
                 ...v,
-                status: nextStatus,
+                status: effectiveStatus,
                 currentEar: typeof msg.ear === 'number' ? msg.ear : v.currentEar,
                 currentMar: typeof msg.mar === 'number' ? msg.mar : v.currentMar,
                 lat: isValidGpsCoords(msg.lat, msg.lng) ? (msg.lat as number) : v.lat,
@@ -1420,6 +1552,8 @@ export default function LiveTracking() {
   useEffect(() => {
     let isMounted = true;
     const currentPlate = activeVehicle?.plate || '';
+    const currentBackendId = activeVehicle?.backendId;
+    const currentDeviceCode = activeVehicle?.deviceCode;
 
     const normalizePlateKey = (plate: string) => plate.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
@@ -1429,7 +1563,16 @@ export default function LiveTracking() {
       if (level === 'RED') return 'ALERT_RED';
       if (level === 'ORANGE') return 'ALERT_ORANGE';
       if (level === 'YELLOW') return 'WARNING_YELLOW';
+      if (level === 'UNKNOWN') return 'ALERT_UNKNOWN';
       return 'NORMAL';
+    };
+
+    const getStatusRank = (status: LiveVehicle['status']): number => {
+      if (status === 'ALERT_RED' || status === 'ALERT_DROWSY') return 4;
+      if (status === 'ALERT_ORANGE') return 3;
+      if (status === 'WARNING_YELLOW' || status === 'WARNING_YAWN' || status === 'ALERT_DISTRACTED') return 2;
+      if (status === 'ALERT_UNKNOWN') return 1;
+      return 0;
     };
 
     const syncVehicleCardWithEvidence = (
@@ -1477,11 +1620,24 @@ export default function LiveTracking() {
 
       const now = Date.now();
       const evidenceStatus = mapAlertLevelToVehicleStatus(incomingRecent.alertLevel);
+      const evidenceRank = getStatusRank(evidenceStatus);
+
+      if (isBrandNewEvidence && evidenceRank > 0) {
+        const prevHold = liveCameraAlertHoldRef.current[plateKey];
+        if (!prevHold || now >= prevHold.holdUntil || evidenceRank >= prevHold.levelRank) {
+          liveCameraAlertHoldRef.current[plateKey] = {
+            status: evidenceStatus,
+            levelRank: evidenceRank,
+            holdUntil: now + 15000,
+            lastFrameAt: prevHold?.lastFrameAt || 0,
+          };
+        }
+      }
 
       // Cập nhật thẻ xe tương ứng trong danh sách bên trái:
-      // - Khi có ảnh AI MỚI: nhảy ngay trạng thái cảnh báo (Vàng/Cam/Đỏ) & mốc thời gian "Vừa xong"
-      // - Nếu không phải ảnh mới nhưng Cam AI đang gửi telemetry trực tiếp: giữ trạng thái thời gian thực (bao gồm An toàn)
-      // - Nếu Cam AI đang ngoại tuyến: đồng bộ theo ảnh vi phạm gần nhất trên đĩa
+      // - Khi có ảnh AI MỚI: nhảy ngay trạng thái cảnh báo (Đỏ/Cam/Vàng/Unknown) & mốc thời gian "Vừa xong"
+      // - Nếu đang có luồng Cam AI trực tiếp từ tab /camera: tôn trọng hold window cảnh báo
+      // - Nếu Cam AI đang ngoại tuyến: đồng bộ đúng theo ảnh bằng chứng AI gần nhất của chính xe đó
       setVehicles(prevList =>
         prevList.map(v => {
           if (normalizePlateKey(v.plate) !== plateKey) return v;
@@ -1496,7 +1652,9 @@ export default function LiveTracking() {
             ? now + 10000
             : v.justUpdatedUntil;
 
-          const shouldUseEvidenceMetrics = isBrandNewEvidence || !hasLiveTelemetryForPlate;
+          const liveHold = liveCameraAlertHoldRef.current[plateKey];
+          const hasLiveTabFrame = Boolean(liveHold && now - liveHold.lastFrameAt < 6000);
+          const shouldUseEvidenceMetrics = isBrandNewEvidence || (!hasLiveTelemetryForPlate && !hasLiveTabFrame);
 
           const hasEvidenceCoords = isValidGpsCoords(incomingRecent.latitude, incomingRecent.longitude);
 
@@ -1546,39 +1704,78 @@ export default function LiveTracking() {
       if (isSyncing) return;
       isSyncing = true;
       try {
-        // Tách luồng 2 API để ảnh bằng chứng trả về hiển thị NGAY LẬP TỨC, không bị chờ getAiStatus()
+        // Truy vấn đúng trạng thái AI của xe ĐANG CHỌN (không lấy nhầm thiết bị đầu tiên của xe khác trong DB)
+        const currentPlateKey = normalizePlateKey(currentPlate);
         const statusPromise = trackingService
-          .getAiStatus()
+          .getAiStatus({
+            vehicleId: currentBackendId,
+            deviceCode: currentDeviceCode,
+            plate: currentPlate,
+          })
           .then((res) => {
             if (!isMounted || !res?.data) return;
             const statusData = res.data;
-            setAiServiceStatus(statusData);
-            if (statusData.vehiclePlate) {
-              latestMonitoredPlate = statusData.vehiclePlate;
+            const now = Date.now();
+            const activeTabHold = liveCameraAlertHoldRef.current[currentPlateKey];
+            const hasFreshTabBroadcast = Boolean(
+              activeTabHold && now - activeTabHold.lastFrameAt < 6000
+            );
+
+            // Nếu tab /camera cùng trình duyệt đang phát trực tiếp cho ĐÚNG xe này -> không để API status offline ghi đè mất trạng thái LIVE
+            setAiServiceStatus((prev) => {
+              if (hasFreshTabBroadcast && !statusData.online) {
+                return prev && prev.vehiclePlate && normalizePlateKey(prev.vehiclePlate) === currentPlateKey
+                  ? prev
+                  : { ...statusData, online: true, vehiclePlate: currentPlate };
+              }
+              return statusData;
+            });
+
+            const returnedPlate = statusData.vehiclePlate || '';
+            const monitoredKey = normalizePlateKey(returnedPlate);
+            if (monitoredKey) {
+              latestMonitoredPlate = returnedPlate;
             }
 
-            // Đồng bộ thời gian thực 4 trạng thái (An toàn / Cảnh báo vàng / Cảnh báo cam / Cảnh báo đỏ)
-            const monitoredKey = normalizePlateKey(latestMonitoredPlate);
+            // Chỉ cập nhật telemetry từ Backend khi khớp ĐÚNG biển số xe và chưa bị chi phối bởi luồng tab /camera mới hơn
             const hasFreshTelemetry =
               Boolean(statusData.online) &&
               (Boolean(statusData.latestTelemetry) || Boolean(statusData.liveAlertLevel));
 
-            latestMonitoredHasLiveTelemetry = Boolean(hasFreshTelemetry && monitoredKey);
+            latestMonitoredHasLiveTelemetry = Boolean(
+              hasFreshTelemetry && monitoredKey && monitoredKey === currentPlateKey
+            );
 
-            if (hasFreshTelemetry && monitoredKey) {
-              const liveLevel: 'SAFE' | 'YELLOW' | 'ORANGE' | 'RED' =
+            if (hasFreshTelemetry && monitoredKey && monitoredKey === currentPlateKey && !hasFreshTabBroadcast) {
+              const liveLevel: 'SAFE' | 'UNKNOWN' | 'YELLOW' | 'ORANGE' | 'RED' =
                 statusData.liveAlertLevel ||
                 statusData.latestTelemetry?.alertLevel ||
                 'SAFE';
-              const liveVehicleStatus = mapAlertLevelToVehicleStatus(liveLevel);
+              const incomingStatus = mapAlertLevelToVehicleStatus(liveLevel);
+              const incomingRank = getStatusRank(incomingStatus);
+              const prevHold = liveCameraAlertHoldRef.current[monitoredKey];
+
+              const effectiveStatus =
+                prevHold && now < prevHold.holdUntil && prevHold.levelRank > incomingRank
+                  ? prevHold.status
+                  : incomingStatus;
+
+              if (incomingRank > 0 && (!prevHold || now >= prevHold.holdUntil || incomingRank >= prevHold.levelRank)) {
+                liveCameraAlertHoldRef.current[monitoredKey] = {
+                  status: incomingStatus,
+                  levelRank: incomingRank,
+                  holdUntil: now + 15000,
+                  lastFrameAt: prevHold?.lastFrameAt || 0,
+                };
+              }
+
               const liveEar = statusData.latestTelemetry?.ear;
               const liveMar = statusData.latestTelemetry?.mar;
-              const now = Date.now();
 
               setVehicles(prevList =>
                 prevList.map(v => {
                   if (normalizePlateKey(v.plate) !== monitoredKey) return v;
-                  const statusChanged = v.status !== liveVehicleStatus;
+                  const statusChanged = v.status !== effectiveStatus;
                   if (
                     !statusChanged &&
                     (typeof liveEar !== 'number' || v.currentEar === liveEar) &&
@@ -1588,7 +1785,7 @@ export default function LiveTracking() {
                   }
                   return {
                     ...v,
-                    status: liveVehicleStatus,
+                    status: effectiveStatus,
                     currentEar: typeof liveEar === 'number' ? liveEar : v.currentEar,
                     currentMar: typeof liveMar === 'number' ? liveMar : v.currentMar,
                     lastUpdatedAt: statusChanged ? now : v.lastUpdatedAt,
@@ -1683,7 +1880,7 @@ export default function LiveTracking() {
       unsubscribeAlertSync();
       window.removeEventListener('dl_offline_sync_completed', handleSyncRefresh);
     };
-  }, [activeVehicle?.plate, evidenceFolder]);
+  }, [activeVehicle?.plate, activeVehicle?.backendId, activeVehicle?.deviceCode, evidenceFolder]);
 
   // Dọn dẹp timer thông báo khi unmount
   useEffect(() => {
@@ -1694,8 +1891,13 @@ export default function LiveTracking() {
     };
   }, []);
 
-  // Trạng thái 4 mức thời gian thực của xe đang chọn (khớp 100% với thẻ danh sách bên trái)
-  const activeVehicleLiveAlertLevel: 'RED' | 'ORANGE' | 'YELLOW' | 'SAFE' = useMemo(() => {
+  // Chỉ sử dụng dữ liệu aiServiceStatus khi khớp ĐÚNG biển số xe đang chọn (chống trộn dữ liệu giữa các xe)
+  const isAiStatusForActiveVehicle = Boolean(
+    activeVehicle && aiServiceStatus?.vehiclePlate && matchesPlate(aiServiceStatus.vehiclePlate, activeVehicle.plate)
+  );
+
+  // Trạng thái 5 mức thời gian thực của xe đang chọn (Đỏ / Cam / Vàng / Không thấy mặt / An toàn — khớp 100% với danh sách bên trái)
+  const activeVehicleLiveAlertLevel: 'RED' | 'ORANGE' | 'YELLOW' | 'UNKNOWN' | 'SAFE' = useMemo(() => {
     if (!activeVehicle) return 'SAFE';
     if (activeVehicle.status === 'ALERT_RED' || activeVehicle.status === 'ALERT_DROWSY') {
       return 'RED';
@@ -1710,22 +1912,40 @@ export default function LiveTracking() {
     ) {
       return 'YELLOW';
     }
+    if (activeVehicle.status === 'ALERT_UNKNOWN') {
+      return 'UNKNOWN';
+    }
+    // Nếu camera của xe này không đang live "SAFE" nhưng ảnh bằng chứng mới nhất của ĐÚNG xe này là cảnh báo -> đồng bộ chính xác
+    const isLiveSafeForThisVehicle = Boolean(
+      isAiStatusForActiveVehicle &&
+        aiServiceStatus?.online &&
+        aiServiceStatus?.liveAlertLevel === 'SAFE'
+    );
+    if (!isLiveSafeForThisVehicle && realAiEvidence?.recent?.alertLevel) {
+      const evLvl = realAiEvidence.recent.alertLevel;
+      if (evLvl === 'RED' || evLvl === 'ORANGE' || evLvl === 'YELLOW' || evLvl === 'UNKNOWN') {
+        return evLvl;
+      }
+    }
     return 'SAFE';
-  }, [activeVehicle?.status]);
+  }, [activeVehicle, isAiStatusForActiveVehicle, aiServiceStatus, realAiEvidence]);
 
   const activeVehicleLiveAlertLabel = useMemo(() => {
     if (activeVehicleLiveAlertLevel === 'RED') return t('tracking.statusRedAlert');
     if (activeVehicleLiveAlertLevel === 'ORANGE') return t('tracking.statusOrangeAlert');
     if (activeVehicleLiveAlertLevel === 'YELLOW') return t('tracking.statusYellowAlert');
+    if (activeVehicleLiveAlertLevel === 'UNKNOWN') {
+      return language === 'vi' ? 'Không thấy khuôn mặt' : 'Face Not Detected';
+    }
     return t('tracking.statusSafeNormal');
-  }, [activeVehicleLiveAlertLevel, t]);
+  }, [activeVehicleLiveAlertLevel, language, t]);
 
   // Tình trạng tự động gắn với ảnh vi phạm đang hiển thị trong Cockpit (Đỏ, Cam, Vàng, Unknown, An toàn)
   const currentAlertLevel: 'RED' | 'ORANGE' | 'YELLOW' | 'UNKNOWN' | 'SAFE' = useMemo(() => {
     if (!activeVehicle) return 'SAFE';
     if (previewEvidence?.alertLevel) return previewEvidence.alertLevel;
     if (currentEvidence?.alertLevel) return currentEvidence.alertLevel;
-    if (aiServiceStatus?.latestAlert?.alertLevel) {
+    if (isAiStatusForActiveVehicle && aiServiceStatus?.latestAlert?.alertLevel) {
       return aiServiceStatus.latestAlert.alertLevel;
     }
     if (activeVehicle.status === 'ALERT_RED' || activeVehicle.status === 'ALERT_DROWSY') {
@@ -1737,8 +1957,11 @@ export default function LiveTracking() {
     if (activeVehicle.status === 'WARNING_YELLOW' || activeVehicle.status === 'WARNING_YAWN' || activeVehicle.status === 'ALERT_DISTRACTED') {
       return 'YELLOW';
     }
+    if (activeVehicle.status === 'ALERT_UNKNOWN') {
+      return 'UNKNOWN';
+    }
     return 'SAFE';
-  }, [previewEvidence, currentEvidence, aiServiceStatus, activeVehicle]);
+  }, [previewEvidence, currentEvidence, isAiStatusForActiveVehicle, aiServiceStatus, activeVehicle]);
 
   // Tiêu đề hành vi vi phạm: Đồng bộ 100% với bức ảnh chụp vi phạm đang hiển thị
   const behaviorTitle = useMemo(() => {
@@ -1748,11 +1971,11 @@ export default function LiveTracking() {
     if (currentEvidence?.typeName) {
       return formatEvidenceTypeName(currentEvidence.typeName);
     }
-    if (aiServiceStatus?.latestAlert?.reason) {
+    if (isAiStatusForActiveVehicle && aiServiceStatus?.latestAlert?.reason) {
       return formatEmergencyViolationLabel(aiServiceStatus.latestAlert.reason);
     }
     return t('tracking.statusSafeNormal');
-  }, [previewEvidence?.typeName, currentEvidence?.typeName, aiServiceStatus?.latestAlert?.reason, language, t]);
+  }, [previewEvidence?.typeName, currentEvidence?.typeName, isAiStatusForActiveVehicle, aiServiceStatus?.latestAlert?.reason, language, t]);
 
   // Trích xuất và suy luận đồng bộ các thông số tương ứng 100% với bức ảnh chụp vi phạm đang hiển thị
   const displayedMetrics = useMemo(() => {
@@ -1789,27 +2012,27 @@ export default function LiveTracking() {
     return { ear, mar, score };
   }, [previewEvidence, currentEvidence]);
 
-  // Chỉ số mắt (EAR): Khớp chính xác với ảnh chụp vi phạm đang hiển thị hoặc số đo camera trực tiếp
+  // Chỉ số mắt (EAR): Khớp chính xác với ảnh chụp vi phạm đang hiển thị hoặc số đo camera trực tiếp của đúng xe này
   const earValue =
     displayedMetrics?.ear !== null && displayedMetrics?.ear !== undefined
       ? displayedMetrics.ear
-      : typeof aiServiceStatus?.latestTelemetry?.ear === 'number'
+      : isAiStatusForActiveVehicle && typeof aiServiceStatus?.latestTelemetry?.ear === 'number'
         ? aiServiceStatus.latestTelemetry.ear
         : activeVehicle?.currentEar ?? 0.31;
 
-  // Chỉ số miệng (MAR): Khớp chính xác với ảnh chụp vi phạm đang hiển thị hoặc số đo camera trực tiếp
+  // Chỉ số miệng (MAR): Khớp chính xác với ảnh chụp vi phạm đang hiển thị hoặc số đo camera trực tiếp của đúng xe này
   const marValue =
     displayedMetrics?.mar !== null && displayedMetrics?.mar !== undefined
       ? displayedMetrics.mar
-      : typeof aiServiceStatus?.latestTelemetry?.mar === 'number'
+      : isAiStatusForActiveVehicle && typeof aiServiceStatus?.latestTelemetry?.mar === 'number'
         ? aiServiceStatus.latestTelemetry.mar
         : activeVehicle?.currentMar ?? 0.05;
 
-  // Điểm mệt mỏi: Khớp với ảnh chụp vi phạm hoặc điểm AI đo được trực tiếp
+  // Điểm mệt mỏi: Khớp với ảnh chụp vi phạm hoặc điểm AI đo được trực tiếp của đúng xe này
   const drowsinessScoreValue =
     displayedMetrics?.score !== null && displayedMetrics?.score !== undefined
       ? displayedMetrics.score
-      : typeof aiServiceStatus?.latestTelemetry?.drowsinessScore === 'number'
+      : isAiStatusForActiveVehicle && typeof aiServiceStatus?.latestTelemetry?.drowsinessScore === 'number'
         ? aiServiceStatus.latestTelemetry.drowsinessScore
         : 0;
 
@@ -1883,6 +2106,7 @@ export default function LiveTracking() {
       const isRed = v.status === 'ALERT_RED' || v.status === 'ALERT_DROWSY';
       const isOrange = v.status === 'ALERT_ORANGE';
       const isYellow = v.status === 'WARNING_YELLOW' || v.status === 'WARNING_YAWN' || v.status === 'ALERT_DISTRACTED';
+      const isUnknown = v.status === 'ALERT_UNKNOWN';
       const isNormal = v.status === 'NORMAL';
 
       const matchStatus =
@@ -1890,6 +2114,7 @@ export default function LiveTracking() {
         (filterStatus === 'RED' && isRed) ||
         (filterStatus === 'ORANGE' && isOrange) ||
         (filterStatus === 'YELLOW' && isYellow) ||
+        (filterStatus === 'UNKNOWN' && isUnknown) ||
         (filterStatus === 'NORMAL' && isNormal);
 
       return matchSearch && matchStatus;
@@ -1903,6 +2128,7 @@ export default function LiveTracking() {
       red: vehicles.filter(v => v.status === 'ALERT_RED' || v.status === 'ALERT_DROWSY').length,
       orange: vehicles.filter(v => v.status === 'ALERT_ORANGE').length,
       yellow: vehicles.filter(v => v.status === 'WARNING_YELLOW' || v.status === 'WARNING_YAWN' || v.status === 'ALERT_DISTRACTED').length,
+      unknown: vehicles.filter(v => v.status === 'ALERT_UNKNOWN').length,
       normal: vehicles.filter(v => v.status === 'NORMAL').length
     };
   }, [vehicles]);
@@ -2292,6 +2518,19 @@ export default function LiveTracking() {
               </button>
               <button
                 type="button"
+                onClick={() => setFilterStatus(filterStatus === 'UNKNOWN' ? 'ALL' : 'UNKNOWN')}
+                className={`px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer shrink-0 flex items-center gap-1 ${
+                  filterStatus === 'UNKNOWN'
+                    ? 'bg-purple-600 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-purple-50 hover:text-purple-700'
+                }`}
+                title={language === 'vi' ? 'Không thấy khuôn mặt (Unknown)' : 'Face Not Detected (Unknown)'}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${filterStatus === 'UNKNOWN' ? 'bg-white' : 'bg-purple-500'}`} />
+                <span>{stats.unknown}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setFilterStatus(filterStatus === 'NORMAL' ? 'ALL' : 'NORMAL')}
                 className={`px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer shrink-0 flex items-center gap-1 ${
                   filterStatus === 'NORMAL'
@@ -2312,6 +2551,7 @@ export default function LiveTracking() {
               const isRed = v.status === 'ALERT_RED' || v.status === 'ALERT_DROWSY';
               const isOrange = v.status === 'ALERT_ORANGE';
               const isYellow = v.status === 'WARNING_YELLOW' || v.status === 'WARNING_YAWN' || v.status === 'ALERT_DISTRACTED';
+              const isUnknown = v.status === 'ALERT_UNKNOWN';
 
               return (
                 <button
@@ -2337,12 +2577,14 @@ export default function LiveTracking() {
                             ? 'bg-orange-50 text-orange-700'
                             : isYellow
                               ? 'bg-amber-50 text-amber-700'
-                              : 'bg-emerald-50 text-emerald-700'
+                              : isUnknown
+                                ? 'bg-purple-50 text-purple-700'
+                                : 'bg-emerald-50 text-emerald-700'
                       }`}
                     >
                       <span
                         className={`w-1.5 h-1.5 rounded-full ${
-                          isRed ? 'bg-rose-500' : isOrange ? 'bg-orange-500' : isYellow ? 'bg-amber-500' : 'bg-emerald-500'
+                          isRed ? 'bg-rose-500' : isOrange ? 'bg-orange-500' : isYellow ? 'bg-amber-500' : isUnknown ? 'bg-purple-500' : 'bg-emerald-500'
                         }`}
                       />
                       {getVehicleStatusLabel(v.status, v.statusLabel)}
@@ -2501,7 +2743,9 @@ export default function LiveTracking() {
                       ? 'bg-orange-50 text-orange-700 border-orange-200'
                       : activeVehicleLiveAlertLevel === 'YELLOW'
                         ? 'bg-amber-50 text-amber-800 border-amber-200'
-                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : activeVehicleLiveAlertLevel === 'UNKNOWN'
+                          ? 'bg-purple-50 text-purple-700 border-purple-200'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                 }`}
               >
                 {activeVehicleLiveAlertLevel === 'RED' ? (
@@ -2510,6 +2754,8 @@ export default function LiveTracking() {
                   <AlertTriangle className="w-3.5 h-3.5 text-orange-600 shrink-0" />
                 ) : activeVehicleLiveAlertLevel === 'YELLOW' ? (
                   <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                ) : activeVehicleLiveAlertLevel === 'UNKNOWN' ? (
+                  <UserX className="w-3.5 h-3.5 text-purple-600 shrink-0" />
                 ) : (
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                 )}
@@ -2639,7 +2885,17 @@ export default function LiveTracking() {
                       </h4>
                       <div className="flex items-center justify-between text-[11px] text-slate-500 mt-1.5 font-mono tabular-nums">
                         <span>
-                          {t('tracking.duration')} <strong className="text-slate-800">{currentEvidence?.duration || '0s'}</strong>
+                          {t('tracking.duration')}{' '}
+                          <strong className="text-slate-800">
+                            {(() => {
+                              const rawDur = (currentEvidence?.duration || '').trim();
+                              const reasonDurMatch = (currentEvidence?.typeName || '').match(/\((\d+(?:\.\d+)?s)\)/i);
+                              if (reasonDurMatch && (!rawDur || rawDur === '1.0s' || rawDur === '0s')) {
+                                return reasonDurMatch[1];
+                              }
+                              return rawDur || '0s';
+                            })()}
+                          </strong>
                         </span>
                         <span>
                           {language === 'vi' ? 'Mệt mỏi:' : 'Fatigue:'}{' '}

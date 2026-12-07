@@ -51,28 +51,28 @@ export interface WakeLockSentinelLike {
 }
 
 const STREAM_PROFILES: Record<AdaptiveTier, AdaptiveStreamProfile> = {
-  // Đồng bộ chuẩn 640x480 giống hệt Localhost (không thu nhỏ ảnh khi deploy);
-  // Chỉ hạ nhẹ xuống 512x384 / 480x360 khi mạng di động 3G/chập chờn cực yếu (và server luôn xuất bằng chứng chuẩn 640x480).
+  // Giữ nguyên độ phân giải gốc 640x480 giống 100% Localhost (Config.FRAME_WIDTH=640, FRAME_HEIGHT=480)
+  // trên mọi mức mạng để MediaPipe/YOLO nhận diện chính xác tuyệt đối như bản localhost (chỉ điều chỉnh chất lượng JPEG/nhịp gửi).
   HIGH: {
     tier: 'HIGH',
     width: 640,
     height: 480,
-    jpegQuality: 0.78,
-    intervalMs: 45,
+    jpegQuality: 0.9,
+    intervalMs: 33,
   },
   MEDIUM: {
     tier: 'MEDIUM',
-    width: 512,
-    height: 384,
-    jpegQuality: 0.70,
-    intervalMs: 60,
+    width: 640,
+    height: 480,
+    jpegQuality: 0.85,
+    intervalMs: 45,
   },
   LOW: {
     tier: 'LOW',
-    width: 480,
-    height: 360,
-    jpegQuality: 0.62,
-    intervalMs: 90,
+    width: 640,
+    height: 480,
+    jpegQuality: 0.78,
+    intervalMs: 70,
   },
 };
 

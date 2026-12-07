@@ -80,21 +80,9 @@ export async function preloadOfflineFaceLandmarker(): Promise<FaceLandmarker> {
 
   landmarkerInitPromise = (async () => {
     const vision = await FilesetResolver.forVisionTasks('/ai-offline/wasm');
+    // Ưu tiên delegate CPU (FP32) để khớp 100% độ chính xác nhận diện MediaPipe Python trên localhost main.py
+    // (tránh sai lệch float16 WebGL trên một số GPU Windows khi thiếu sáng hoặc đeo kính).
     try {
-      const gpuLandmarker = await FaceLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: '/ai-offline/face_landmarker.task',
-          delegate: 'GPU',
-        },
-        runningMode: 'IMAGE',
-        numFaces: 1,
-        minFaceDetectionConfidence: CFG.MIN_FACE_CONFIDENCE,
-        minFacePresenceConfidence: CFG.MIN_FACE_CONFIDENCE,
-        minTrackingConfidence: CFG.MIN_LANDMARK_CONFIDENCE,
-      });
-      cachedLandmarker = gpuLandmarker;
-      return gpuLandmarker;
-    } catch {
       const cpuLandmarker = await FaceLandmarker.createFromOptions(vision, {
         baseOptions: {
           modelAssetPath: '/ai-offline/face_landmarker.task',
@@ -108,6 +96,20 @@ export async function preloadOfflineFaceLandmarker(): Promise<FaceLandmarker> {
       });
       cachedLandmarker = cpuLandmarker;
       return cpuLandmarker;
+    } catch {
+      const gpuLandmarker = await FaceLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: '/ai-offline/face_landmarker.task',
+          delegate: 'GPU',
+        },
+        runningMode: 'IMAGE',
+        numFaces: 1,
+        minFaceDetectionConfidence: CFG.MIN_FACE_CONFIDENCE,
+        minFacePresenceConfidence: CFG.MIN_FACE_CONFIDENCE,
+        minTrackingConfidence: CFG.MIN_LANDMARK_CONFIDENCE,
+      });
+      cachedLandmarker = gpuLandmarker;
+      return gpuLandmarker;
     }
   })().catch((err) => {
     landmarkerInitPromise = null;
@@ -412,18 +414,24 @@ export class LocalOfflineAiEngine {
   private faceWasLost = false;
   private smoothedBox: [number, number, number, number] | null = null;
 
-  // Peak Frame Buffer
+  // Peak Frame Buffer — lưu kèm đúng cặp (EAR, MAR) thật đo được tại khung hình đỉnh điểm
   private bestEyeCanvas: HTMLCanvasElement | null = null;
   private bestEyeBox: [number, number, number, number] | null = null;
   private minEarVal = 999;
+  private bestEyeEar: number | null = null;
+  private bestEyeMar: number | null = null;
 
   private bestMouthCanvas: HTMLCanvasElement | null = null;
   private bestMouthBox: [number, number, number, number] | null = null;
   private maxMarVal = -1;
+  private bestMouthEar: number | null = null;
+  private bestMouthMar: number | null = null;
 
   private bestHeadCanvas: HTMLCanvasElement | null = null;
   private bestHeadBox: [number, number, number, number] | null = null;
   private maxPitchVal = -999;
+  private bestHeadEar: number | null = null;
+  private bestHeadMar: number | null = null;
 
   private lastEventMs = 0;
 
@@ -481,12 +489,18 @@ export class LocalOfflineAiEngine {
     this.bestEyeCanvas = null;
     this.bestEyeBox = null;
     this.minEarVal = 999;
+    this.bestEyeEar = null;
+    this.bestEyeMar = null;
     this.bestMouthCanvas = null;
     this.bestMouthBox = null;
     this.maxMarVal = -1;
+    this.bestMouthEar = null;
+    this.bestMouthMar = null;
     this.bestHeadCanvas = null;
     this.bestHeadBox = null;
     this.maxPitchVal = -999;
+    this.bestHeadEar = null;
+    this.bestHeadMar = null;
   }
 
   private get isActiveHazard(): boolean {
@@ -994,6 +1008,9 @@ export class LocalOfflineAiEngine {
       alertType,
       severityLevel,
       drowsinessScore: Math.round(params.score),
+      ear: params.ear !== null ? Number(params.ear.toFixed(2)) : null,
+      mar: params.mar !== null ? Number(params.mar.toFixed(2)) : null,
+      duration: durationStr,
     };
 
     return {
@@ -1058,28 +1075,36 @@ export class LocalOfflineAiEngine {
       const fy2 = Math.min(fh, Math.round(maxY * fh + faceH * 0.08));
       smoothedBox = this.smoothFaceBox([fx1, fy1, fx2, fy2]);
 
+      // Tính đồng thời cả EAR, MAR, Pitch trước khi chụp Peak Frame Buffer để giữ đúng cặp (EAR, MAR) của khung ảnh
       const earTuple = calculateEar(landmarks);
       earAvg = earTuple[2];
+      marVal = calculateMar(landmarks);
+      pitchVal = calculateHeadPitch(landmarks);
+
       if (earAvg <= CFG.EAR_CLOSED && (!this.bestEyeCanvas || earAvg < this.minEarVal)) {
         this.minEarVal = earAvg;
         this.bestEyeCanvas = cloneCanvas(frameCanvas);
         this.bestEyeBox = smoothedBox ? [...smoothedBox] : null;
+        this.bestEyeEar = earAvg;
+        this.bestEyeMar = marVal;
       }
       this.updateEyes(earTuple, nowSec);
 
-      marVal = calculateMar(landmarks);
       if (marVal >= CFG.MAR_LIGHT_YAWN && (!this.bestMouthCanvas || marVal > this.maxMarVal)) {
         this.maxMarVal = marVal;
         this.bestMouthCanvas = cloneCanvas(frameCanvas);
         this.bestMouthBox = smoothedBox ? [...smoothedBox] : null;
+        this.bestMouthEar = earAvg;
+        this.bestMouthMar = marVal;
       }
       this.updateMouth(marVal, nowSec);
 
-      pitchVal = calculateHeadPitch(landmarks);
       if (pitchVal > CFG.HEAD_DROP_ANGLE && (!this.bestHeadCanvas || pitchVal > this.maxPitchVal)) {
         this.maxPitchVal = pitchVal;
         this.bestHeadCanvas = cloneCanvas(frameCanvas);
         this.bestHeadBox = smoothedBox ? [...smoothedBox] : null;
+        this.bestHeadEar = earAvg;
+        this.bestHeadMar = marVal;
       }
       this.updateHead(pitchVal, nowSec);
 
@@ -1233,23 +1258,48 @@ export class LocalOfflineAiEngine {
       }
     }
 
-    // Chụp ảnh bằng chứng cho các vi phạm vừa hoàn tất (Peak Frame Buffer)
+    // Chụp ảnh bằng chứng cho các vi phạm vừa hoàn tất (Peak Frame Buffer + đúng cặp EAR/MAR của ảnh đỉnh điểm)
     const completed = this.completedViolations.splice(0, this.completedViolations.length);
     for (const cv of completed) {
       let targetCanvas: HTMLCanvasElement | null = null;
       let targetBox: [number, number, number, number] | null = null;
+      let peakEar: number | null = null;
+      let peakMar: number | null = null;
       if (cv.category === 'eye' && this.bestEyeCanvas) {
         targetCanvas = this.bestEyeCanvas;
         targetBox = this.bestEyeBox || smoothedBox;
+        peakEar = this.bestEyeEar;
+        peakMar = this.bestEyeMar;
       } else if (cv.category === 'mouth' && this.bestMouthCanvas) {
         targetCanvas = this.bestMouthCanvas;
         targetBox = this.bestMouthBox || smoothedBox;
+        peakEar = this.bestMouthEar;
+        peakMar = this.bestMouthMar;
       } else if (cv.category === 'head' && this.bestHeadCanvas) {
         targetCanvas = this.bestHeadCanvas;
         targetBox = this.bestHeadBox || smoothedBox;
+        peakEar = this.bestHeadEar;
+        peakMar = this.bestHeadMar;
       } else if (cv.category === 'orange_threshold') {
-        targetCanvas = this.bestEyeCanvas || this.bestMouthCanvas || this.bestHeadCanvas || frameCanvas;
-        targetBox = this.bestEyeBox || this.bestMouthBox || this.bestHeadBox || smoothedBox;
+        if (this.bestEyeCanvas) {
+          targetCanvas = this.bestEyeCanvas;
+          targetBox = this.bestEyeBox || smoothedBox;
+          peakEar = this.bestEyeEar;
+          peakMar = this.bestEyeMar;
+        } else if (this.bestMouthCanvas) {
+          targetCanvas = this.bestMouthCanvas;
+          targetBox = this.bestMouthBox || smoothedBox;
+          peakEar = this.bestMouthEar;
+          peakMar = this.bestMouthMar;
+        } else if (this.bestHeadCanvas) {
+          targetCanvas = this.bestHeadCanvas;
+          targetBox = this.bestHeadBox || smoothedBox;
+          peakEar = this.bestHeadEar;
+          peakMar = this.bestHeadMar;
+        } else {
+          targetCanvas = frameCanvas;
+          targetBox = smoothedBox;
+        }
       }
 
       capturedViolations.push(
@@ -1259,8 +1309,8 @@ export class LocalOfflineAiEngine {
           warningLevel: cv.warningLevel,
           reason: cv.reason,
           durationSec: cv.duration,
-          ear: earAvg,
-          mar: marVal,
+          ear: peakEar ?? earAvg,
+          mar: peakMar ?? marVal,
           score: cv.warningLevel === 'Danger' ? 100 : cv.warningLevel === 'Orange' ? 80 : 60,
           plate: ctxInfo.plate,
           deviceCode: ctxInfo.deviceCode,
@@ -1284,9 +1334,11 @@ export class LocalOfflineAiEngine {
           faceBox: this.bestEyeBox || smoothedBox,
           warningLevel: 'Danger',
           reason: this.violationReason,
-          durationSec: 1.5,
-          ear: earAvg,
-          mar: marVal,
+          durationSec: this.violationReason.toUpperCase().includes('GUC DAU')
+            ? CFG.HEAD_EYES_CLOSED_TIME
+            : CFG.MICROSLEEP_TIME,
+          ear: (this.bestEyeCanvas ? this.bestEyeEar : null) ?? earAvg,
+          mar: (this.bestEyeCanvas ? this.bestEyeMar : null) ?? marVal,
           score: 100,
           plate: ctxInfo.plate,
           deviceCode: ctxInfo.deviceCode,
@@ -1302,16 +1354,22 @@ export class LocalOfflineAiEngine {
       this.bestEyeCanvas = null;
       this.bestEyeBox = null;
       this.minEarVal = 999;
+      this.bestEyeEar = null;
+      this.bestEyeMar = null;
     }
     if (this.yawnCandidateStart === 0) {
       this.bestMouthCanvas = null;
       this.bestMouthBox = null;
       this.maxMarVal = -1;
+      this.bestMouthEar = null;
+      this.bestMouthMar = null;
     }
     if (!this.isHeadDropped) {
       this.bestHeadCanvas = null;
       this.bestHeadBox = null;
       this.maxPitchVal = -999;
+      this.bestHeadEar = null;
+      this.bestHeadMar = null;
     }
     this.prevStatus = status;
 

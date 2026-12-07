@@ -440,18 +440,24 @@ if __name__ == "__main__":
     face_was_lost = False
     face_box_smoother = SmoothBox(alpha=getattr(Config, 'YOLO_SMOOTH_ALPHA', 0.35))
 
-    # Bộ đệm lưu khung hình đỉnh điểm vi phạm (Peak Frame Buffer) để bắt trọn khoảnh khắc vi phạm
+    # Bộ đệm lưu khung hình đỉnh điểm vi phạm (Peak Frame Buffer) kèm đúng bộ chỉ số EAR/MAR tại đúng frame chụp
     best_eye_frame = None
     best_eye_box = None
     min_ear_val = 999.0
+    best_eye_ear = None
+    best_eye_mar = None
 
     best_mouth_frame = None
     best_mouth_box = None
     max_mar_val = -1.0
+    best_mouth_ear = None
+    best_mouth_mar = None
 
     best_head_frame = None
     best_head_box = None
     max_pitch_val = -999.0
+    best_head_ear = None
+    best_head_mar = None
 
     print("Đang khởi động camera...Vui lòng chờ")
 
@@ -617,36 +623,46 @@ if __name__ == "__main__":
                     is_face_missing_alerting = False
 
                 # QUAN TRỌNG: KHÔNG ĐÓNG BĂNG XỬ LÝ KHI ĐANG CẢNH BÁO
-                # Luôn cập nhật trạng thái mắt, miệng, đầu để phản hồi ngay khi tài xế mở mắt / hết ngáp
+                # Tính đồng thời EAR, MAR, Pitch trước khi lưu Peak Frame để mỗi khung đỉnh điểm lưu đúng cặp (EAR, MAR) thật
                 if Config.ENABLE_EYE_DETECTION:
                     ear = calculate_ear(landmarks)
                     ear_val_float = ear[2] if isinstance(ear, (tuple, list)) else ear
-                    # Ghi nhận frame và ô vuông khuôn mặt lúc mắt nhắm sâu nhất (EAR nhỏ nhất)
+                if Config.ENABLE_YAWN_DETECTION:
+                    mar = calculate_mar(landmarks)
+                if Config.ENABLE_HEAD_DETECTION:
+                    pitch_val = calculate_head_pitch(landmarks)
+
+                if Config.ENABLE_EYE_DETECTION and ear is not None and ear_val_float is not None:
+                    # Ghi nhận frame và ô vuông khuôn mặt lúc mắt nhắm sâu nhất (EAR nhỏ nhất) kèm đúng EAR/MAR của frame đó
                     if ear_val_float <= Config.EAR_CLOSED:
                         if best_eye_frame is None or ear_val_float < min_ear_val:
                             min_ear_val = ear_val_float
                             best_eye_frame = display_frame.copy()
                             best_eye_box = list(smoothed_face_box) if smoothed_face_box else None
+                            best_eye_ear = float(ear_val_float)
+                            best_eye_mar = float(mar) if mar is not None else None
                     fatigue_manager.update_eyes(ear, current_loop_time)
 
-                if Config.ENABLE_YAWN_DETECTION:
-                    mar = calculate_mar(landmarks)
-                    # Ghi nhận frame và ô vuông khuôn mặt lúc há miệng to nhất (MAR lớn nhất)
+                if Config.ENABLE_YAWN_DETECTION and mar is not None:
+                    # Ghi nhận frame và ô vuông khuôn mặt lúc há miệng to nhất (MAR lớn nhất) kèm đúng EAR/MAR của frame đó
                     if mar >= getattr(Config, 'MAR_LIGHT_YAWN', 0.70):
                         if best_mouth_frame is None or mar > max_mar_val:
                             max_mar_val = mar
                             best_mouth_frame = display_frame.copy()
                             best_mouth_box = list(smoothed_face_box) if smoothed_face_box else None
+                            best_mouth_ear = float(ear_val_float) if ear_val_float is not None else None
+                            best_mouth_mar = float(mar)
                     fatigue_manager.update_mouth(mar, current_loop_time)
 
-                if Config.ENABLE_HEAD_DETECTION:
-                    pitch_val = calculate_head_pitch(landmarks)
-                    # Ghi nhận frame và ô vuông khuôn mặt lúc đầu gục thấp nhất
+                if Config.ENABLE_HEAD_DETECTION and pitch_val is not None:
+                    # Ghi nhận frame và ô vuông khuôn mặt lúc đầu gục thấp nhất kèm đúng EAR/MAR của frame đó
                     if pitch_val > Config.HEAD_DROP_ANGLE:
                         if best_head_frame is None or pitch_val > max_pitch_val:
                             max_pitch_val = pitch_val
                             best_head_frame = display_frame.copy()
                             best_head_box = list(smoothed_face_box) if smoothed_face_box else None
+                            best_head_ear = float(ear_val_float) if ear_val_float is not None else None
+                            best_head_mar = float(mar) if mar is not None else None
                     fatigue_manager.update_head(pitch_val, current_loop_time)
 
                 # Giảm dần điểm khi lái xe an toàn tỉnh táo ổn định
@@ -885,29 +901,39 @@ if __name__ == "__main__":
                 v_level = cv['warning_level']
                 v_reason = cv['reason']
                 v_cat = cv.get('category', 'eye')
+                v_dur = cv.get('duration', 0.0)
+                ev_duration_str = f"{float(v_dur):.1f}s" if isinstance(v_dur, (int, float)) and v_dur > 0 else "1.0s"
 
-                # Chọn khung hình và ô vuông khuôn mặt đỉnh điểm vi phạm
+                # Chọn khung hình, ô vuông khuôn mặt và đúng cặp (EAR, MAR) tại thời điểm đỉnh điểm vi phạm
                 target_frame = None
                 target_box = None
+                ev_ear = None
+                ev_mar = None
                 if v_cat == 'eye' and best_eye_frame is not None:
                     target_frame = best_eye_frame
                     target_box = best_eye_box if best_eye_box is not None else smoothed_face_box
+                    ev_ear, ev_mar = best_eye_ear, best_eye_mar
                 elif v_cat == 'mouth' and best_mouth_frame is not None:
                     target_frame = best_mouth_frame
                     target_box = best_mouth_box if best_mouth_box is not None else smoothed_face_box
+                    ev_ear, ev_mar = best_mouth_ear, best_mouth_mar
                 elif v_cat == 'head' and best_head_frame is not None:
                     target_frame = best_head_frame
                     target_box = best_head_box if best_head_box is not None else smoothed_face_box
+                    ev_ear, ev_mar = best_head_ear, best_head_mar
                 elif v_cat == 'orange_threshold':
                     if best_eye_frame is not None:
                         target_frame = best_eye_frame
                         target_box = best_eye_box if best_eye_box is not None else smoothed_face_box
+                        ev_ear, ev_mar = best_eye_ear, best_eye_mar
                     elif best_mouth_frame is not None:
                         target_frame = best_mouth_frame
                         target_box = best_mouth_box if best_mouth_box is not None else smoothed_face_box
+                        ev_ear, ev_mar = best_mouth_ear, best_mouth_mar
                     elif best_head_frame is not None:
                         target_frame = best_head_frame
                         target_box = best_head_box if best_head_box is not None else smoothed_face_box
+                        ev_ear, ev_mar = best_head_ear, best_head_mar
                     else:
                         target_frame = display_frame
                         target_box = smoothed_face_box
@@ -924,6 +950,7 @@ if __name__ == "__main__":
                 iot_ev_kwargs = None
                 if _iot_client:
                     sev = "CRITICAL" if v_level == "Danger" else ("DANGER" if v_level == "Orange" else "WARNING")
+                    ev_score = 100 if v_level == "Danger" else (80 if v_level == "Orange" else (0 if v_level == "Unknown" else 60))
                     upper_reason = str(v_reason).upper()
                     if "CHOP MAT" in upper_reason or "SLOW_BLINK" in upper_reason:
                         atype = "SLOW_BLINK"
@@ -934,8 +961,8 @@ if __name__ == "__main__":
                     else:
                         atype = "DROWSINESS"
                     folder_name = "CanhBaoDo" if v_level == "Danger" else ("CanhBaoCam" if v_level == "Orange" else "CanhBaoVang")
-                    cur_ear = ear_val_float if 'ear_val_float' in locals() else (ear[2] if 'ear' in locals() and isinstance(ear, (tuple, list)) else (ear if 'ear' in locals() else None))
-                    cur_mar = mar if 'mar' in locals() else None
+                    cur_ear = ev_ear if ev_ear is not None else (ear_val_float if 'ear_val_float' in locals() else (ear[2] if 'ear' in locals() and isinstance(ear, (tuple, list)) else (ear if 'ear' in locals() else None)))
+                    cur_mar = ev_mar if ev_mar is not None else (mar if 'mar' in locals() else None)
                     cur_coords = None
                     try:
                         from gps_locator import get_last_coordinates
@@ -945,7 +972,7 @@ if __name__ == "__main__":
                     eid = _iot_client.enqueue_alert(
                         atype,
                         sev,
-                        drowsiness_score=fatigue_manager.score,
+                        drowsiness_score=ev_score,
                         reason=v_reason,
                         folder=folder_name,
                         ear=cur_ear,
@@ -961,9 +988,10 @@ if __name__ == "__main__":
                         "alert_event_id": eid,
                         "folder": folder_name,
                         "reason": v_reason,
-                        "drowsiness_score": fatigue_manager.score,
+                        "drowsiness_score": ev_score,
                         "ear": cur_ear,
                         "mar": cur_mar,
+                        "duration": ev_duration_str,
                         "vehicle_plate": getattr(Config, 'BIEN_SO_XE', None),
                         "occurred_at": event_occurred_at,
                     }
@@ -998,8 +1026,9 @@ if __name__ == "__main__":
                 box_vn = format_vietnamese_label(violation_reason, status)
                 iot_emerg_kwargs = None
                 if _iot_client:
-                    cur_ear = ear_val_float if 'ear_val_float' in locals() else (ear[2] if 'ear' in locals() and isinstance(ear, (tuple, list)) else (ear if 'ear' in locals() else None))
-                    cur_mar = mar if 'mar' in locals() else None
+                    cur_ear = best_eye_ear if (best_eye_frame is not None and best_eye_ear is not None) else (ear_val_float if 'ear_val_float' in locals() else (ear[2] if 'ear' in locals() and isinstance(ear, (tuple, list)) else (ear if 'ear' in locals() else None)))
+                    cur_mar = best_eye_mar if (best_eye_frame is not None and best_eye_mar is not None) else (mar if 'mar' in locals() else None)
+                    danger_dur = f"{Config.HEAD_EYES_CLOSED_TIME:.1f}s" if "GUC DAU" in str(violation_reason).upper() else f"{Config.MICROSLEEP_TIME:.1f}s"
                     cur_coords = None
                     try:
                         from gps_locator import get_last_coordinates
@@ -1031,9 +1060,10 @@ if __name__ == "__main__":
                         "alert_event_id": eid,
                         "folder": "CanhBaoDo",
                         "reason": violation_reason,
-                        "drowsiness_score": fatigue_manager.score,
+                        "drowsiness_score": 100,
                         "ear": cur_ear,
                         "mar": cur_mar,
+                        "duration": danger_dur,
                         "vehicle_plate": getattr(Config, 'BIEN_SO_XE', None),
                         "occurred_at": emerg_occurred_at,
                     }
@@ -1099,14 +1129,20 @@ if __name__ == "__main__":
                 best_eye_frame = None
                 best_eye_box = None
                 min_ear_val = 999.0
+                best_eye_ear = None
+                best_eye_mar = None
             if fatigue_manager.yawn_candidate_start == 0:
                 best_mouth_frame = None
                 best_mouth_box = None
                 max_mar_val = -1.0
+                best_mouth_ear = None
+                best_mouth_mar = None
             if not fatigue_manager.is_head_dropped:
                 best_head_frame = None
                 best_head_box = None
                 max_pitch_val = -999.0
+                best_head_ear = None
+                best_head_mar = None
 
             # Lưu lại trạng thái hiện tại để so sánh frame tiếp theo
             prev_status = status

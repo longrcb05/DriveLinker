@@ -20,18 +20,61 @@ export async function GET(request: NextRequest) {
     const requestedDeviceCode = searchParams.get('deviceCode')?.trim() || undefined;
     const vehicleIdParam = searchParams.get('vehicleId');
     const requestedVehicleId = vehicleIdParam ? parsePositiveIntId(vehicleIdParam) ?? undefined : undefined;
+    const requestedPlateRaw = searchParams.get('plate')?.trim() || undefined;
+    const normalizedRequestedPlate = requestedPlateRaw
+      ? requestedPlateRaw.toUpperCase().replace(/[^A-Z0-9]/g, '')
+      : '';
 
-    const device = await prisma.device.findFirst({
-      where: {
+    let resolvedVehicleId = requestedVehicleId;
+    let resolvedPlate = requestedPlateRaw || '';
+
+    // Nếu FE truyền biển số xe cụ thể, tra cứu đúng xe trong doanh nghiệp (không lấy nhầm thiết bị đầu tiên của xe khác)
+    if (!resolvedVehicleId && normalizedRequestedPlate) {
+      const orgVehicles = await prisma.vehicle.findMany({
+        where: { organizationId: user.organizationId },
+        select: { id: true, licensePlate: true },
+      });
+      const matchedVehicle = orgVehicles.find(
+        (v) => v.licensePlate.toUpperCase().replace(/[^A-Z0-9]/g, '') === normalizedRequestedPlate
+      );
+      if (matchedVehicle) {
+        resolvedVehicleId = matchedVehicle.id;
+        resolvedPlate = matchedVehicle.licensePlate;
+      }
+    }
+
+    const hasExplicitTarget = Boolean(requestedDeviceCode || resolvedVehicleId || normalizedRequestedPlate);
+
+    const device = hasExplicitTarget
+      ? await prisma.device.findFirst({
+          where: {
+            organizationId: user.organizationId,
+            ...(requestedDeviceCode ? { deviceCode: requestedDeviceCode } : {}),
+            ...(resolvedVehicleId ? { vehicleId: resolvedVehicleId } : {}),
+          },
+          include: {
+            vehicle: { select: { licensePlate: true } },
+          },
+          orderBy: { id: 'asc' },
+        })
+      : await prisma.device.findFirst({
+          where: { organizationId: user.organizationId },
+          include: {
+            vehicle: { select: { licensePlate: true } },
+          },
+          orderBy: { id: 'asc' },
+        });
+
+    // Nếu yêu cầu theo biển số cụ thể mà xe chưa gắn thiết bị vật lý -> trả trạng thái rỗng gắn đúng biển số đó, tuyệt đối không lấy nhầm xe khác
+    if (hasExplicitTarget && !device) {
+      const emptyState = await AiLiveStateManager.getLiveState(false, null, {
+        deviceCode: undefined,
+        vehiclePlate: resolvedPlate,
         organizationId: user.organizationId,
-        ...(requestedDeviceCode ? { deviceCode: requestedDeviceCode } : {}),
-        ...(requestedVehicleId ? { vehicleId: requestedVehicleId } : {}),
-      },
-      include: {
-        vehicle: { select: { licensePlate: true } },
-      },
-      orderBy: { id: 'asc' },
-    });
+        allowDiskHydrate: false,
+      });
+      return ApiResponse.success(emptyState);
+    }
 
     const localAiDeviceCode = (
       process.env.LOCAL_AI_DEVICE_CODE ||
@@ -54,7 +97,7 @@ export async function GET(request: NextRequest) {
 
     const liveState = await AiLiveStateManager.getLiveState(isRunning, pid, {
       deviceCode: device?.deviceCode,
-      vehiclePlate: device?.vehicle?.licensePlate,
+      vehiclePlate: device?.vehicle?.licensePlate || resolvedPlate || undefined,
       organizationId: user.organizationId,
       allowDiskHydrate: ownsLocalAiDevice,
     });

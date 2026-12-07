@@ -86,8 +86,13 @@ export const trackingService = {
   /**
    * Kiểm tra trạng thái hoạt động thực tế của tiến trình DriverLinkerAI (Online / Offline).
    */
-  getAiStatus: async () => {
-    const res = await axiosClient.get('/ai/status');
+  getAiStatus: async (params?: { vehicleId?: number; deviceCode?: string; plate?: string }) => {
+    const query = new URLSearchParams();
+    if (params?.vehicleId) query.append('vehicleId', String(params.vehicleId));
+    if (params?.deviceCode) query.append('deviceCode', params.deviceCode);
+    if (params?.plate) query.append('plate', params.plate);
+    const url = `/ai/status${query.toString() ? `?${query.toString()}` : ''}`;
+    const res = await axiosClient.get(url);
     return res.data;
   },
 
