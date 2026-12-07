@@ -25,6 +25,7 @@ import {
   reverseGeocodeVietnamese,
 } from '../utils/reverseGeocode';
 import {
+  dispatchOrQueueOfflineGps,
   dispatchOrQueueOfflineViolation,
   getOfflineSyncSnapshot,
   subscribeOfflineSyncState,
@@ -33,6 +34,90 @@ import {
 import type { OfflineSyncCounts } from '../utils/offlineAlertQueue';
 
 const nowEpochMs = (): number => Date.now();
+
+const LAST_KNOWN_GPS_STORAGE_KEY = 'dl_last_known_gps_v1';
+
+interface CachedGpsFix {
+  lat: number;
+  lng: number;
+  address: string;
+  plate?: string;
+  updatedAt: number;
+}
+
+interface StoredGpsCacheEnvelope {
+  latest?: CachedGpsFix;
+  byPlate?: Record<string, CachedGpsFix>;
+}
+
+function normalizePlateCacheKey(plate?: string): string {
+  return (plate || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function isValidCachedGpsFix(val: unknown): val is CachedGpsFix {
+  if (!val || typeof val !== 'object') return false;
+  const item = val as Partial<CachedGpsFix>;
+  return (
+    typeof item.lat === 'number' &&
+    typeof item.lng === 'number' &&
+    isValidGpsCoords(item.lat, item.lng)
+  );
+}
+
+function readLastKnownGps(plate?: string): CachedGpsFix | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(LAST_KNOWN_GPS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredGpsCacheEnvelope | CachedGpsFix;
+    if (isValidCachedGpsFix(parsed)) return parsed;
+    const envelope = parsed as StoredGpsCacheEnvelope;
+    const key = normalizePlateCacheKey(plate);
+    if (key && envelope.byPlate && isValidCachedGpsFix(envelope.byPlate[key])) {
+      return envelope.byPlate[key];
+    }
+    if (isValidCachedGpsFix(envelope.latest)) {
+      return envelope.latest;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLastKnownGps(fix: {
+  lat: number;
+  lng: number;
+  address?: string;
+  plate?: string;
+}): void {
+  if (typeof window === 'undefined' || !isValidGpsCoords(fix.lat, fix.lng)) return;
+  try {
+    const raw = window.localStorage.getItem(LAST_KNOWN_GPS_STORAGE_KEY);
+    let envelope: StoredGpsCacheEnvelope = {};
+    if (raw) {
+      const parsed = JSON.parse(raw) as StoredGpsCacheEnvelope | CachedGpsFix;
+      if (!isValidCachedGpsFix(parsed) && parsed && typeof parsed === 'object') {
+        envelope = parsed;
+      }
+    }
+    const entry: CachedGpsFix = {
+      lat: fix.lat,
+      lng: fix.lng,
+      address: (fix.address || '').trim(),
+      plate: fix.plate ? fix.plate.trim().toUpperCase() : undefined,
+      updatedAt: nowEpochMs(),
+    };
+    envelope.latest = entry;
+    const key = normalizePlateCacheKey(fix.plate);
+    if (key) {
+      envelope.byPlate = { ...(envelope.byPlate || {}), [key]: entry };
+    }
+    window.localStorage.setItem(LAST_KNOWN_GPS_STORAGE_KEY, JSON.stringify(envelope));
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn localStorage
+  }
+}
 import {
   LocalOfflineAiEngine,
   preloadOfflineFaceLandmarker,
@@ -290,8 +375,18 @@ export default function DriverCamera() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<CloudAiFrameResult | null>(null);
   const [evidenceFeed, setEvidenceFeed] = useState<SessionEvidenceItem[]>([]);
-  const [resolvedAddress, setResolvedAddress] = useState<string>('');
-  const [currentCoords, setCurrentCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [initialCachedGps] = useState<CachedGpsFix | null>(() =>
+    readLastKnownGps((searchParams.get('plate') || '').trim().toUpperCase())
+  );
+  const [resolvedAddress, setResolvedAddress] = useState<string>(
+    () => initialCachedGps?.address || ''
+  );
+  const [currentCoords, setCurrentCoords] = useState<{ lat: number; lng: number } | null>(() =>
+    initialCachedGps ? { lat: initialCachedGps.lat, lng: initialCachedGps.lng } : null
+  );
+  const [gpsSourceMode, setGpsSourceMode] = useState<'SATELLITE' | 'CACHED' | 'NONE'>(() =>
+    initialCachedGps ? 'CACHED' : 'NONE'
+  );
   const [remoteAlarmBanner, setRemoteAlarmBanner] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(() => getOfflineSyncSnapshot().isOnline);
   const [pendingOfflineCounts, setPendingOfflineCounts] = useState<OfflineSyncCounts>(
@@ -309,8 +404,19 @@ export default function DriverCamera() {
   const localAiLoopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const localAiActiveRef = useRef<boolean>(false);
   const localCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const resolvedAddressRef = useRef<string>('');
-  const currentCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const resolvedAddressRef = useRef<string>(initialCachedGps?.address || '');
+  const currentCoordsRef = useRef<{ lat: number; lng: number } | null>(
+    initialCachedGps ? { lat: initialCachedGps.lat, lng: initialCachedGps.lng } : null
+  );
+  const lastResolvedAddrCoordsRef = useRef<{ lat: number; lng: number } | null>(
+    initialCachedGps && initialCachedGps.address
+      ? { lat: initialCachedGps.lat, lng: initialCachedGps.lng }
+      : null
+  );
+  const gpsSourceModeRef = useRef<'SATELLITE' | 'CACHED' | 'NONE'>(
+    initialCachedGps ? 'CACHED' : 'NONE'
+  );
+  const geoHighAccuracyFallbackRef = useRef<boolean>(false);
   const lastTabBroadcastAtRef = useRef<number>(0);
   const currentPlateStateRef = useRef<string>(plate);
   const currentDeviceStateRef = useRef<string>(deviceCode);
@@ -1029,84 +1135,170 @@ export default function DriverCamera() {
     }
   };
 
-  const startGeolocation = () => {
+  const hydrateCachedGpsIfEmpty = (targetPlate?: string) => {
+    if (currentCoordsRef.current) return;
+    const cached = readLastKnownGps(
+      targetPlate || activePlateRef.current || currentPlateStateRef.current
+    );
+    if (!cached) return;
+    currentCoordsRef.current = { lat: cached.lat, lng: cached.lng };
+    setCurrentCoords({ lat: cached.lat, lng: cached.lng });
+    gpsSourceModeRef.current = 'CACHED';
+    setGpsSourceMode('CACHED');
+    if (cached.address) {
+      resolvedAddressRef.current = cached.address;
+      lastResolvedAddrCoordsRef.current = { lat: cached.lat, lng: cached.lng };
+      setResolvedAddress(cached.address);
+    }
+  };
+
+  const startGeolocation = (forceRestart = false) => {
+    hydrateCachedGpsIfEmpty();
     if (!('geolocation' in navigator)) return;
-    stopGeolocation();
-    try {
-      geoWatchIdRef.current = navigator.geolocation.watchPosition(
-        (pos) => {
-          const lat = pos.coords.latitude;
-          const lng = pos.coords.longitude;
-          if (!isValidGpsCoords(lat, lng)) return;
+    // Giữ nguyên luồng khóa vệ tinh GPS đang chạy khi chuyển qua lại giữa Cloud AI và Offline AI
+    if (!forceRestart && geoWatchIdRef.current !== null) return;
+    geoHighAccuracyFallbackRef.current = false;
 
-          currentCoordsRef.current = { lat, lng };
-          setCurrentCoords({ lat, lng });
+    const beginWatch = (useHighAccuracy: boolean) => {
+      stopGeolocation();
+      try {
+        geoWatchIdRef.current = navigator.geolocation.watchPosition(
+          (pos) => {
+            const lat = pos.coords.latitude;
+            const lng = pos.coords.longitude;
+            if (!isValidGpsCoords(lat, lng)) return;
 
-          // Chuyển đổi tọa độ GPS sang địa chỉ thực tế tiếng Việt (có cache ô lưới ~11m)
-          const cachedAddr = getCachedReverseAddress(lat, lng);
-          if (cachedAddr) {
-            resolvedAddressRef.current = cachedAddr;
-            setResolvedAddress(cachedAddr);
-          } else {
-            void reverseGeocodeVietnamese(lat, lng).then((addr) => {
-              if (addr) {
-                resolvedAddressRef.current = addr;
-                setResolvedAddress(addr);
-                const openWs = wsRef.current;
-                if (openWs && openWs.readyState === WebSocket.OPEN) {
-                  openWs.send(JSON.stringify({ type: 'gps', lat, lng, address: addr }));
-                }
-              }
-            });
-          }
+            currentCoordsRef.current = { lat, lng };
+            setCurrentCoords({ lat, lng });
+            gpsSourceModeRef.current = 'SATELLITE';
+            setGpsSourceMode('SATELLITE');
 
-          const now = Date.now();
-          // Đẩy GPS trực tiếp lên Backend JWT (/api/tracking/camera-gps) khi đổi ô lưới ~11m hoặc mỗi 15s
-          // để Overview & LiveTracking đồng bộ 100% cùng 1 nguồn tọa độ thực tế cho MỌI xe & MỌI doanh nghiệp
-          const gridKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
-          const activePlate = activePlateRef.current.trim().toUpperCase();
-          if (
-            hasRealTenantToken() &&
-            activePlate &&
-            (gridKey !== lastBeGpsGridRef.current || now - lastBeGpsSyncAtRef.current >= 15000)
-          ) {
-            lastBeGpsGridRef.current = gridKey;
-            lastBeGpsSyncAtRef.current = now;
-            void trackingService
-              .updateCameraGps({
-                vehiclePlate: activePlate,
-                latitude: lat,
-                longitude: lng,
-                movementStatus: 'MOVING',
-                recordedAt: new Date(now).toISOString(),
-              })
-              .catch(() => {
-                // Luồng HF IoT vẫn tiếp tục dự phòng song song
-              });
-          }
+            const activePlate = (activePlateRef.current || currentPlateStateRef.current || '')
+              .trim()
+              .toUpperCase();
+            const isCurrentlyOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
 
-          if (now - lastGpsPushAtRef.current < 2000) return;
-          lastGpsPushAtRef.current = now;
-          const ws = wsRef.current;
-          if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(
-              JSON.stringify({
-                type: 'gps',
+            // Chuyển đổi tọa độ GPS sang địa chỉ thực tế tiếng Việt (ưu tiên cache cục bộ để hoạt động cả khi ngoại tuyến)
+            const cachedAddr = getCachedReverseAddress(lat, lng);
+            if (cachedAddr) {
+              resolvedAddressRef.current = cachedAddr;
+              lastResolvedAddrCoordsRef.current = { lat, lng };
+              setResolvedAddress(cachedAddr);
+              saveLastKnownGps({ lat, lng, address: cachedAddr, plate: activePlate });
+            } else if (isCurrentlyOnline) {
+              saveLastKnownGps({
                 lat,
                 lng,
-                address: resolvedAddressRef.current || undefined,
-              })
-            );
+                address: resolvedAddressRef.current,
+                plate: activePlate,
+              });
+              void reverseGeocodeVietnamese(lat, lng).then((addr) => {
+                if (addr) {
+                  resolvedAddressRef.current = addr;
+                  lastResolvedAddrCoordsRef.current = { lat, lng };
+                  setResolvedAddress(addr);
+                  saveLastKnownGps({ lat, lng, address: addr, plate: activePlate });
+                  const openWs = wsRef.current;
+                  if (openWs && openWs.readyState === WebSocket.OPEN) {
+                    openWs.send(JSON.stringify({ type: 'gps', lat, lng, address: addr }));
+                  }
+                }
+              });
+            } else {
+              // Khi đang ngoại tuyến và xe di chuyển xa vùng địa chỉ cũ (>150m), xóa tên đường cũ để hiển thị tọa độ vệ tinh thực
+              const prevAddrCoords = lastResolvedAddrCoordsRef.current;
+              if (
+                prevAddrCoords &&
+                (Math.abs(lat - prevAddrCoords.lat) > 0.0015 ||
+                  Math.abs(lng - prevAddrCoords.lng) > 0.0015)
+              ) {
+                resolvedAddressRef.current = '';
+                lastResolvedAddrCoordsRef.current = null;
+                setResolvedAddress('');
+              }
+              saveLastKnownGps({
+                lat,
+                lng,
+                address: resolvedAddressRef.current,
+                plate: activePlate,
+              });
+            }
+
+            const now = Date.now();
+            const rawSpeedMs = pos.coords.speed;
+            const speedKmh =
+              typeof rawSpeedMs === 'number' && Number.isFinite(rawSpeedMs) && rawSpeedMs >= 0
+                ? Math.round(rawSpeedMs * 3.6 * 10) / 10
+                : undefined;
+            const movementStatus: 'MOVING' | 'STOPPED' =
+              speedKmh !== undefined && speedKmh < 2 ? 'STOPPED' : 'MOVING';
+
+            // Đẩy GPS lên Backend (/api/tracking/camera-gps) khi có mạng, hoặc tự động lưu vào hàng đợi IndexedDB khi ngoại tuyến
+            // để khi có mạng trở lại toàn bộ lộ trình ngoại tuyến được đồng bộ đầy đủ vào bảng gpslogs & Xem lại lộ trình.
+            const gridKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+            if (
+              hasRealTenantToken() &&
+              activePlate &&
+              (gridKey !== lastBeGpsGridRef.current || now - lastBeGpsSyncAtRef.current >= 15000)
+            ) {
+              lastBeGpsGridRef.current = gridKey;
+              lastBeGpsSyncAtRef.current = now;
+              void dispatchOrQueueOfflineGps({
+                gpsPayload: {
+                  vehiclePlate: activePlate,
+                  latitude: lat,
+                  longitude: lng,
+                  speed: speedKmh,
+                  movementStatus,
+                  recordedAt: new Date(now).toISOString(),
+                },
+                clientTimestampMs: now,
+              });
+            }
+
+            if (now - lastGpsPushAtRef.current < 2000) return;
+            lastGpsPushAtRef.current = now;
+            const ws = wsRef.current;
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({
+                  type: 'gps',
+                  lat,
+                  lng,
+                  address: resolvedAddressRef.current || undefined,
+                })
+              );
+            }
+          },
+          (err) => {
+            // Luôn giữ lại vị trí GPS gần nhất đã lưu cục bộ khi thiết bị tạm mất tín hiệu định vị (VD: máy tính tắt Wi-Fi)
+            hydrateCachedGpsIfEmpty();
+            const isCurrentlyOnline =
+              typeof navigator === 'undefined' || navigator.onLine !== false;
+            // Nếu đang online trên máy tính không có chip GPS phần cứng và chế độ vệ tinh quá thời gian chờ, hạ nhẹ sang chế độ tiêu chuẩn
+            if (
+              useHighAccuracy &&
+              isCurrentlyOnline &&
+              !geoHighAccuracyFallbackRef.current &&
+              (err.code === 2 || err.code === 3)
+            ) {
+              geoHighAccuracyFallbackRef.current = true;
+              beginWatch(false);
+            }
+          },
+          {
+            // Bật enableHighAccuracy: true để kích hoạt chip GNSS/GPS vệ tinh trên điện thoại/thiết bị định vị (hoạt động 100% không cần mạng)
+            enableHighAccuracy: useHighAccuracy,
+            maximumAge: 15000,
+            timeout: useHighAccuracy ? 15000 : 10000,
           }
-        },
-        () => {
-          // Bỏ qua nếu trình duyệt không cấp GPS
-        },
-        { enableHighAccuracy: false, maximumAge: 5000, timeout: 10000 }
-      );
-    } catch {
-      // Bỏ qua
-    }
+        );
+      } catch {
+        hydrateCachedGpsIfEmpty();
+      }
+    };
+
+    beginWatch(true);
   };
 
   const clearFrameLoop = () => {
@@ -1492,6 +1684,15 @@ export default function DriverCamera() {
           if (data.locationAddress && data.locationAddress !== resolvedAddressRef.current) {
             resolvedAddressRef.current = data.locationAddress;
             setResolvedAddress(data.locationAddress);
+            if (currentCoordsRef.current) {
+              lastResolvedAddrCoordsRef.current = { ...currentCoordsRef.current };
+              saveLastKnownGps({
+                lat: currentCoordsRef.current.lat,
+                lng: currentCoordsRef.current.lng,
+                address: data.locationAddress,
+                plate: activePlateRef.current || currentPlateStateRef.current,
+              });
+            }
           }
 
           // Đồng bộ tức thì sang tab Hệ thống chính (/tracking) qua BroadcastChannel (throttle nhẹ 350ms hoặc ngay khi có cảnh báo)
@@ -1796,6 +1997,27 @@ export default function DriverCamera() {
       prevNetworkOnlineRef.current = true;
       playTctGpsSignalBeep('ONLINE');
       void syncOfflineQueueGlobally();
+      if (isRunningRef.current && !manualStopRef.current) {
+        if (gpsSourceModeRef.current !== 'SATELLITE' || geoWatchIdRef.current === null) {
+          startGeolocation(true);
+        }
+        const coordsNow = currentCoordsRef.current;
+        if (coordsNow && !resolvedAddressRef.current) {
+          void reverseGeocodeVietnamese(coordsNow.lat, coordsNow.lng).then((addr) => {
+            if (addr) {
+              resolvedAddressRef.current = addr;
+              lastResolvedAddrCoordsRef.current = { ...coordsNow };
+              setResolvedAddress(addr);
+              saveLastKnownGps({
+                lat: coordsNow.lat,
+                lng: coordsNow.lng,
+                address: addr,
+                plate: activePlateRef.current || currentPlateStateRef.current,
+              });
+            }
+          });
+        }
+      }
       if (
         isRunningRef.current &&
         !manualStopRef.current &&
@@ -2081,6 +2303,9 @@ export default function DriverCamera() {
                   {pendingOfflineCounts.evidenceCount > 0
                     ? ` • ${pendingOfflineCounts.evidenceCount} ảnh vi phạm`
                     : ''}
+                  {pendingOfflineCounts.gpsCount > 0
+                    ? ` • ${pendingOfflineCounts.gpsCount} điểm GPS`
+                    : ''}
                 </span>
               )}
             </div>
@@ -2184,16 +2409,33 @@ export default function DriverCamera() {
                 className="mt-2 pt-2 border-t border-current/10 flex items-center gap-1.5 text-[11px] opacity-90"
                 title={
                   currentCoords
-                    ? `Tọa độ GPS lưu trữ: ${currentCoords.lat.toFixed(5)}, ${currentCoords.lng.toFixed(5)}`
+                    ? `Tọa độ GPS lưu trữ: ${currentCoords.lat.toFixed(5)}, ${currentCoords.lng.toFixed(5)} (${
+                        gpsSourceMode === 'SATELLITE'
+                          ? 'Tín hiệu vệ tinh trực tiếp'
+                          : 'Vị trí lưu cục bộ gần nhất'
+                      })`
                     : 'Chưa có tọa độ GPS'
                 }
               >
                 <MapPin className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">
-                  {resolvedAddress ||
-                    (currentCoords
-                      ? `Đang xác định địa chỉ (${currentCoords.lat.toFixed(4)}, ${currentCoords.lng.toFixed(4)})`
-                      : 'Chưa xác định vị trí GPS')}
+                  {resolvedAddress
+                    ? !isOnline
+                      ? `${resolvedAddress} (${
+                          gpsSourceMode === 'SATELLITE' ? 'GPS vệ tinh ngoại tuyến' : 'Vị trí gần nhất'
+                        })`
+                      : resolvedAddress
+                    : currentCoords
+                      ? !isOnline
+                        ? `${
+                            gpsSourceMode === 'SATELLITE'
+                              ? 'GPS vệ tinh ngoại tuyến'
+                              : 'Vị trí gần nhất'
+                          }: ${currentCoords.lat.toFixed(5)}, ${currentCoords.lng.toFixed(5)}`
+                        : `Đang xác định địa chỉ (${currentCoords.lat.toFixed(4)}, ${currentCoords.lng.toFixed(4)})`
+                      : !isOnline
+                        ? 'Ngoại tuyến — Đang dò tín hiệu GPS vệ tinh...'
+                        : 'Chưa xác định vị trí GPS'}
                 </span>
               </div>
             </div>

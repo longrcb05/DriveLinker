@@ -1,12 +1,14 @@
 import axiosClient, { hasRealTenantToken } from '../api/axiosClient';
 import { broadcastCameraSync } from './cameraTabSync';
 import {
+  enqueueOfflineGps,
   enqueueOfflineViolation,
   flushOfflineSyncQueue,
   getOfflineSyncCounts,
   isRetryableOfflineError,
   type OfflineCameraAlertPayload,
   type OfflineCameraEvidencePayload,
+  type OfflineCameraGpsPayload,
   type OfflineSyncCounts,
 } from './offlineAlertQueue';
 
@@ -26,7 +28,7 @@ const RETRY_BACKOFF_STEPS_MS = [1200, 2500, 4000, 6000];
 let currentState: GlobalOfflineSyncState = {
   isOnline: typeof navigator === 'undefined' ? true : navigator.onLine,
   isSyncing: false,
-  counts: { totalItems: 0, alertCount: 0, evidenceCount: 0 },
+  counts: { totalItems: 0, alertCount: 0, evidenceCount: 0, gpsCount: 0 },
   lastSyncNotice: null,
 };
 
@@ -229,6 +231,9 @@ export async function syncOfflineQueueGlobally(): Promise<{
             sendEvidence: async (evidencePayload) => {
               await axiosClient.post('/alerts/camera-evidence', evidencePayload, { timeout: 20000 });
             },
+            sendGps: async (gpsPayload) => {
+              await axiosClient.post('/tracking/camera-gps', gpsPayload, { timeout: 10000 });
+            },
             onProgress: (remainingCounts) => {
               emitState({ counts: remainingCounts, isOnline: true, isSyncing: remainingCounts.totalItems > 0 });
               broadcastCrossTab({
@@ -241,8 +246,10 @@ export async function syncOfflineQueueGlobally(): Promise<{
         {
           syncedAlerts: 0,
           syncedEvidences: 0,
+          syncedGps: 0,
           remainingAlerts: counts.alertCount,
           remainingEvidences: counts.evidenceCount,
+          remainingGps: counts.gpsCount,
           syncedAlertItems: [],
         }
       );
@@ -250,7 +257,7 @@ export async function syncOfflineQueueGlobally(): Promise<{
       const latestCounts = await getOfflineSyncCounts();
       emitState({ counts: latestCounts, isOnline: true, isSyncing: false });
 
-      if (result.syncedAlerts > 0 || result.syncedEvidences > 0) {
+      if (result.syncedAlerts > 0 || result.syncedEvidences > 0 || result.syncedGps > 0) {
         consecutiveFailures = 0;
         for (const item of result.syncedAlertItems) {
           if (item.alertPayload) {
@@ -267,7 +274,8 @@ export async function syncOfflineQueueGlobally(): Promise<{
         const parts: string[] = [];
         if (result.syncedAlerts > 0) parts.push(`${result.syncedAlerts} cảnh báo`);
         if (result.syncedEvidences > 0) parts.push(`${result.syncedEvidences} ảnh vi phạm`);
-        const noticeText = `Đã tự động đồng bộ ${parts.join(' và ')} ngoại tuyến lên hệ thống.`;
+        if (result.syncedGps > 0) parts.push(`${result.syncedGps} điểm GPS`);
+        const noticeText = `Đã tự động đồng bộ ${parts.join(', ')} ngoại tuyến lên hệ thống.`;
 
         setSyncNoticeWithAutoClear(noticeText);
         broadcastCrossTab({
@@ -321,6 +329,43 @@ export async function syncOfflineQueueGlobally(): Promise<{
   });
 
   return activeSyncPromise;
+}
+
+export async function dispatchOrQueueOfflineGps(params: {
+  gpsPayload: OfflineCameraGpsPayload;
+  clientTimestampMs: number;
+}): Promise<void> {
+  const { gpsPayload, clientTimestampMs } = params;
+  if (!hasRealTenantToken() || !gpsPayload.vehiclePlate) return;
+
+  const onlineNow = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+  const existingCounts = await refreshOfflineSyncCounts();
+
+  if (!onlineNow || existingCounts.gpsCount > 0) {
+    const updated = await enqueueOfflineGps(gpsPayload, clientTimestampMs);
+    emitState({ counts: updated, isOnline: onlineNow });
+    broadcastCrossTab({ type: 'QUEUE_UPDATED', counts: updated });
+    if (onlineNow) {
+      void syncOfflineQueueGlobally();
+    } else {
+      scheduleAutoRetry();
+    }
+    return;
+  }
+
+  try {
+    await axiosClient.post('/tracking/camera-gps', gpsPayload, { timeout: 10000 });
+  } catch (err: unknown) {
+    if (isRetryableOfflineError(err)) {
+      const updated = await enqueueOfflineGps(gpsPayload, clientTimestampMs);
+      emitState({
+        counts: updated,
+        isOnline: typeof navigator === 'undefined' ? false : navigator.onLine !== false,
+      });
+      broadcastCrossTab({ type: 'QUEUE_UPDATED', counts: updated });
+      scheduleAutoRetry();
+    }
+  }
 }
 
 export async function dispatchOrQueueOfflineViolation(params: {

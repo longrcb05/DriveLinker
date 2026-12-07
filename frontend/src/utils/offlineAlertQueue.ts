@@ -33,7 +33,16 @@ export interface OfflineCameraEvidencePayload {
   occurredAt: string;
 }
 
-export type OfflineSyncKind = 'ALERT' | 'EVIDENCE';
+export interface OfflineCameraGpsPayload {
+  vehiclePlate: string;
+  latitude: number;
+  longitude: number;
+  speed?: number;
+  movementStatus?: 'MOVING' | 'STOPPED' | 'PARKED';
+  recordedAt: string;
+}
+
+export type OfflineSyncKind = 'ALERT' | 'EVIDENCE' | 'GPS';
 
 export interface QueuedOfflineSyncItem {
   id: string;
@@ -42,19 +51,23 @@ export interface QueuedOfflineSyncItem {
   seq: number;
   alertPayload?: OfflineCameraAlertPayload;
   evidencePayload?: OfflineCameraEvidencePayload;
+  gpsPayload?: OfflineCameraGpsPayload;
 }
 
 export interface OfflineSyncCounts {
   totalItems: number;
   alertCount: number;
   evidenceCount: number;
+  gpsCount: number;
 }
 
 export interface OfflineFlushResult {
   syncedAlerts: number;
   syncedEvidences: number;
+  syncedGps: number;
   remainingAlerts: number;
   remainingEvidences: number;
+  remainingGps: number;
   syncedAlertItems: QueuedOfflineSyncItem[];
 }
 
@@ -62,7 +75,7 @@ const DB_NAME = 'drivelinker_offline_sync_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'pending_events';
 const LEGACY_LOCALSTORAGE_KEY = 'dl_offline_camera_alerts_v1';
-const MAX_CACHED_ITEMS = 400;
+const MAX_CACHED_ITEMS = 600;
 const FLUSH_LOCK_MAX_MS = 35000;
 
 let localSeqCounter = 0;
@@ -89,9 +102,9 @@ function sortChronologically(items: QueuedOfflineSyncItem[]): QueuedOfflineSyncI
     if (a.clientTimestampMs !== b.clientTimestampMs) {
       return a.clientTimestampMs - b.clientTimestampMs;
     }
-    // Cùng 1 mốc thời gian: đồng bộ ALERT trước để DB có bản ghi Alert rồi mới gắn EVIDENCE
-    const kindOrderA = a.kind === 'ALERT' ? 0 : 1;
-    const kindOrderB = b.kind === 'ALERT' ? 0 : 1;
+    // Cùng 1 mốc thời gian: đồng bộ ALERT trước -> EVIDENCE -> GPS
+    const kindOrderA = a.kind === 'ALERT' ? 0 : a.kind === 'EVIDENCE' ? 1 : 2;
+    const kindOrderB = b.kind === 'ALERT' ? 0 : b.kind === 'EVIDENCE' ? 1 : 2;
     if (kindOrderA !== kindOrderB) {
       return kindOrderA - kindOrderB;
     }
@@ -223,14 +236,17 @@ function getAllRecords(db: IDBDatabase | null): Promise<QueuedOfflineSyncItem[]>
 function computeCounts(items: QueuedOfflineSyncItem[]): OfflineSyncCounts {
   let alertCount = 0;
   let evidenceCount = 0;
+  let gpsCount = 0;
   for (const it of items) {
     if (it.kind === 'ALERT') alertCount += 1;
     else if (it.kind === 'EVIDENCE') evidenceCount += 1;
+    else if (it.kind === 'GPS') gpsCount += 1;
   }
   return {
     totalItems: items.length,
     alertCount,
     evidenceCount,
+    gpsCount,
   };
 }
 
@@ -295,14 +311,55 @@ export async function enqueueOfflineViolation(
     });
   }
 
-  // Giới hạn tối đa MAX_CACHED_ITEMS (xóa bản ghi cũ nhất nếu vượt trần)
+  // Giới hạn tối đa MAX_CACHED_ITEMS (ưu tiên xóa bớt GPS cũ trước khi xóa cảnh báo/ảnh)
   let all = await getAllRecords(db);
   if (all.length > MAX_CACHED_ITEMS) {
-    const overflow = all.slice(0, all.length - MAX_CACHED_ITEMS);
-    for (const old of overflow) {
+    const excess = all.length - MAX_CACHED_ITEMS;
+    const gpsFirst = [...all.filter((x) => x.kind === 'GPS'), ...all.filter((x) => x.kind !== 'GPS')];
+    const toRemove = gpsFirst.slice(0, excess);
+    for (const old of toRemove) {
       await deleteRecord(db, old.id);
     }
-    all = all.slice(all.length - MAX_CACHED_ITEMS);
+    all = await getAllRecords(db);
+  }
+  return computeCounts(all);
+}
+
+/**
+ * Lưu bền vững điểm tọa độ GPS ghi nhận trong lúc ngoại tuyến vào IndexedDB
+ * để tự động đồng bộ đầy đủ lộ trình lên Backend khi có mạng trở lại.
+ */
+export async function enqueueOfflineGps(
+  gpsPayload: OfflineCameraGpsPayload,
+  clientTimestampMs?: number
+): Promise<OfflineSyncCounts> {
+  const db = await openOfflineDb();
+  await migrateLegacyLocalStorage(db);
+
+  const tsMs = parseClientTimestampMs(gpsPayload.recordedAt, clientTimestampMs);
+  const isoTs = gpsPayload.recordedAt || new Date(tsMs).toISOString();
+  const plateKey = (gpsPayload.vehiclePlate || 'UNKNOWN').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+  localSeqCounter += 1;
+  await putRecord(db, {
+    id: `gps:${plateKey}:${tsMs}:${localSeqCounter}`,
+    kind: 'GPS',
+    clientTimestampMs: tsMs,
+    seq: localSeqCounter,
+    gpsPayload: {
+      ...gpsPayload,
+      recordedAt: isoTs,
+    },
+  });
+
+  let all = await getAllRecords(db);
+  if (all.length > MAX_CACHED_ITEMS) {
+    const excess = all.length - MAX_CACHED_ITEMS;
+    const gpsFirst = [...all.filter((x) => x.kind === 'GPS'), ...all.filter((x) => x.kind !== 'GPS')];
+    for (const old of gpsFirst.slice(0, excess)) {
+      await deleteRecord(db, old.id);
+    }
+    all = await getAllRecords(db);
   }
   return computeCounts(all);
 }
@@ -338,6 +395,7 @@ export function isRetryableOfflineError(err: unknown): boolean {
 export async function flushOfflineSyncQueue(handlers: {
   sendAlert: (payload: OfflineCameraAlertPayload) => Promise<void>;
   sendEvidence: (payload: OfflineCameraEvidencePayload) => Promise<void>;
+  sendGps?: (payload: OfflineCameraGpsPayload) => Promise<void>;
   onProgress?: (counts: OfflineSyncCounts) => void;
 }): Promise<OfflineFlushResult> {
   const db = await openOfflineDb();
@@ -353,8 +411,10 @@ export async function flushOfflineSyncQueue(handlers: {
     return {
       syncedAlerts: 0,
       syncedEvidences: 0,
+      syncedGps: 0,
       remainingAlerts: cur.alertCount,
       remainingEvidences: cur.evidenceCount,
+      remainingGps: cur.gpsCount,
       syncedAlertItems: [],
     };
   }
@@ -363,6 +423,7 @@ export async function flushOfflineSyncQueue(handlers: {
   flushStartedAtMs = Date.now();
   let syncedAlerts = 0;
   let syncedEvidences = 0;
+  let syncedGps = 0;
   const syncedAlertItems: QueuedOfflineSyncItem[] = [];
 
   try {
@@ -375,20 +436,24 @@ export async function flushOfflineSyncQueue(handlers: {
         return {
           syncedAlerts,
           syncedEvidences,
+          syncedGps,
           remainingAlerts: cur.alertCount,
           remainingEvidences: cur.evidenceCount,
+          remainingGps: cur.gpsCount,
           syncedAlertItems,
         };
       }
 
       const snapshot = await getAllRecords(db);
       if (snapshot.length === 0) {
-        handlers.onProgress?.({ totalItems: 0, alertCount: 0, evidenceCount: 0 });
+        handlers.onProgress?.({ totalItems: 0, alertCount: 0, evidenceCount: 0, gpsCount: 0 });
         return {
           syncedAlerts,
           syncedEvidences,
+          syncedGps,
           remainingAlerts: 0,
           remainingEvidences: 0,
+          remainingGps: 0,
           syncedAlertItems,
         };
       }
@@ -402,19 +467,24 @@ export async function flushOfflineSyncQueue(handlers: {
         } else if (next.kind === 'EVIDENCE' && next.evidencePayload) {
           await handlers.sendEvidence(next.evidencePayload);
           syncedEvidences += 1;
+        } else if (next.kind === 'GPS' && next.gpsPayload && handlers.sendGps) {
+          await handlers.sendGps(next.gpsPayload);
+          syncedGps += 1;
         }
         await deleteRecord(db, next.id);
         const remainingCounts = computeCounts(snapshot.slice(1));
         handlers.onProgress?.(remainingCounts);
       } catch (err: unknown) {
         if (!isUnrecoverablePayloadError(err)) {
-          // Lỗi mạng / server tạm thời / 404 / 401 -> dừng ngay tại đây & GIỮ NGUYÊN toàn bộ ảnh chờ tự đồng bộ lại
+          // Lỗi mạng / server tạm thời / 404 / 401 -> dừng ngay tại đây & GIỮ NGUYÊN toàn bộ ảnh/GPS chờ tự đồng bộ lại
           const cur = computeCounts(await getAllRecords(db));
           return {
             syncedAlerts,
             syncedEvidences,
+            syncedGps,
             remainingAlerts: cur.alertCount,
             remainingEvidences: cur.evidenceCount,
+            remainingGps: cur.gpsCount,
             syncedAlertItems,
           };
         }
