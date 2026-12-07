@@ -338,6 +338,7 @@ export function isRetryableOfflineError(err: unknown): boolean {
 export async function flushOfflineSyncQueue(handlers: {
   sendAlert: (payload: OfflineCameraAlertPayload) => Promise<void>;
   sendEvidence: (payload: OfflineCameraEvidencePayload) => Promise<void>;
+  onProgress?: (counts: OfflineSyncCounts) => void;
 }): Promise<OfflineFlushResult> {
   const db = await openOfflineDb();
   await migrateLegacyLocalStorage(db);
@@ -366,6 +367,9 @@ export async function flushOfflineSyncQueue(handlers: {
 
   try {
     while (true) {
+      // Gia hạn mốc khóa theo từng phần tử để các lô nhiều ảnh (20-100 ảnh) không bị vỡ khóa giữa chừng
+      flushStartedAtMs = Date.now();
+
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         const cur = computeCounts(await getAllRecords(db));
         return {
@@ -379,6 +383,7 @@ export async function flushOfflineSyncQueue(handlers: {
 
       const snapshot = await getAllRecords(db);
       if (snapshot.length === 0) {
+        handlers.onProgress?.({ totalItems: 0, alertCount: 0, evidenceCount: 0 });
         return {
           syncedAlerts,
           syncedEvidences,
@@ -399,9 +404,11 @@ export async function flushOfflineSyncQueue(handlers: {
           syncedEvidences += 1;
         }
         await deleteRecord(db, next.id);
+        const remainingCounts = computeCounts(snapshot.slice(1));
+        handlers.onProgress?.(remainingCounts);
       } catch (err: unknown) {
         if (!isUnrecoverablePayloadError(err)) {
-          // Lỗi mạng / server tạm thời / 404 / 401 -> dừng ngay tại đây & GIỮ NGUYÊN toàn bộ ảnh chờ lần sau
+          // Lỗi mạng / server tạm thời / 404 / 401 -> dừng ngay tại đây & GIỮ NGUYÊN toàn bộ ảnh chờ tự đồng bộ lại
           const cur = computeCounts(await getAllRecords(db));
           return {
             syncedAlerts,
@@ -413,6 +420,8 @@ export async function flushOfflineSyncQueue(handlers: {
         }
         // Payload hỏng 400/413/422 -> loại bỏ đúng bản ghi lỗi để không chặn các bản ghi hợp lệ phía sau
         await deleteRecord(db, next.id);
+        const remainingCounts = computeCounts(snapshot.slice(1));
+        handlers.onProgress?.(remainingCounts);
       }
     }
   } finally {

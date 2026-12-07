@@ -17,6 +17,7 @@ import authService, { clearTenantSession } from '../api/authService';
 import { hasRealTenantToken } from '../api/axiosClient';
 import { getErrorMessage } from '../utils/errorUtils';
 import LogoutConfirmModal from '../components/LogoutConfirmModal';
+import FleetAlertBell from '../components/FleetAlertBell';
 
 export default function DashboardLayout() {
   const { language, toggleLanguage, t } = useLanguage();
@@ -569,6 +570,9 @@ export default function DashboardLayout() {
               <Globe className="w-3.5 h-3.5 text-sky-500" />
               <span>{language === 'vi' ? 'VI' : 'EN'}</span>
             </button>
+
+            {/* Chuông tổng hợp cảnh báo toàn đội xe (1..9, >9 => 9+) */}
+            <FleetAlertBell tenantId={tenantId} />
 
             <div className="w-px h-6 bg-slate-200"></div>
 
