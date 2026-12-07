@@ -40,7 +40,6 @@ import {
 import {
   getOfflineSyncSnapshot,
   subscribeOfflineSyncState,
-  syncOfflineQueueGlobally,
   type GlobalOfflineSyncState,
 } from '../utils/offlineSyncManager';
 import {
@@ -55,8 +54,9 @@ import {
   ZoomIn, Download, Truck, User,
   History, MapPin, Phone, BellRing,
   Flame, ShieldCheck, Siren, Power, Loader2,
-  CloudUpload, CheckCircle2, RefreshCw
+  CloudUpload, CheckCircle2, RefreshCw, Route
 } from 'lucide-react';
+import VehicleRoutePlayback from '../components/VehicleRoutePlayback';
 
 // === KIỂU DỮ LIỆU BẰNG CHỨNG AI DMS ===
 export interface AiEvidenceItem {
@@ -716,6 +716,10 @@ export default function LiveTracking() {
   const { language, t } = useLanguage();
   const [searchParams] = useSearchParams();
   const plateParam = searchParams.get('plate');
+  const viewParam = searchParams.get('view');
+  const [rightViewMode, setRightViewMode] = useState<'AI_MONITOR' | 'ROUTE_PLAYBACK'>(() =>
+    viewParam === 'route' ? 'ROUTE_PLAYBACK' : 'AI_MONITOR'
+  );
 
   const getVehicleStatusLabel = (status: string, fallback: string) => {
     if (status === 'NORMAL') return t('tracking.statusSafeNormal');
@@ -919,7 +923,6 @@ export default function LiveTracking() {
   // Trạng thái báo động còi cabin khẩn cấp (chỉ dùng cho thao tác của người điều hành)
   const [cabinAlarmAlert, setCabinAlarmAlert] = useState<string | null>(null);
   // Ghi nhớ khóa cảnh báo đỏ đã được người dùng chủ động đóng để không tự bật lại sau mỗi chu kỳ polling
-  const [dismissedEmergencyKey, setDismissedEmergencyKey] = useState<string | null>(null);
   // Tham chiếu tab Camera giả lập mở song song (tránh đè tab hiện tại & tránh mở trùng tab)
   const cameraWindowRef = useRef<Window | null>(null);
   // Bộ nhớ tạm địa chỉ thực tế đã Reverse Geocoding theo ô lưới GPS (tọa độ gốc vẫn giữ nguyên trong state/DB)
@@ -1234,18 +1237,24 @@ export default function LiveTracking() {
   // Trạng thái đang xử lý nút Bật / Tắt Camera phục vụ demo
   const [isTogglingCamera, setIsTogglingCamera] = useState<boolean>(false);
 
-  // Tự động chọn xe khi có query param từ trang Tổng quan
+  // Tự động chọn xe & chuyển tab khi bấm từ Chuông cảnh báo hoặc trang Tổng quan
   useEffect(() => {
-    if (!plateParam) return;
-    const found = vehicles.find(
-      v => v.plate.toLowerCase() === plateParam.toLowerCase() || v.id.toLowerCase() === plateParam.toLowerCase()
-    );
-    if (!found) return;
+    if (!plateParam && !viewParam) return;
+    const found = plateParam
+      ? vehicles.find(
+          (v) =>
+            v.plate.toLowerCase() === plateParam.toLowerCase() ||
+            v.id.toLowerCase() === plateParam.toLowerCase() ||
+            matchesPlate(v.plate, plateParam)
+        )
+      : undefined;
     const timer = window.setTimeout(() => {
-      setSelectedVehicleId(found.id);
+      if (found) setSelectedVehicleId(found.id);
+      if (viewParam === 'ai') setRightViewMode('AI_MONITOR');
+      else if (viewParam === 'route') setRightViewMode('ROUTE_PLAYBACK');
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [plateParam, vehicles]);
+  }, [plateParam, viewParam, vehicles]);
 
   // Reset ảnh xem trước, ảnh bằng chứng cũ và hiệu ứng cảnh báo mới ngay khi chuyển phương tiện để không lẫn ảnh/địa chỉ giữa các camera
   useEffect(() => {
@@ -1731,58 +1740,6 @@ export default function LiveTracking() {
     return 'SAFE';
   }, [previewEvidence, currentEvidence, aiServiceStatus, activeVehicle]);
 
-  // Thông báo đỏ khẩn cấp thời gian thực: CHỈ hiển thị khi thực sự có xe đang ở mức ĐỎ (khớp 100% với danh sách & ảnh bằng chứng)
-  const liveEmergencyBanner = useMemo(() => {
-    const redVehicles = vehicles
-      .filter((v) => v.status === 'ALERT_RED' || v.status === 'ALERT_DROWSY')
-      .sort((a, b) => (b.lastUpdatedAt || 0) - (a.lastUpdatedAt || 0));
-
-    if (redVehicles.length === 0) return null;
-
-    const target = redVehicles[0];
-    const isTargetActive = Boolean(activeVehicle && activeVehicle.id === target.id);
-    const liveReasonRaw =
-      (isTargetActive && !previewEvidence && currentEvidence?.alertLevel === 'RED' && currentEvidence.typeName) ||
-      (target.recentEvidence?.alertLevel === 'RED' && target.recentEvidence.typeName) ||
-      (aiServiceStatus?.latestAlert?.alertLevel === 'RED' &&
-      aiServiceStatus.vehiclePlate &&
-      matchesPlate(aiServiceStatus.vehiclePlate, target.plate)
-        ? aiServiceStatus.latestAlert.reason
-        : '') ||
-      target.recentEvidence?.typeName ||
-      target.statusLabel;
-
-    const evidenceId =
-      (isTargetActive && !previewEvidence && currentEvidence?.id) ||
-      target.recentEvidence?.id ||
-      'red';
-    const timeLabel =
-      (isTargetActive && !previewEvidence && currentEvidence?.time && currentEvidence.time !== '--:--:--'
-        ? currentEvidence.time
-        : target.recentEvidence?.time && target.recentEvidence.time !== '--:--:--'
-          ? target.recentEvidence.time
-          : '') || target.lastSeen;
-
-    const hasRealDriver =
-      Boolean(target.driver) &&
-      target.driver !== 'Chưa xếp tài' &&
-      target.driver !== 'Đang vận hành';
-
-    const bannerKey = `${target.plate}:${evidenceId}:${liveReasonRaw}`;
-    if (dismissedEmergencyKey === bannerKey) return null;
-
-    return {
-      key: bannerKey,
-      vehicleId: target.id,
-      plate: target.plate,
-      driverName: hasRealDriver ? target.driver : '',
-      reasonText: formatEmergencyViolationLabel(liveReasonRaw),
-      timeLabel,
-      otherRedCount: Math.max(0, redVehicles.length - 1),
-      isSelected: isTargetActive,
-    };
-  }, [vehicles, activeVehicle, previewEvidence, currentEvidence, aiServiceStatus, dismissedEmergencyKey, language]);
-
   // Tiêu đề hành vi vi phạm: Đồng bộ 100% với bức ảnh chụp vi phạm đang hiển thị
   const behaviorTitle = useMemo(() => {
     if (previewEvidence?.typeName) {
@@ -2195,80 +2152,41 @@ export default function LiveTracking() {
             <span className="truncate">
               {offlineSyncState.counts.totalItems > 0
                 ? (language === 'vi'
-                  ? `Đang chờ đồng bộ ngoại tuyến: ${offlineSyncState.counts.alertCount} cảnh báo • ${offlineSyncState.counts.evidenceCount} ảnh vi phạm`
-                  : `Pending offline sync: ${offlineSyncState.counts.alertCount} alerts • ${offlineSyncState.counts.evidenceCount} evidence photos`)
+                  ? `Đã lưu cục bộ: ${offlineSyncState.counts.alertCount} cảnh báo • ${offlineSyncState.counts.evidenceCount} ảnh vi phạm`
+                  : `Saved locally: ${offlineSyncState.counts.alertCount} alerts • ${offlineSyncState.counts.evidenceCount} evidence photos`)
                 : offlineSyncState.lastSyncNotice}
             </span>
           </div>
-          {offlineSyncState.counts.totalItems > 0 && offlineSyncState.isOnline && (
-            <button
-              type="button"
-              onClick={() => void syncOfflineQueueGlobally()}
-              disabled={offlineSyncState.isSyncing}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-60"
-            >
+          {offlineSyncState.counts.totalItems > 0 && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100/90 border border-amber-300/80 text-amber-900 text-[11px] font-semibold shrink-0">
               <RefreshCw
-                className={`w-3.5 h-3.5 ${offlineSyncState.isSyncing ? 'animate-spin' : ''}`}
+                className={`w-3.5 h-3.5 ${offlineSyncState.isOnline ? 'animate-spin text-amber-700' : 'text-amber-600'}`}
               />
               <span>
-                {offlineSyncState.isSyncing
-                  ? (language === 'vi' ? 'Đang đồng bộ...' : 'Syncing...')
-                  : (language === 'vi' ? 'Đồng bộ ngay' : 'Sync Now')}
+                {offlineSyncState.isOnline
+                  ? (language === 'vi' ? 'Đang tự động đồng bộ...' : 'Auto-syncing...')
+                  : (language === 'vi' ? 'Tự động đồng bộ khi có mạng' : 'Auto-syncs when online')}
               </span>
-            </button>
+            </span>
           )}
         </div>
       )}
 
-      {/* Thanh thông báo khẩn cấp Mức Đỏ (chỉ hiện khi thực sự có xe đang Cảnh báo đỏ) hoặc phản hồi phát còi */}
-      {(cabinAlarmAlert || liveEmergencyBanner) && (
-        <div className="mx-4 mt-3 px-4 py-2.5 bg-rose-600 text-white text-xs font-semibold rounded-xl shadow-sm flex items-center justify-between gap-3">
+      {/* Phản hồi gọn khi người điều hành chủ động bấm phát còi cảnh báo cabin */}
+      {cabinAlarmAlert && (
+        <div className="mx-4 mt-3 px-3.5 py-2 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-sm flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
-            <Siren className="w-4 h-4 shrink-0" />
-            {cabinAlarmAlert ? (
-              <span className="truncate">{cabinAlarmAlert}</span>
-            ) : liveEmergencyBanner ? (
-              <span className="truncate">
-                {language === 'vi' ? 'Cảnh báo khẩn cấp xe ' : 'Emergency Alert — Vehicle '}<strong>{liveEmergencyBanner.plate}</strong>
-                {liveEmergencyBanner.driverName ? ` (${liveEmergencyBanner.driverName})` : ''}:{' '}
-                {liveEmergencyBanner.reasonText}
-                {liveEmergencyBanner.timeLabel ? ` · ${liveEmergencyBanner.timeLabel}` : ''}
-                {liveEmergencyBanner.otherRedCount > 0
-                  ? (language === 'vi'
-                    ? ` (+${liveEmergencyBanner.otherRedCount} xe khác)`
-                    : ` (+${liveEmergencyBanner.otherRedCount} more)`)
-                  : ''}
-              </span>
-            ) : null}
+            <Siren className="w-4 h-4 shrink-0 text-rose-400" />
+            <span className="truncate">{cabinAlarmAlert}</span>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {!cabinAlarmAlert && liveEmergencyBanner && !liveEmergencyBanner.isSelected && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedVehicleId(liveEmergencyBanner.vehicleId);
-                  setPreviewEvidence(null);
-                }}
-                className="px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 text-white text-[11px] font-semibold cursor-pointer transition-colors"
-              >
-                {language === 'vi' ? 'Xem xe' : 'View Vehicle'}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                if (cabinAlarmAlert) {
-                  setCabinAlarmAlert(null);
-                } else if (liveEmergencyBanner) {
-                  setDismissedEmergencyKey(liveEmergencyBanner.key);
-                }
-              }}
-              className="p-1 hover:bg-rose-700 rounded-md cursor-pointer"
-              aria-label={language === 'vi' ? 'Đóng thông báo' : 'Dismiss notification'}
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setCabinAlarmAlert(null)}
+            className="p-1 hover:bg-slate-800 rounded-md cursor-pointer shrink-0"
+            aria-label={language === 'vi' ? 'Đóng thông báo' : 'Dismiss notification'}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -2537,32 +2455,65 @@ export default function LiveTracking() {
               </div>
             </div>
 
-            {/* 1 Huy hiệu trạng thái thời gian thực đồng bộ 100% với danh sách xe bên trái */}
-            <span
-              className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border whitespace-nowrap shrink-0 transition-colors ${
-                activeVehicleLiveAlertLevel === 'RED'
-                  ? 'bg-rose-50 text-rose-700 border-rose-200'
-                  : activeVehicleLiveAlertLevel === 'ORANGE'
-                    ? 'bg-orange-50 text-orange-700 border-orange-200'
-                    : activeVehicleLiveAlertLevel === 'YELLOW'
-                      ? 'bg-amber-50 text-amber-800 border-amber-200'
-                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-              }`}
-            >
-              {activeVehicleLiveAlertLevel === 'RED' ? (
-                <Flame className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-              ) : activeVehicleLiveAlertLevel === 'ORANGE' ? (
-                <AlertTriangle className="w-3.5 h-3.5 text-orange-600 shrink-0" />
-              ) : activeVehicleLiveAlertLevel === 'YELLOW' ? (
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              ) : (
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              )}
-              <span>{activeVehicleLiveAlertLabel}</span>
-            </span>
+            {/* Chuyển nhanh Giám sát AI <-> Xem lại lộ trình + Huy hiệu trạng thái */}
+            <div className="flex items-center gap-2 flex-wrap shrink-0">
+              <div className="inline-flex items-center bg-slate-100 border border-slate-200/80 p-0.5 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setRightViewMode('AI_MONITOR')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+                    rightViewMode === 'AI_MONITOR'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Camera className="w-3.5 h-3.5 text-sky-600" />
+                  <span>{language === 'vi' ? 'Giám sát AI' : 'AI Monitor'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRightViewMode('ROUTE_PLAYBACK')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+                    rightViewMode === 'ROUTE_PLAYBACK'
+                      ? 'bg-sky-600 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Route className="w-3.5 h-3.5" />
+                  <span>{language === 'vi' ? 'Xem lại lộ trình' : 'Route Playback'}</span>
+                </button>
+              </div>
+
+              {/* 1 Huy hiệu trạng thái thời gian thực đồng bộ 100% với danh sách xe bên trái */}
+              <span
+                className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border whitespace-nowrap shrink-0 transition-colors ${
+                  activeVehicleLiveAlertLevel === 'RED'
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : activeVehicleLiveAlertLevel === 'ORANGE'
+                      ? 'bg-orange-50 text-orange-700 border-orange-200'
+                      : activeVehicleLiveAlertLevel === 'YELLOW'
+                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                }`}
+              >
+                {activeVehicleLiveAlertLevel === 'RED' ? (
+                  <Flame className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                ) : activeVehicleLiveAlertLevel === 'ORANGE' ? (
+                  <AlertTriangle className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+                ) : activeVehicleLiveAlertLevel === 'YELLOW' ? (
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                ) : (
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                )}
+                <span>{activeVehicleLiveAlertLabel}</span>
+              </span>
+            </div>
           </div>
 
-          {/* 2. Vùng Cuộn Nội Dung: Cockpit + 3 Folder Lịch Sử */}
+          {/* 2. Vùng Cuộn Nội Dung: Xem lại lộ trình HOẶC Cockpit AI DMS + 3 Folder Lịch Sử */}
+          {rightViewMode === 'ROUTE_PLAYBACK' ? (
+            <VehicleRoutePlayback vehicle={activeVehicle} />
+          ) : (
           <div className="flex-1 overflow-y-auto space-y-4 pr-0.5">
 
             {/* =============================================================
@@ -3039,6 +2990,7 @@ export default function LiveTracking() {
             </section>
 
           </div>
+          )}
             </>
           )}
         </div>

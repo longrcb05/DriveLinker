@@ -31,6 +31,8 @@ import {
   syncOfflineQueueGlobally,
 } from '../utils/offlineSyncManager';
 import type { OfflineSyncCounts } from '../utils/offlineAlertQueue';
+
+const nowEpochMs = (): number => Date.now();
 import {
   LocalOfflineAiEngine,
   preloadOfflineFaceLandmarker,
@@ -267,16 +269,6 @@ function drawSmartFaceBox(
   ctx.fillStyle = '#ffffff';
   ctx.fillText(cleanLabel, badgeX + padX, badgeY + 17);
   ctx.restore();
-}
-
-function emitCameraStoppedSync(sessionId: string, plate: string, deviceCode: string): void {
-  broadcastCameraSync({
-    type: 'CAMERA_STOPPED',
-    sessionId,
-    plate,
-    deviceCode,
-    sentAt: Date.now(),
-  });
 }
 
 export default function DriverCamera() {
@@ -1069,7 +1061,13 @@ export default function DriverCamera() {
     reconnectAttemptRef.current = 0;
 
     if (wasRunning && prevSession) {
-      emitCameraStoppedSync(prevSession, prevPlate, prevDevice);
+      broadcastCameraSync({
+        type: 'CAMERA_STOPPED',
+        sessionId: prevSession,
+        plate: prevPlate,
+        deviceCode: prevDevice,
+        sentAt: nowEpochMs(),
+      });
     }
 
     if (wakeLockRef.current) {
@@ -1188,10 +1186,6 @@ export default function DriverCamera() {
       clearTimeout(localAiLoopTimerRef.current);
       localAiLoopTimerRef.current = null;
     }
-  };
-
-  const syncOfflineQueueNow = () => {
-    void syncOfflineQueueGlobally();
   };
 
   /**
@@ -1984,8 +1978,8 @@ export default function DriverCamera() {
                     ? 'Ngoại tuyến — Camera AI & cảnh báo cabin đang hoạt động cục bộ'
                     : 'Đang ngoại tuyến — Camera & cảnh báo vẫn hoạt động cục bộ khi bật'
                   : isLocalAiActive
-                    ? 'AI cục bộ đang giám sát — Chờ kết nối lại máy chủ'
-                    : 'Đang chờ đồng bộ dữ liệu ngoại tuyến'}
+                    ? 'AI cục bộ đang giám sát — Tự động kết nối lại máy chủ'
+                    : 'Đã có mạng — Tự động đồng bộ dữ liệu ngoại tuyến'}
               </span>
               {pendingOfflineCounts.totalItems > 0 && (
                 <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-900 font-mono font-bold text-[11px]">
@@ -1997,16 +1991,15 @@ export default function DriverCamera() {
               )}
             </div>
 
-            {isOnline && pendingOfflineCounts.totalItems > 0 && (
-              <button
-                type="button"
-                onClick={() => void syncOfflineQueueNow()}
-                disabled={isSyncingOffline}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-60"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOffline ? 'animate-spin' : ''}`} />
-                <span>{isSyncingOffline ? 'Đang đồng bộ...' : 'Đồng bộ ngay'}</span>
-              </button>
+            {pendingOfflineCounts.totalItems > 0 && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-semibold shrink-0">
+                <RefreshCw className={`w-3.5 h-3.5 ${isOnline || isSyncingOffline ? 'animate-spin text-amber-700' : 'text-amber-600'}`} />
+                <span>
+                  {isOnline || isSyncingOffline
+                    ? 'Đang tự động đồng bộ...'
+                    : 'Tự động đồng bộ khi có mạng'}
+                </span>
+              </span>
             )}
           </div>
         )}

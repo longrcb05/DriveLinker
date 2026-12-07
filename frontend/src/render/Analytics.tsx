@@ -732,6 +732,7 @@ export default function Analytics() {
       localStorage.setItem(resolutionNotesKey, JSON.stringify(nextNotes));
       setResolvedEvents(nextResolved);
       setResolutionNotes(nextNotes);
+      window.dispatchEvent(new Event('dl_fleet_alerts_updated'));
       if (backendEvents !== null) {
         setBackendEvents((prev) =>
           prev
