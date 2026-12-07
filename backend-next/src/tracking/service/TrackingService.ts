@@ -1,6 +1,7 @@
 import prisma from '@/lib/prisma';
 import { AppError } from '@/common/errors/ApiErrorHandler';
 import { resolveOrCreateMonitoringSession } from '@/monitoring/service/MonitoringSessionHelper';
+import { haversineDistanceKm, isValidGpsCoord } from '@/common/geo/ReverseGeocodeService';
 
 export type VehicleGpsStatus = 'VALID' | 'STALE' | 'NO_GPS' | 'INVALID';
 
@@ -193,6 +194,7 @@ export class TrackingService {
       vehiclePlate?: string;
       latitude: number;
       longitude: number;
+      speed?: number;
       movementStatus?: 'MOVING' | 'STOPPED' | 'PARKED';
       recordedAt?: string;
     }
@@ -231,13 +233,39 @@ export class TrackingService {
 
     const recordedAt = payload.recordedAt ? new Date(payload.recordedAt) : new Date();
     const validRecordedAt = Number.isNaN(recordedAt.getTime()) ? new Date() : recordedAt;
-    const nextMovement = payload.movementStatus || vehicle.movementStatus || 'MOVING';
+
+    // Tính tốc độ thực tế (km/h): ưu tiên payload.speed, nếu không có thì suy luận từ quãng đường di chuyển
+    let resolvedSpeed = 0;
+    if (typeof payload.speed === 'number' && Number.isFinite(payload.speed) && payload.speed >= 0) {
+      resolvedSpeed = Math.min(200, Math.round(payload.speed * 10) / 10);
+    } else if (
+      isValidGpsCoord(vehicle.lastLatitude, vehicle.lastLongitude) &&
+      vehicle.lastSeenAt
+    ) {
+      const elapsedHours = (validRecordedAt.getTime() - vehicle.lastSeenAt.getTime()) / (1000 * 60 * 60);
+      if (elapsedHours > 0.0002 && elapsedHours <= 0.5) {
+        const distKm = haversineDistanceKm(
+          vehicle.lastLatitude as number,
+          vehicle.lastLongitude as number,
+          lat,
+          lng
+        );
+        const computed = distKm / elapsedHours;
+        if (Number.isFinite(computed) && computed >= 1 && computed <= 160) {
+          resolvedSpeed = Math.round(computed * 10) / 10;
+        }
+      }
+    }
+
+    const nextMovement =
+      payload.movementStatus || (resolvedSpeed >= 3 ? 'MOVING' : vehicle.movementStatus || 'MOVING');
 
     await prisma.vehicle.update({
       where: { id: vehicle.id },
       data: {
         lastLatitude: lat,
         lastLongitude: lng,
+        lastSpeed: resolvedSpeed,
         lastSeenAt: validRecordedAt,
         movementStatus: nextMovement,
       },
@@ -253,7 +281,7 @@ export class TrackingService {
           monitoringSessionId: session.id,
           latitude: lat,
           longitude: lng,
-          speed: 0,
+          speed: resolvedSpeed,
           recordedAt: validRecordedAt,
         },
       });
@@ -266,6 +294,7 @@ export class TrackingService {
       plateNumber: vehicle.licensePlate,
       latitude: lat,
       longitude: lng,
+      speed: resolvedSpeed,
       movementStatus: nextMovement,
       lastSeenAt: validRecordedAt.toISOString(),
       gpsStatus: 'VALID' as VehicleGpsStatus,

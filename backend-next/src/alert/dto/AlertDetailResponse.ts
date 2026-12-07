@@ -29,7 +29,10 @@ export class AlertDetailResponse {
 
   // Dữ liệu mở rộng
   licensePlate?: string;
+  vehiclePlate?: string;
   vehicleModel?: string;
+  driverName?: string | null;
+  warningTier: 'RED' | 'ORANGE' | 'YELLOW';
   resolverName?: string;
 
   constructor(alert: AlertWithRelations) {
@@ -51,9 +54,35 @@ export class AlertDetailResponse {
     this.receivedAt = alert.receivedAt;
     this.resolvedAt = alert.resolvedAt;
 
+    const sevUpper = String(alert.severityLevel || '').toUpperCase();
+    const typeUpper = String(alert.alertType || '').toUpperCase();
+    const score = typeof alert.drowsinessScore === 'number' ? alert.drowsinessScore : 0;
+    if (
+      sevUpper === 'RED' ||
+      sevUpper === 'CRITICAL' ||
+      sevUpper === 'HIGH' ||
+      typeUpper.includes('DROWS') ||
+      typeUpper.includes('MICROSLEEP') ||
+      typeUpper.includes('HEAD_DROP') ||
+      score >= 90
+    ) {
+      this.warningTier = 'RED';
+    } else if (
+      sevUpper === 'ORANGE' ||
+      typeUpper.includes('DEEP_YAWN') ||
+      typeUpper.includes('REPEATED') ||
+      score >= 75
+    ) {
+      this.warningTier = 'ORANGE';
+    } else {
+      this.warningTier = 'YELLOW';
+    }
+
     if (alert.vehicle) {
       this.licensePlate = alert.vehicle.licensePlate;
+      this.vehiclePlate = alert.vehicle.licensePlate;
       this.vehicleModel = `${alert.vehicle.brand || ''} ${alert.vehicle.model || ''}`.trim();
+      this.driverName = alert.vehicle.driverName ?? null;
     }
     if (alert.resolver) {
       this.resolverName = alert.resolver.fullName;
