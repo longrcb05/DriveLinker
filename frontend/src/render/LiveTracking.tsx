@@ -2298,20 +2298,21 @@ export default function LiveTracking() {
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-slate-50 font-sans">
 
       {/* =========================================================================
-          1. HEADER TỔNG (TỐI GIẢN, GỌN GÀNG)
+          1. HEADER TỔNG (TỐI GIẢN, GỌN GÀNG TRÊN CẢ MOBILE & DESKTOP)
           ========================================================================= */}
-      <div className="px-5 py-2.5 shrink-0 bg-white border-b border-slate-200/80 flex items-center justify-between gap-3">
+      <div className="px-3 sm:px-5 py-2.5 shrink-0 bg-white border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest min-w-0">
           <span>{t('common.menu')}</span>
-          <ChevronRight className="w-3 h-3 mx-2 shrink-0" />
+          <ChevronRight className="w-3 h-3 mx-1.5 sm:mx-2 shrink-0" />
           <span className="text-sky-600 truncate">{t('nav.tracking')}</span>
         </div>
 
         {/* Trạng thái tổng quan Camera + Nút bật/tắt nhanh ngay trên thanh tiêu đề */}
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200/80 text-[11px] font-mono text-slate-700">
-            <span className={`w-2 h-2 rounded-full ${aiServiceStatus?.online ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-            <span>{aiServiceStatus?.online ? 'CAMERA ONLINE' : 'CAMERA OFFLINE'}</span>
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200/80 text-[10px] sm:text-[11px] font-mono text-slate-700">
+            <span className={`w-2 h-2 rounded-full shrink-0 ${aiServiceStatus?.online ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+            <span className="hidden sm:inline">{aiServiceStatus?.online ? 'CAMERA ONLINE' : 'CAMERA OFFLINE'}</span>
+            <span className="sm:hidden">{aiServiceStatus?.online ? 'ONLINE' : 'OFFLINE'}</span>
           </div>
 
           {isCloudBrowser && !aiServiceStatus?.online ? (
@@ -2427,12 +2428,12 @@ export default function LiveTracking() {
       {/* =========================================================================
           2. KHÔNG GIAN LÀM VIỆC CHÍNH: CỘT TRÁI (LIST XE) + CỘT PHẢI (AI DMS & 3 FOLDER)
           ========================================================================= */}
-      <div className="flex-1 flex flex-col lg:flex-row gap-4 p-3 sm:p-4 overflow-y-auto lg:overflow-hidden min-h-0">
+      <div className="flex-1 flex flex-col lg:flex-row gap-3 sm:gap-4 p-3 sm:p-4 pb-8 lg:pb-4 overflow-y-auto lg:overflow-hidden min-h-0">
 
         {/* -------------------------------------------------------------
             CỘT BÊN TRÁI: DANH SÁCH XE (TỐI GIẢN, DỄ QUÉT NHANH)
             ------------------------------------------------------------- */}
-        <aside className="w-full lg:w-[304px] max-h-72 lg:max-h-none bg-white rounded-xl border border-slate-200/80 flex flex-col shrink-0 overflow-hidden">
+        <aside className="w-full lg:w-[304px] max-h-60 sm:max-h-72 lg:max-h-none bg-white rounded-xl border border-slate-200/80 flex flex-col shrink-0 overflow-hidden">
           {/* Header Danh sách xe */}
           <div className="p-3.5 border-b border-slate-100 shrink-0 space-y-2.5">
             <div className="flex items-center justify-between">
@@ -2632,7 +2633,7 @@ export default function LiveTracking() {
         {/* -------------------------------------------------------------
             CỘT BÊN PHẢI: KHUNG GIÁM SÁT AI DMS & 3 FOLDER BẰNG CHỨNG
             ------------------------------------------------------------- */}
-        <div className="flex-1 flex flex-col overflow-hidden min-h-0 gap-4">
+        <div className="flex-1 flex flex-col lg:overflow-hidden min-h-0 gap-3 sm:gap-4 min-w-0">
           {!activeVehicle ? (
             <div className="flex-1 bg-white rounded-2xl border border-slate-200/90 shadow-xs flex flex-col items-center justify-center p-8 text-center text-slate-500">
               <Truck className="w-12 h-12 text-slate-300 mb-3" />
@@ -2689,7 +2690,7 @@ export default function LiveTracking() {
                         : (language === 'vi' ? 'Chưa xác định vị trí' : 'Location unavailable'));
                     return (
                       <span
-                        className="inline-flex items-center gap-1 truncate max-w-[380px]"
+                        className="inline-flex items-center gap-1 truncate max-w-full sm:max-w-[380px]"
                         title={
                           hasCoords && activeHeaderCoords
                             ? `${displayLoc} · GPS: ${activeHeaderCoords.lat.toFixed(5)}, ${activeHeaderCoords.lng.toFixed(5)}`
@@ -2768,12 +2769,12 @@ export default function LiveTracking() {
           {rightViewMode === 'ROUTE_PLAYBACK' ? (
             <VehicleRoutePlayback vehicle={activeVehicle} />
           ) : (
-          <div className="flex-1 overflow-y-auto space-y-4 pr-0.5">
+          <div className="flex-1 lg:overflow-y-auto space-y-4 lg:pr-0.5">
 
             {/* =============================================================
                 CARD CHÍNH: KHUNG ẢNH AI & BẢNG THÔNG SỐ ĐỒNG BỘ
                 ============================================================= */}
-            <section className="bg-white rounded-xl border border-slate-200/80 p-4 space-y-3.5">
+            <section className="bg-white rounded-xl border border-slate-200/80 p-3 sm:p-4 space-y-3.5">
               {/* Header gọn */}
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
                 <div className="flex items-center gap-2">

@@ -40,7 +40,7 @@ import {
   ChevronRight, ChevronLeft, Truck, AlertTriangle,
   MapPin, CheckCircle2, RefreshCw,
   Clock, Wallet, TrendingUp, BellRing, Wrench, X, Search, Lock,
-  ArrowUpRight, Navigation, Eye, Radio, Calendar, FileText, Target
+  ArrowUpRight, Navigation, Eye, Calendar, FileText, Target
 } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
@@ -584,11 +584,11 @@ export default function Overview() {
               vehicle: plate,
               time: a.occurredAt
                 ? new Date(a.occurredAt).toLocaleTimeString('vi-VN', {
-                    timeZone: 'Asia/Ho_Chi_Minh',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hour12: false,
-                  })
+                  timeZone: 'Asia/Ho_Chi_Minh',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  hour12: false,
+                })
                 : 'Vừa xong',
               message: a.message || a.alertMessage || a.description || 'Phát hiện dấu hiệu rủi ro an toàn từ camera AI'
             };
@@ -768,11 +768,11 @@ export default function Overview() {
               ...v,
               ...(hasLiveCoords
                 ? {
-                    lat: msg.lat as number,
-                    lng: msg.lng as number,
-                    gpsStatus: 'VALID' as VehicleGpsStatus,
-                    lastSeenAt: new Date(msg.timestamp || Date.now()).toISOString(),
-                  }
+                  lat: msg.lat as number,
+                  lng: msg.lng as number,
+                  gpsStatus: 'VALID' as VehicleGpsStatus,
+                  lastSeenAt: new Date(msg.timestamp || Date.now()).toISOString(),
+                }
                 : {}),
               safetyStatus: liveSafety,
             };
@@ -838,16 +838,16 @@ export default function Overview() {
       backendContracts !== null
         ? backendContracts
         : (() => {
-            try {
-              const raw = localStorage.getItem('sys_e_contracts');
-              const parsed: unknown = raw ? JSON.parse(raw) : [];
-              return Array.isArray(parsed)
-                ? (parsed as OverviewContractItem[]).filter((c) => !c.tenantId || c.tenantId === tenantId)
-                : [];
-            } catch {
-              return [];
-            }
-          })();
+          try {
+            const raw = localStorage.getItem('sys_e_contracts');
+            const parsed: unknown = raw ? JSON.parse(raw) : [];
+            return Array.isArray(parsed)
+              ? (parsed as OverviewContractItem[]).filter((c) => !c.tenantId || c.tenantId === tenantId)
+              : [];
+          } catch {
+            return [];
+          }
+        })();
 
     sourceContracts.forEach((c) => {
       if (c.status === 'CANCELLED') return;
@@ -1025,21 +1025,21 @@ export default function Overview() {
       `}</style>
 
       {/* ================= KHU VỰC CHÍNH ================= */}
-      <div className="flex-1 overflow-auto p-6 space-y-6 relative">
+      <div className="flex-1 overflow-auto p-3.5 sm:p-6 pb-8 space-y-4 sm:space-y-6 relative min-w-0">
 
         {/* HEADER BREADCRUMB & LIVE CONTROLS */}
-        <div className="flex flex-col sm:flex-row justify-between sm:items-end gap-4">
-          <div>
-            <div className="flex items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">
+        <div className="flex flex-col sm:flex-row justify-between sm:items-end gap-3 sm:gap-4">
+          <div className="min-w-0">
+            <div className="flex items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 sm:mb-2">
               <span>{t('common.menu')}</span>
-              <ChevronRight className="w-3 h-3 mx-2" />
-              <span className="text-sky-600">{t('overview.breadcrumbOverview')}</span>
+              <ChevronRight className="w-3 h-3 mx-1.5 sm:mx-2 shrink-0" />
+              <span className="text-sky-600 truncate">{t('overview.breadcrumbOverview')}</span>
             </div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">{t('overview.title')}</h2>
-            <p className="text-xs text-slate-500 mt-1">{t('overview.subtitle')}</p>
+            <h2 className="text-xl sm:text-3xl font-extrabold text-slate-900 tracking-tight leading-tight">{t('overview.title')}</h2>
+            <p className="text-xs text-slate-500 mt-1 leading-relaxed">{t('overview.subtitle')}</p>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 self-start sm:self-auto shrink-0">
             <button
               onClick={() => fetchDashboardData('manual')}
               disabled={isLoading}
@@ -1051,8 +1051,8 @@ export default function Overview() {
           </div>
         </div>
 
-        {/* HÀNG 1: THẺ THỐNG KÊ KPI TƯƠNG TÁC (MICRO-ANIMATION ICONS) */}
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5 sm:gap-4">
+        {/* HÀNG 1: THẺ THỐNG KÊ KPI TƯƠNG TÁC (2x2 + FULL-WIDTH ALERT TRÊN MOBILE, 5 CỘT TRÊN DESKTOP) */}
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
           <StatCard
             title={t('overview.kpiTotal')}
             value={isLoading ? '...' : kpiStats.totalVehicles}
@@ -1094,70 +1094,71 @@ export default function Overview() {
             badge={t('overview.badgePaused')}
           />
 
-          {/* Thẻ Cảnh Báo AI Nguy Hiểm */}
+          {/* Thẻ Cảnh Báo AI Nguy Hiểm — trải trọn hàng (col-span-2) trên Mobile để không bị trống 1 nửa hàng */}
           <div
             onClick={() => setActivePanel('ALERTS')}
-            className={`group p-4 sm:p-5 rounded-2xl border cursor-pointer transition-all duration-300 relative overflow-hidden flex flex-col justify-between ${activePanel === 'ALERTS'
-              ? 'border-rose-500 bg-rose-50/90 ring-2 ring-rose-300 shadow-md scale-[1.02]'
+            className={`col-span-2 lg:col-span-1 group p-4 sm:p-5 rounded-2xl border cursor-pointer transition-all duration-300 relative overflow-hidden flex flex-col justify-between ${activePanel === 'ALERTS'
+              ? 'border-rose-500 bg-rose-50/90 ring-2 ring-rose-300 shadow-md scale-[1.01] lg:scale-[1.02]'
               : 'border-rose-100 bg-white hover:border-rose-300 hover:shadow-xs hover:-translate-y-0.5'
               }`}
           >
-            <div className="absolute top-0 right-0 w-20 h-20 bg-rose-500/10 rounded-bl-full pointer-events-none transition-all group-hover:scale-110" />
+            <div className="absolute top-0 right-0 w-24 h-24 lg:w-20 lg:h-20 bg-rose-500/10 rounded-bl-full pointer-events-none transition-all group-hover:scale-110" />
 
-            <div className="flex justify-between items-start mb-2 relative z-10">
+            <div className="flex justify-between items-start mb-2 relative z-10 gap-2">
               <span className="text-[10px] font-bold text-rose-600 uppercase tracking-wider">{t('overview.kpiAlerts')}</span>
-              <div className="p-2 bg-rose-100/80 text-rose-600 rounded-xl transition-transform duration-300 group-hover:scale-125 group-hover:rotate-12 shadow-xs">
+              <div className="p-2 bg-rose-100/80 text-rose-600 rounded-xl transition-transform duration-300 group-hover:scale-110 shadow-xs shrink-0">
                 <AlertTriangle className="w-4 h-4 animate-pulse" />
               </div>
             </div>
 
-            <div className="relative z-10">
-              <h3 className="text-3xl sm:text-4xl font-black text-rose-600 tracking-tight">
+            <div className="relative z-10 flex items-end justify-between lg:block gap-3">
+              <h3 className="text-3xl sm:text-4xl font-black text-rose-600 tracking-tight leading-none">
                 {isLoading ? '...' : kpiStats.aiAlerts}
               </h3>
-              <p className="text-[11px] font-semibold text-rose-500/90 mt-1 flex items-center gap-1">
-                <Radio className="w-3 h-3 animate-ping text-rose-500" /> {t('overview.kpiAlertsSub')}
+              <p className="text-[11px] font-semibold text-rose-600/90 lg:mt-1.5 flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
+                <span>{t('overview.kpiAlertsSub')}</span>
               </p>
             </div>
           </div>
         </div>
 
         {/* HÀNG 2: BẢN ĐỒ GOOGLE MAPS LIVE TRACKING & HIỆU SUẤT DOANH THU GỌN GÀNG */}
-        <div className="flex flex-col lg:flex-row gap-6 min-h-[500px] lg:h-[530px]">
+        <div className="flex flex-col lg:flex-row gap-4 sm:gap-6 lg:h-[530px]">
 
           {/* Bản đồ Live Tracking Tích Hợp Google Maps API */}
           <div className="flex-[2] bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden flex flex-col relative z-0 min-h-[420px] lg:min-h-0">
 
-            {/* Header của Bản Đồ - Thiết kế 2 tầng chuẩn Telematics Enterprise, thoáng đãng, không bị chèn ép */}
+            {/* Header của Bản Đồ - Thiết kế 2 tầng chuẩn Mobile & Desktop, tuyệt đối không chồng lấn */}
             <div className="p-3 sm:px-4 sm:py-3 bg-white border-b border-slate-100 flex flex-col gap-2.5 shrink-0 z-10">
               {/* Tầng 1: Tiêu đề bản đồ & Bộ chuyển đổi Bản đồ / Vệ tinh */}
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-8 h-8 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0 border border-sky-100/80 shadow-2xs">
                     <MapPin className="w-4 h-4" />
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-xs sm:text-sm font-extrabold text-slate-800 uppercase tracking-wider whitespace-nowrap">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h3 className="text-xs sm:text-sm font-extrabold text-slate-800 uppercase tracking-wide leading-tight">
                         {language === 'vi' ? 'Bản Đồ Giám Sát Đội Xe' : 'Live Fleet Tracking Map'}
                       </h3>
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80 shadow-2xs">
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80 shadow-2xs shrink-0">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                         Live
                       </span>
                     </div>
-                    <p className="text-[10px] text-slate-400 font-medium truncate">
+                    <p className="text-[11px] sm:text-[10px] text-slate-400 font-medium truncate mt-0.5">
                       {language === 'vi' ? 'Tọa độ GPS & trạng thái an toàn AI cập nhật thời gian thực' : 'Real-time GPS telemetry & AI safety status'}
                     </p>
                   </div>
                 </div>
 
-                {/* Bộ chuyển chế độ Bản đồ Google Maps */}
-                <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200/90 text-xs shrink-0 shadow-2xs">
+                {/* Bộ chuyển chế độ Bản đồ Google Maps — trải đều 2 nút trên mobile để không đè tiêu đề */}
+                <div className="grid grid-cols-2 sm:inline-flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200/90 text-xs shrink-0 shadow-2xs w-full sm:w-auto">
                   <button
                     type="button"
                     onClick={() => setMapType('m')}
-                    className={`px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer ${mapType === 'm'
+                    className={`px-3 py-1.5 sm:py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer text-center ${mapType === 'm'
                       ? 'bg-white text-sky-600 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
                       }`}
@@ -1167,7 +1168,7 @@ export default function Overview() {
                   <button
                     type="button"
                     onClick={() => setMapType('y')}
-                    className={`px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer ${mapType === 'y'
+                    className={`px-3 py-1.5 sm:py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer text-center ${mapType === 'y'
                       ? 'bg-white text-sky-600 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
                       }`}
@@ -1182,16 +1183,14 @@ export default function Overview() {
                 <button
                   type="button"
                   onClick={() => setSafetyFilter('ALL')}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer shrink-0 border ${
-                    safetyFilter === 'ALL'
-                      ? 'bg-slate-800 text-white border-slate-800 shadow-xs'
-                      : 'bg-slate-50 text-slate-600 border-slate-200/80 hover:bg-slate-100'
-                  }`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer shrink-0 border ${safetyFilter === 'ALL'
+                    ? 'bg-slate-800 text-white border-slate-800 shadow-xs'
+                    : 'bg-slate-50 text-slate-600 border-slate-200/80 hover:bg-slate-100'
+                    }`}
                 >
                   <span>{language === 'vi' ? 'Tất cả xe' : 'All Fleet'}</span>
-                  <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${
-                    safetyFilter === 'ALL' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
-                  }`}>
+                  <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${safetyFilter === 'ALL' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
+                    }`}>
                     {mapVehicles.length}
                   </span>
                 </button>
@@ -1201,17 +1200,15 @@ export default function Overview() {
                   type="button"
                   onClick={() => setSafetyFilter(prev => prev === 'RED' ? 'ALL' : 'RED')}
                   title={language === 'vi' ? 'Lọc xe Cảnh báo đỏ' : 'Filter Red Alert'}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer shrink-0 ${
-                    safetyFilter === 'RED'
-                      ? 'bg-rose-600 border-rose-600 text-white shadow-xs ring-2 ring-rose-200'
-                      : 'bg-rose-50/80 hover:bg-rose-100/70 border-rose-200/80 text-rose-700'
-                  }`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer shrink-0 ${safetyFilter === 'RED'
+                    ? 'bg-rose-600 border-rose-600 text-white shadow-xs ring-2 ring-rose-200'
+                    : 'bg-rose-50/80 hover:bg-rose-100/70 border-rose-200/80 text-rose-700'
+                    }`}
                 >
                   <span className={`w-2 h-2 rounded-full shrink-0 ${safetyFilter === 'RED' ? 'bg-white' : 'bg-rose-500 animate-pulse'}`} />
                   <span>{t('overview.statusRed')}</span>
-                  <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${
-                    safetyFilter === 'RED' ? 'bg-white/20 text-white' : 'bg-rose-200/80 text-rose-800'
-                  }`}>
+                  <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${safetyFilter === 'RED' ? 'bg-white/20 text-white' : 'bg-rose-200/80 text-rose-800'
+                    }`}>
                     {vehicles.filter((v) => v.safetyStatus === 'RED' || v.safetyStatus === 'ALERT').length}
                   </span>
                 </button>
@@ -1221,17 +1218,15 @@ export default function Overview() {
                   type="button"
                   onClick={() => setSafetyFilter(prev => prev === 'ORANGE' ? 'ALL' : 'ORANGE')}
                   title={language === 'vi' ? 'Lọc xe Cảnh báo cam' : 'Filter Orange Alert'}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer shrink-0 ${
-                    safetyFilter === 'ORANGE'
-                      ? 'bg-orange-500 border-orange-500 text-white shadow-xs ring-2 ring-orange-200'
-                      : 'bg-orange-50/80 hover:bg-orange-100/70 border-orange-200/80 text-orange-800'
-                  }`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer shrink-0 ${safetyFilter === 'ORANGE'
+                    ? 'bg-orange-500 border-orange-500 text-white shadow-xs ring-2 ring-orange-200'
+                    : 'bg-orange-50/80 hover:bg-orange-100/70 border-orange-200/80 text-orange-800'
+                    }`}
                 >
                   <span className={`w-2 h-2 rounded-full shrink-0 ${safetyFilter === 'ORANGE' ? 'bg-white' : 'bg-orange-500'}`} />
                   <span>{t('overview.statusOrange')}</span>
-                  <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${
-                    safetyFilter === 'ORANGE' ? 'bg-white/20 text-white' : 'bg-orange-200/80 text-orange-900'
-                  }`}>
+                  <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${safetyFilter === 'ORANGE' ? 'bg-white/20 text-white' : 'bg-orange-200/80 text-orange-900'
+                    }`}>
                     {vehicles.filter((v) => v.safetyStatus === 'ORANGE').length}
                   </span>
                 </button>
@@ -1241,17 +1236,15 @@ export default function Overview() {
                   type="button"
                   onClick={() => setSafetyFilter(prev => prev === 'YELLOW' ? 'ALL' : 'YELLOW')}
                   title={language === 'vi' ? 'Lọc xe Cảnh báo vàng' : 'Filter Yellow Warning'}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer shrink-0 ${
-                    safetyFilter === 'YELLOW'
-                      ? 'bg-amber-500 border-amber-500 text-white shadow-xs ring-2 ring-amber-200'
-                      : 'bg-amber-50/80 hover:bg-amber-100/70 border-amber-200/80 text-amber-800'
-                  }`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer shrink-0 ${safetyFilter === 'YELLOW'
+                    ? 'bg-amber-500 border-amber-500 text-white shadow-xs ring-2 ring-amber-200'
+                    : 'bg-amber-50/80 hover:bg-amber-100/70 border-amber-200/80 text-amber-800'
+                    }`}
                 >
                   <span className={`w-2 h-2 rounded-full shrink-0 ${safetyFilter === 'YELLOW' ? 'bg-white' : 'bg-amber-500'}`} />
                   <span>{t('overview.statusYellow')}</span>
-                  <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${
-                    safetyFilter === 'YELLOW' ? 'bg-white/20 text-white' : 'bg-amber-200/80 text-amber-900'
-                  }`}>
+                  <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${safetyFilter === 'YELLOW' ? 'bg-white/20 text-white' : 'bg-amber-200/80 text-amber-900'
+                    }`}>
                     {vehicles.filter((v) => v.safetyStatus === 'YELLOW' || v.safetyStatus === 'WARNING').length}
                   </span>
                 </button>
@@ -1261,17 +1254,15 @@ export default function Overview() {
                   type="button"
                   onClick={() => setSafetyFilter(prev => prev === 'GREEN' ? 'ALL' : 'GREEN')}
                   title={language === 'vi' ? 'Lọc xe An toàn' : 'Filter Safe Vehicles'}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer shrink-0 ${
-                    safetyFilter === 'GREEN'
-                      ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs ring-2 ring-emerald-200'
-                      : 'bg-emerald-50/80 hover:bg-emerald-100/70 border-emerald-200/80 text-emerald-800'
-                  }`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer shrink-0 ${safetyFilter === 'GREEN'
+                    ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs ring-2 ring-emerald-200'
+                    : 'bg-emerald-50/80 hover:bg-emerald-100/70 border-emerald-200/80 text-emerald-800'
+                    }`}
                 >
                   <span className={`w-2 h-2 rounded-full shrink-0 ${safetyFilter === 'GREEN' ? 'bg-white' : 'bg-emerald-500'}`} />
                   <span>{t('overview.statusGreen')}</span>
-                  <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${
-                    safetyFilter === 'GREEN' ? 'bg-white/20 text-white' : 'bg-emerald-200/80 text-emerald-900'
-                  }`}>
+                  <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${safetyFilter === 'GREEN' ? 'bg-white/20 text-white' : 'bg-emerald-200/80 text-emerald-900'
+                    }`}>
                     {vehicles.filter((v) => v.safetyStatus === 'GREEN' || (!['RED', 'ALERT', 'ORANGE', 'YELLOW', 'WARNING'].includes(v.safetyStatus))).length}
                   </span>
                 </button>
@@ -1434,14 +1425,14 @@ export default function Overview() {
 
           {/* Module Phân quyền: Hiệu suất Doanh thu (Thiết kế Tinh tế, Đầy đặn & Cao cấp) */}
           <div className="flex-[1] bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between overflow-hidden min-h-[420px] lg:min-h-0">
-            {/* Header Doanh Thu - Tiêu đề 1 dòng duy nhất, không bao giờ bị vỡ dòng */}
-            <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-100 bg-gradient-to-r from-slate-50/90 via-white to-slate-50/50 flex items-center justify-between shrink-0 gap-2">
+            {/* Header Doanh Thu - Linh hoạt trên màn hình điện thoại, không đè bộ chọn tháng */}
+            <div className="px-3.5 py-3 sm:px-5 sm:py-3.5 border-b border-slate-100 bg-gradient-to-r from-slate-50/90 via-white to-slate-50/50 flex flex-wrap items-center justify-between shrink-0 gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-500/15 to-teal-500/10 text-emerald-600 flex items-center justify-center border border-emerald-500/20 shadow-2xs shrink-0">
                   <Wallet className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider whitespace-nowrap">
+                  <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider leading-tight">
                     {t('overview.revPerformance')}
                   </h3>
                   <p className="text-[10px] text-slate-400 font-medium truncate">
@@ -1648,9 +1639,14 @@ export default function Overview() {
         </div>
       </div>
 
-      {/* ================= KHU VỰC CHI TIẾT (RIGHT DRAWER) ================= */}
+      {/* ================= KHU VỰC CHI TIẾT (RIGHT DRAWER — OVERLAY SHEET TRÊN MOBILE, CỘT PHẢI TRÊN DESKTOP) ================= */}
       {activePanel && (
-        <div className="w-[420px] bg-white border-l border-slate-200 shadow-2xl flex flex-col z-40 animate-in slide-in-from-right duration-300">
+        <div className="fixed inset-0 z-50 flex justify-end lg:static lg:inset-auto lg:z-40">
+          <div
+            className="absolute inset-0 bg-slate-900/40 backdrop-blur-[1px] lg:hidden"
+            onClick={() => { setActivePanel(null); setSearchTerm(''); }}
+          />
+          <div className="relative w-full max-w-[420px] lg:w-[420px] h-full bg-white border-l border-slate-200 shadow-2xl flex flex-col z-10 animate-in slide-in-from-right duration-300">
 
           {/* Drawer Header */}
           <div className="p-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/80 shrink-0">
@@ -1749,15 +1745,14 @@ export default function Overview() {
                     <div className="flex justify-between items-start mb-2">
                       <span className="font-mono font-bold text-slate-800 text-base group-hover:text-sky-600 transition-colors">{v.id}</span>
                       <div className="flex items-center gap-1.5">
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          v.gpsStatus === 'VALID'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : v.gpsStatus === 'STALE'
-                              ? 'bg-slate-100 text-slate-600 border border-slate-200'
-                              : v.gpsStatus === 'INVALID'
-                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                : 'bg-amber-50 text-amber-800 border border-amber-200'
-                        }`}>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${v.gpsStatus === 'VALID'
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : v.gpsStatus === 'STALE'
+                            ? 'bg-slate-100 text-slate-600 border border-slate-200'
+                            : v.gpsStatus === 'INVALID'
+                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                              : 'bg-amber-50 text-amber-800 border border-amber-200'
+                          }`}>
                           {v.gpsStatus === 'VALID'
                             ? (language === 'vi' ? 'GPS hợp lệ' : 'Valid GPS')
                             : v.gpsStatus === 'STALE'
@@ -1799,13 +1794,14 @@ export default function Overview() {
               </div>
             )}
           </div>
+          </div>
         </div>
       )}
 
       {/* Toast thông báo Làm mới dữ liệu */}
       {refreshToast?.show && (
         <div
-          className={`fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-xl border text-xs font-bold transition-all animate-in fade-in slide-in-from-bottom-4 duration-300 ${
+          className={`fixed bottom-4 left-3 right-3 sm:left-auto sm:right-6 sm:bottom-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-xl border text-xs font-bold transition-all animate-in fade-in slide-in-from-bottom-4 duration-300 ${
             refreshToast.type === 'success'
               ? 'bg-emerald-600 text-white border-emerald-500 shadow-emerald-600/20'
               : 'bg-rose-600 text-white border-rose-500 shadow-rose-600/20'
@@ -1839,28 +1835,28 @@ const StatCard = ({ title, value, icon: Icon, color, onClick, active, desc, badg
   return (
     <div
       onClick={onClick}
-      className={`group p-4 sm:p-5 rounded-2xl border cursor-pointer transition-all duration-300 flex flex-col justify-between select-none relative overflow-hidden ${active
-        ? `${scheme.border} ${scheme.bg} shadow-md ring-2 ${scheme.activeRing} scale-[1.02]`
+      className={`group p-3.5 sm:p-5 rounded-2xl border cursor-pointer transition-all duration-300 flex flex-col justify-between select-none relative overflow-hidden ${active
+        ? `${scheme.border} ${scheme.bg} shadow-md ring-2 ${scheme.activeRing} scale-[1.01] sm:scale-[1.02]`
         : 'border-slate-200/80 bg-white hover:border-slate-300 hover:shadow-xs hover:-translate-y-0.5'
         }`}
     >
-      <div className="flex justify-between items-start mb-2">
-        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{title}</span>
-        <div className={`p-2 rounded-xl transition-all duration-300 group-hover:scale-120 group-hover:rotate-6 ${scheme.iconBg}`}>
+      <div className="flex justify-between items-start gap-2 mb-2">
+        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">{title}</span>
+        <div className={`p-1.5 sm:p-2 rounded-xl transition-all duration-300 group-hover:scale-110 shrink-0 ${scheme.iconBg}`}>
           <Icon className="w-4 h-4 transition-transform duration-300" />
         </div>
       </div>
 
       <div>
-        <div className="flex items-baseline justify-between">
-          <h3 className="text-3xl sm:text-4xl font-black text-slate-800 tracking-tight">{value}</h3>
+        <div className="flex items-baseline justify-between gap-1.5 flex-wrap">
+          <h3 className="text-2xl sm:text-4xl font-black text-slate-800 tracking-tight leading-none">{value}</h3>
           {badge && (
-            <span className="text-[10px] font-semibold text-slate-400 bg-slate-50 px-2 py-0.5 rounded border border-slate-100">
+            <span className="text-[10px] font-semibold text-slate-500 bg-slate-50 px-1.5 sm:px-2 py-0.5 rounded border border-slate-100 whitespace-nowrap">
               {badge}
             </span>
           )}
         </div>
-        <p className="text-[11px] font-medium text-slate-400 mt-1">{desc}</p>
+        <p className="text-[11px] font-medium text-slate-400 mt-1.5 leading-snug line-clamp-2">{desc}</p>
       </div>
     </div>
   );
