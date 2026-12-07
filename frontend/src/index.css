@@ -1,5 +1,23 @@
 @import "tailwindcss";
 
+/* Chống tràn ngang trên màn hình điện thoại & hỗ trợ cuộn ngang mượt không hiện thanh cuộn thô */
+html,
+body,
+#root {
+  max-width: 100%;
+  overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 /* Mobile Navigation Drawer (Top-layer <dialog> + CSS Scroll Snap + Scroll-driven backdrop) */
 .MobileDrawer {
   --drawer-width: min(17.5rem, 82dvw, 100dvw - 24px);

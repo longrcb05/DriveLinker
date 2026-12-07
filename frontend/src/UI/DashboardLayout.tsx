@@ -342,6 +342,39 @@ export default function DashboardLayout() {
               </div>
 
               <div className="py-4 px-3 space-y-1">
+                {accessibleTenants.length > 1 && !isAdminImpersonating && (
+                  <div className="mb-3 pb-3 border-b border-slate-800/80 px-1">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2 mb-1.5">
+                      {language === 'vi' ? 'Chuyển doanh nghiệp' : 'Switch Enterprise'}
+                    </div>
+                    <div className="space-y-1">
+                      {accessibleTenants.map((item) => {
+                        const isActive = item.id === tenantId || item.code === tenantCode;
+                        return (
+                          <button
+                            key={`drawer-tenant-${item.id}`}
+                            type="button"
+                            onClick={() => {
+                              closeMobileDrawer();
+                              handleSwitchCompany(item);
+                            }}
+                            className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                              isActive
+                                ? 'bg-sky-500/20 text-sky-300 font-bold border border-sky-500/30'
+                                : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <Building2 className="w-3.5 h-3.5 shrink-0 text-sky-400" />
+                              <span className="truncate">{item.name}</span>
+                            </span>
+                            {isActive && <Check className="w-3.5 h-3.5 shrink-0 text-sky-400" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
                 {filteredMenu.map((item) => {
                   const Icon = item.icon;
                   const isCurrent =
@@ -489,98 +522,105 @@ export default function DashboardLayout() {
       </aside>
 
       <main className="flex-1 flex flex-col h-dvh min-w-0 overflow-hidden relative">
-        <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between lg:justify-end px-3 sm:px-6 shrink-0 z-40 shadow-sm">
+        <header className="h-14 sm:h-16 bg-white border-b border-slate-200 flex items-center justify-between lg:justify-end gap-2 px-3 sm:px-6 shrink-0 z-40 shadow-sm">
           {/* Nút mở Menu Mobile + Logo gọn trên điện thoại (< 1024px) */}
-          <div className="flex lg:hidden items-center gap-2.5 min-w-0">
+          <div className="flex lg:hidden items-center gap-2 min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => void openMobileDrawer()}
               aria-label="Mở menu điều hướng"
               aria-expanded={isMobileMenuOpen}
               aria-controls="mobile-nav-drawer"
-              className="p-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 cursor-pointer shrink-0"
+              className="w-9 h-9 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-transform"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div
-              className="flex items-center gap-2 cursor-pointer min-w-0"
+              className="flex items-center gap-2 cursor-pointer shrink-0"
               onClick={() => navigate('/overview')}
             >
-              <div className="w-8 h-8 bg-gradient-to-tr from-[#0284C7] to-[#0EA5E9] rounded-lg flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 bg-gradient-to-tr from-[#0284C7] to-[#0EA5E9] rounded-lg flex items-center justify-center shrink-0 shadow-xs">
                 <Truck className="w-4 h-4 text-white" />
               </div>
-              <span className="font-bold text-sm text-slate-900 truncate">DriveLinker</span>
+              <span className="hidden sm:inline font-bold text-sm text-slate-900 whitespace-nowrap">DriveLinker</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-4 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
             {/* Bộ chuyển đổi Doanh nghiệp Đa chi nhánh (Multi-Tenant Company Switcher) */}
             {accessibleTenants.length > 1 && !isAdminImpersonating && (
-              <div className="relative">
+              <div className="relative min-w-0">
                 <button
                   type="button"
                   onClick={() => setIsCompanyDropdownOpen(!isCompanyDropdownOpen)}
-                  className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50/70 hover:bg-sky-100 text-xs font-semibold text-sky-900 transition-all shadow-sm"
+                  className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50/70 hover:bg-sky-100 text-[11px] sm:text-xs font-semibold text-sky-900 transition-all shadow-2xs cursor-pointer max-w-[126px] sm:max-w-[190px]"
                   title={language === 'vi' ? 'Chuyển đổi doanh nghiệp' : 'Switch Enterprise'}
                 >
-                  <Building2 className="w-3.5 h-3.5 text-sky-600" />
-                  <span className="max-w-[140px] truncate">{tenantName}</span>
-                  <ChevronDown className={`w-3.5 h-3.5 text-sky-600 transition-transform ${isCompanyDropdownOpen ? 'rotate-180' : ''}`} />
+                  <Building2 className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                  <span className="truncate">{tenantName}</span>
+                  <ChevronDown className={`w-3.5 h-3.5 text-sky-600 shrink-0 transition-transform ${isCompanyDropdownOpen ? 'rotate-180' : ''}`} />
                 </button>
                 {isCompanyDropdownOpen && (
-                  <div className="absolute right-0 mt-2 w-64 rounded-xl bg-white p-1.5 shadow-xl border border-slate-200 z-50 animate-in fade-in zoom-in-95 duration-150">
-                    <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 mb-1">
-                      {language === 'vi' ? 'Doanh nghiệp liên kết' : 'Linked Enterprises'}
-                    </div>
-                    {accessibleTenants.map((item) => {
-                      const isActive = item.id === tenantId || item.code === tenantCode;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => handleSwitchCompany(item)}
-                          className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-                            isActive
-                              ? 'bg-sky-50 text-sky-800 font-bold'
-                              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2">
-                            <Building2 className={`w-3.5 h-3.5 ${isActive ? 'text-sky-600' : 'text-slate-400'}`} />
-                            <div className="text-left">
-                              <div className="leading-tight">{item.name}</div>
-                              <div className="text-[10px] text-slate-400 font-mono">{item.code} • {item.role}</div>
+                  <>
+                    <div
+                      className="fixed inset-0 z-40 sm:hidden"
+                      onClick={() => setIsCompanyDropdownOpen(false)}
+                    />
+                    <div className="fixed left-3 right-3 top-[60px] sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-64 rounded-xl bg-white p-1.5 shadow-xl border border-slate-200 z-50 animate-in fade-in zoom-in-95 duration-150">
+                      <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 mb-1">
+                        {language === 'vi' ? 'Doanh nghiệp liên kết' : 'Linked Enterprises'}
+                      </div>
+                      {accessibleTenants.map((item) => {
+                        const isActive = item.id === tenantId || item.code === tenantCode;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => handleSwitchCompany(item)}
+                            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                              isActive
+                                ? 'bg-sky-50 text-sky-800 font-bold'
+                                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Building2 className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-sky-600' : 'text-slate-400'}`} />
+                              <div className="text-left min-w-0">
+                                <div className="leading-tight truncate">{item.name}</div>
+                                <div className="text-[10px] text-slate-400 font-mono truncate">{item.code} • {item.role}</div>
+                              </div>
                             </div>
-                          </div>
-                          {isActive && <Check className="w-3.5 h-3.5 text-sky-600" />}
-                        </button>
-                      );
-                    })}
-                  </div>
+                            {isActive && <Check className="w-3.5 h-3.5 shrink-0 text-sky-600" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
                 )}
               </div>
             )}
 
             {/* Language Switcher */}
             <button
+              type="button"
               onClick={toggleLanguage}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:border-sky-300 hover:bg-sky-50/50 text-xs font-bold text-slate-700 transition-all shadow-sm"
+              className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg border border-slate-200 hover:border-sky-300 hover:bg-sky-50/50 text-[11px] sm:text-xs font-bold text-slate-700 transition-all shadow-2xs shrink-0 cursor-pointer"
               title="Chuyển đổi ngôn ngữ / Switch Language"
             >
-              <Globe className="w-3.5 h-3.5 text-sky-500" />
+              <Globe className="w-3.5 h-3.5 text-sky-500 shrink-0" />
               <span>{language === 'vi' ? 'VI' : 'EN'}</span>
             </button>
 
             {/* Chuông tổng hợp cảnh báo toàn đội xe (1..9, >9 => 9+) */}
             <FleetAlertBell tenantId={tenantId} />
 
-            <div className="w-px h-6 bg-slate-200"></div>
+            <div className="hidden sm:block w-px h-6 bg-slate-200 shrink-0"></div>
 
-            <div className="flex items-center gap-3 cursor-pointer hover:bg-slate-50 p-1.5 rounded-lg transition-colors">
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs ${isAdminImpersonating ? 'bg-rose-100 text-rose-600 border border-rose-200' : 'bg-sky-100 text-sky-600 border border-sky-200'}`}>
+            <div className="flex items-center gap-2.5 cursor-pointer hover:bg-slate-50 p-0.5 sm:p-1.5 rounded-lg transition-colors shrink-0">
+              <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${isAdminImpersonating ? 'bg-rose-100 text-rose-600 border border-rose-200' : 'bg-sky-100 text-sky-600 border border-sky-200'}`}>
                 {isAdminImpersonating ? 'A' : 'U'}
               </div>
-              <div className="hidden sm:block">
+              <div className="hidden md:block">
                 <p className="text-xs font-bold text-slate-700 leading-none">{t('common.account')}</p>
                 <p className="text-[10px] text-slate-500 mt-1 font-medium tracking-wide">
                   {tenantName} •
@@ -596,21 +636,21 @@ export default function DashboardLayout() {
         <Outlet />
 
         {isAdminImpersonating && (
-          <div className="core-toolbar absolute bottom-6 left-1/2 -translate-x-1/2 bg-slate-900 border border-slate-700 shadow-2xl rounded-full px-6 py-3 flex items-center gap-4 z-50 animate-in slide-in-from-bottom-10">
-            <div className="flex items-center gap-2 mr-4 border-r border-slate-700 pr-4">
+          <div className="core-toolbar fixed sm:absolute bottom-3 sm:bottom-6 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 bg-slate-900 border border-slate-700 shadow-2xl rounded-2xl sm:rounded-full px-3 sm:px-6 py-2.5 sm:py-3 flex flex-wrap items-center justify-center gap-2 sm:gap-4 z-50 animate-in slide-in-from-bottom-10">
+            <div className="flex items-center gap-2 sm:mr-2 sm:border-r border-slate-700 sm:pr-4">
               <div className="w-2 h-2 bg-rose-500 rounded-full animate-ping absolute"></div>
               <div className="w-2 h-2 bg-rose-500 rounded-full relative"></div>
-              <span className="text-xs font-bold text-rose-400 uppercase tracking-widest">Core Mode</span>
+              <span className="text-[11px] sm:text-xs font-bold text-rose-400 uppercase tracking-widest">Core Mode</span>
             </div>
-            <button onClick={handleFixSystem} className="text-slate-300 hover:text-white text-sm font-bold flex items-center gap-2 transition-colors">
+            <button onClick={handleFixSystem} className="text-slate-300 hover:text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-colors">
               <Settings2 className="w-4 h-4 text-sky-400" /> Cấu hình & Sửa lỗi
             </button>
             <button
               onClick={handleSync}
               disabled={syncState === 'IDLE' || syncState === 'SYNCING'}
-              className={`ml-2 px-4 py-2 rounded-full text-sm font-bold flex items-center gap-2 transition-all ${syncState === 'STAGED' ? 'bg-rose-600 text-white hover:bg-rose-700 shadow-lg shadow-rose-500/30' : 'bg-slate-800 text-slate-500 cursor-not-allowed'}`}
+              className={`px-3 sm:px-4 py-1.5 sm:py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all ${syncState === 'STAGED' ? 'bg-rose-600 text-white hover:bg-rose-700 shadow-lg shadow-rose-500/30' : 'bg-slate-800 text-slate-500 cursor-not-allowed'}`}
             >
-              <RefreshCw className={`w-4 h-4 ${syncState === 'SYNCING' ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${syncState === 'SYNCING' ? 'animate-spin' : ''}`} />
               {syncState === 'SYNCING' ? 'Đang đẩy...' : 'Đồng bộ hệ thống'}
             </button>
           </div>

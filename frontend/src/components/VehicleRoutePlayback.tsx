@@ -739,9 +739,9 @@ export default function VehicleRoutePlayback({ vehicle }: VehicleRoutePlaybackPr
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap w-full sm:w-auto">
             {/* 5 nút mốc thời gian */}
-            <div className="inline-flex items-center bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl gap-1">
+            <div className="flex flex-wrap sm:inline-flex items-center bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl gap-1">
               {PRESETS.map((item) => {
                 const isActive = preset === item.id;
                 return (
@@ -749,7 +749,7 @@ export default function VehicleRoutePlayback({ vehicle }: VehicleRoutePlaybackPr
                     key={item.id}
                     type="button"
                     onClick={() => handleSelectPreset(item.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1 ${
+                    className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1 ${
                       isActive
                         ? 'bg-sky-600 text-white shadow-xs'
                         : 'text-slate-600 hover:bg-white hover:text-slate-900'
