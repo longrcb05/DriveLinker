@@ -128,12 +128,12 @@ def _init_models() -> None:
             try:
                 _yolo_model = YOLO(candidate)
                 _yolo_model_name = os.path.basename(candidate)
-                # Warmup 1 khung ảnh rỗng ở imgsz=320 trên CPU để khung hình đầu tiên của tài xế không bị trễ cold-start
+                # Warmup 1 khung ảnh rỗng ở đúng chuẩn 640x480 giống localhost main.py
                 try:
-                    _yolo_model(np.zeros((240, 320, 3), dtype=np.uint8), imgsz=320, conf=0.5, max_det=1, verbose=False, device="cpu")
+                    _yolo_model(np.zeros((Config.FRAME_HEIGHT, Config.FRAME_WIDTH, 3), dtype=np.uint8), conf=getattr(Config, "YOLO_CONF_THRESHOLD", 0.45), max_det=1, verbose=False, device="cpu")
                 except Exception:
                     pass
-                print(f"✅ [CloudAI] Đã nạp & warmup YOLO model (imgsz=320, cpu): {candidate}")
+                print(f"✅ [CloudAI] Đã nạp & warmup YOLO model (chuẩn 640x480 giống localhost main.py): {candidate}")
                 break
             except Exception as exc:
                 print(f"⚠️ [CloudAI] Lỗi nạp YOLO {candidate}: {exc}")
@@ -477,24 +477,31 @@ class CloudCameraSession:
         self.face_was_lost = False
         self.distraction_count = 0
 
-        # Peak Frame Buffer (giống main.py)
+        # Peak Frame Buffer (giống main.py) — lưu kèm chính xác bộ chỉ số EAR/MAR đo được tại đúng khung hình đỉnh điểm
         self.best_eye_frame: Optional[np.ndarray] = None
         self.best_eye_box: Optional[List[int]] = None
         self.min_ear_val = 999.0
+        self.best_eye_ear: Optional[float] = None
+        self.best_eye_mar: Optional[float] = None
 
         self.best_mouth_frame: Optional[np.ndarray] = None
         self.best_mouth_box: Optional[List[int]] = None
         self.max_mar_val = -1.0
+        self.best_mouth_ear: Optional[float] = None
+        self.best_mouth_mar: Optional[float] = None
 
         self.best_head_frame: Optional[np.ndarray] = None
         self.best_head_box: Optional[List[int]] = None
         self.max_pitch_val = -999.0
+        self.best_head_ear: Optional[float] = None
+        self.best_head_mar: Optional[float] = None
 
         # FPS thực tế (EMA), bộ đếm cadence YOLO & đồng bộ IoT định kỳ
         self.prev_mono = time.monotonic()
         self.fps = 0.0
         self.frame_seq = 0
-        self.yolo_every_n = max(1, int(os.getenv("YOLO_EVERY_N_FRAMES", "5")))
+        # Mặc định chạy YOLO ở MỌI khung hình (yolo_every_n=1) giống 100% localhost main.py
+        self.yolo_every_n = max(1, int(os.getenv("YOLO_EVERY_N_FRAMES", "1")))
         self.cached_yolo_box: Optional[List[int]] = None
         self.cached_yolo_label: Optional[str] = None
         self.cached_yolo_conf = 0.0
@@ -579,8 +586,11 @@ class CloudCameraSession:
             self.best_eye_frame = self.best_mouth_frame = self.best_head_frame = None
             self.best_eye_box = self.best_mouth_box = self.best_head_box = None
             self.min_ear_val = 999.0
+            self.best_eye_ear = self.best_eye_mar = None
             self.max_mar_val = -1.0
+            self.best_mouth_ear = self.best_mouth_mar = None
             self.max_pitch_val = -999.0
+            self.best_head_ear = self.best_head_mar = None
             self.frame_seq = 0
             self.cached_yolo_box = None
             self.cached_yolo_label = None
@@ -620,33 +630,20 @@ class CloudCameraSession:
             best_yolo_conf = 0.0
             yolo_conf_thresh = getattr(Config, "YOLO_CONF_THRESHOLD", 0.45)
 
-            # Giữ nguyên ảnh gốc 640x480 cho Peak Frame & Bằng chứng;
-            # MediaPipe dùng bản xem 320x240 để giảm 4x chi phí copy/chuyển màu (landmark chuẩn hóa [0..1] giữ nguyên độ chính xác 100%)
-            if fw > 360:
-                mp_input_bgr = cv2.resize(frame, (320, int(round(320 * fh / float(fw)))), interpolation=cv2.INTER_LINEAR)
-            else:
-                mp_input_bgr = frame
-            rgb_frame = cv2.cvtColor(mp_input_bgr, cv2.COLOR_BGR2RGB)
+            # Đồng bộ 100% pipeline nhận diện gốc của localhost main.py:
+            # 1. Không thu nhỏ khung hình về 320x240 — giữ nguyên khung gốc 640x480 cho cả YOLO và MediaPipe FaceLandmarker
+            #    để bảo toàn độ nhạy nhận diện mắt/miệng/khuôn mặt trong điều kiện thiếu sáng hoặc đeo kính.
+            rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             with _model_lock:
-                # 1. Chạy MediaPipe FaceLandmarker TRƯỚC (~12-20ms CPU) để trích xuất EAR/MAR/Pitch tức thời
-                results_mp = None
-                if _face_landmarker is not None:
-                    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
-                    results_mp = _face_landmarker.detect(mp_image)
-
-                mp_has_face = bool(results_mp and results_mp.face_landmarks)
-
-                # 2. YOLO best.pt tối ưu tốc độ trên HF CPU: imgsz=320 (nhanh gấp 4x so với 640)
-                #    + chạy định kỳ mỗi N=5 khung (hoặc ngay lập tức khi MediaPipe không thấy mặt)
+                # 1. Pipeline YOLO (y hệt main.py: chạy trực tiếp trên frame gốc, không ép imgsz=320)
                 should_run_yolo = (
                     _yolo_model is not None
-                    and ((self.frame_seq % self.yolo_every_n == 1) or (not mp_has_face and self.frame_seq % 2 == 1))
+                    and (self.yolo_every_n <= 1 or (self.frame_seq % self.yolo_every_n == 1))
                 )
                 if should_run_yolo and _yolo_model is not None:
                     try:
                         results = _yolo_model(
                             frame,
-                            imgsz=320,
                             conf=yolo_conf_thresh,
                             max_det=1,
                             verbose=False,
@@ -672,14 +669,15 @@ class CloudCameraSession:
                     except Exception as yolo_exc:
                         print(f"⚠️ [CloudAI] YOLO frame inference skipped: {yolo_exc}")
 
-                if mp_has_face:
-                    best_yolo_box = self.cached_yolo_box
-                    best_yolo_label = self.cached_yolo_label
-                    best_yolo_conf = self.cached_yolo_conf
-                elif should_run_yolo:
-                    best_yolo_box = self.cached_yolo_box
-                    best_yolo_label = self.cached_yolo_label
-                    best_yolo_conf = self.cached_yolo_conf
+                best_yolo_box = self.cached_yolo_box
+                best_yolo_label = self.cached_yolo_label
+                best_yolo_conf = self.cached_yolo_conf
+
+                # 2. Pipeline MediaPipe FaceLandmarker trên nguyên ảnh gốc 640x480 (y hệt main.py)
+                results_mp = None
+                if _face_landmarker is not None:
+                    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
+                    results_mp = _face_landmarker.detect(mp_image)
 
             raw_face_box: Optional[List[int]] = None
             fm = self.fatigue_manager
@@ -715,32 +713,44 @@ class CloudCameraSession:
                 if self.is_face_missing_alerting:
                     self.is_face_missing_alerting = False
 
+                # Tính đồng thời cả EAR, MAR, Pitch trên cùng 1 khung hình trước khi lưu Peak Frame Buffer
+                # để mỗi ảnh đỉnh điểm lưu trọn vẹn đúng cặp (EAR, MAR) thật đo được tại đúng khoảnh khắc chụp ảnh
                 if Config.ENABLE_EYE_DETECTION:
                     ear = calculate_ear(landmarks)
                     ear_val_float = float(ear[2] if isinstance(ear, (tuple, list)) else ear)
+                if Config.ENABLE_YAWN_DETECTION:
+                    mar = float(calculate_mar(landmarks))
+                if Config.ENABLE_HEAD_DETECTION:
+                    pitch_val = float(calculate_head_pitch(landmarks))
+
+                if Config.ENABLE_EYE_DETECTION and ear is not None and ear_val_float is not None:
                     if ear_val_float <= Config.EAR_CLOSED:
                         if self.best_eye_frame is None or ear_val_float < self.min_ear_val:
                             self.min_ear_val = ear_val_float
                             self.best_eye_frame = frame.copy()
                             self.best_eye_box = list(smoothed_face_box) if smoothed_face_box else None
+                            self.best_eye_ear = ear_val_float
+                            self.best_eye_mar = mar
                     fm.update_eyes(ear, current_loop_time)
 
-                if Config.ENABLE_YAWN_DETECTION:
-                    mar = float(calculate_mar(landmarks))
+                if Config.ENABLE_YAWN_DETECTION and mar is not None:
                     if mar >= getattr(Config, "MAR_LIGHT_YAWN", 0.70):
                         if self.best_mouth_frame is None or mar > self.max_mar_val:
                             self.max_mar_val = mar
                             self.best_mouth_frame = frame.copy()
                             self.best_mouth_box = list(smoothed_face_box) if smoothed_face_box else None
+                            self.best_mouth_ear = ear_val_float
+                            self.best_mouth_mar = mar
                     fm.update_mouth(mar, current_loop_time)
 
-                if Config.ENABLE_HEAD_DETECTION:
-                    pitch_val = float(calculate_head_pitch(landmarks))
+                if Config.ENABLE_HEAD_DETECTION and pitch_val is not None:
                     if pitch_val > Config.HEAD_DROP_ANGLE:
                         if self.best_head_frame is None or pitch_val > self.max_pitch_val:
                             self.max_pitch_val = pitch_val
                             self.best_head_frame = frame.copy()
                             self.best_head_box = list(smoothed_face_box) if smoothed_face_box else None
+                            self.best_head_ear = ear_val_float
+                            self.best_head_mar = mar
                     fm.update_head(pitch_val, current_loop_time)
 
                 fm.apply_decay(current_loop_time)
@@ -800,6 +810,7 @@ class CloudCameraSession:
                                 mar=0.0,
                                 alert_event_id=eid,
                                 event_dt=event_dt,
+                                duration=f"{missing_duration:.1f}s",
                             )
                     else:
                         # Xe đang dừng: không tính lỗi mất tập trung và không gửi cảnh báo NO_FACE lên hệ thống
@@ -877,27 +888,48 @@ class CloudCameraSession:
                 v_level = cv_item["warning_level"]
                 v_reason = cv_item["reason"]
                 v_cat = cv_item.get("category", "eye")
+                v_dur = cv_item.get("duration", 0.0)
+                ev_duration_str = f"{float(v_dur):.1f}s" if isinstance(v_dur, (int, float)) and v_dur > 0 else "1.0s"
 
                 target_frame = None
                 target_box = None
+                ev_ear: Optional[float] = None
+                ev_mar: Optional[float] = None
                 if v_cat == "eye" and self.best_eye_frame is not None:
                     target_frame, target_box = self.best_eye_frame, self.best_eye_box or smoothed_face_box
+                    ev_ear, ev_mar = self.best_eye_ear, self.best_eye_mar
                 elif v_cat == "mouth" and self.best_mouth_frame is not None:
                     target_frame, target_box = self.best_mouth_frame, self.best_mouth_box or smoothed_face_box
+                    ev_ear, ev_mar = self.best_mouth_ear, self.best_mouth_mar
                 elif v_cat == "head" and self.best_head_frame is not None:
                     target_frame, target_box = self.best_head_frame, self.best_head_box or smoothed_face_box
+                    ev_ear, ev_mar = self.best_head_ear, self.best_head_mar
                 elif v_cat == "orange_threshold":
                     if self.best_eye_frame is not None:
                         target_frame, target_box = self.best_eye_frame, self.best_eye_box or smoothed_face_box
+                        ev_ear, ev_mar = self.best_eye_ear, self.best_eye_mar
                     elif self.best_mouth_frame is not None:
                         target_frame, target_box = self.best_mouth_frame, self.best_mouth_box or smoothed_face_box
+                        ev_ear, ev_mar = self.best_mouth_ear, self.best_mouth_mar
                     elif self.best_head_frame is not None:
                         target_frame, target_box = self.best_head_frame, self.best_head_box or smoothed_face_box
+                        ev_ear, ev_mar = self.best_head_ear, self.best_head_mar
 
                 if target_frame is None:
                     target_frame = frame
                 if target_box is None:
                     target_box = smoothed_face_box
+                if ev_ear is None:
+                    ev_ear = ear_val_float
+                if ev_mar is None:
+                    ev_mar = mar
+
+                # Điểm mệt mỏi chuẩn của chính vi phạm (vì khi tài xế mở mắt kết thúc vi phạm, fm.score đã tự hồi về 0)
+                ev_score = (
+                    100
+                    if v_level == "Danger"
+                    else (80 if v_level == "Orange" else (0 if v_level == "Unknown" else 60))
+                )
 
                 disp_time = format_vn_display(event_dt)
                 box_vn = format_vietnamese_label(v_reason, v_level)
@@ -911,11 +943,11 @@ class CloudCameraSession:
                 eid = self._push_alert_to_backend(
                     alert_type=atype,
                     severity_level=sev,
-                    drowsiness_score=fm.score,
+                    drowsiness_score=ev_score,
                     reason=v_reason,
                     folder=folder_name,
-                    ear=ear_val_float,
-                    mar=mar,
+                    ear=ev_ear,
+                    mar=ev_mar,
                     event_dt=event_dt,
                 )
                 evidence_captured = self._dispatch_evidence_render_async(
@@ -927,11 +959,12 @@ class CloudCameraSession:
                     location_text=location_text,
                     face_box=list(target_box) if target_box else None,
                     box_label=box_vn,
-                    drowsiness_score=fm.score,
-                    ear=ear_val_float,
-                    mar=mar,
+                    drowsiness_score=ev_score,
+                    ear=ev_ear,
+                    mar=ev_mar,
                     alert_event_id=eid,
                     event_dt=event_dt,
+                    duration=ev_duration_str,
                 )
                 self.last_evidence_time = current_loop_time
 
@@ -945,16 +978,19 @@ class CloudCameraSession:
                 disp_time = format_vn_display(event_dt)
                 target_frame = self.best_eye_frame if self.best_eye_frame is not None else frame
                 target_box = self.best_eye_box if self.best_eye_box is not None else smoothed_face_box
+                danger_ear = self.best_eye_ear if (self.best_eye_frame is not None and self.best_eye_ear is not None) else ear_val_float
+                danger_mar = self.best_eye_mar if (self.best_eye_frame is not None and self.best_eye_mar is not None) else mar
                 box_vn = format_vietnamese_label(violation_reason, status)
                 danger_atype = classify_alert_type(violation_reason, status)
+                danger_dur = f"{Config.HEAD_EYES_CLOSED_TIME:.1f}s" if "GUC DAU" in violation_reason.upper() else f"{Config.MICROSLEEP_TIME:.1f}s"
                 eid = self._push_alert_to_backend(
                     alert_type=danger_atype,
                     severity_level="CRITICAL",
-                    drowsiness_score=fm.score,
+                    drowsiness_score=100,
                     reason=violation_reason,
                     folder="CanhBaoDo",
-                    ear=ear_val_float,
-                    mar=mar,
+                    ear=danger_ear,
+                    mar=danger_mar,
                     event_dt=event_dt,
                 )
                 evidence_captured = self._dispatch_evidence_render_async(
@@ -966,11 +1002,12 @@ class CloudCameraSession:
                     location_text=location_text,
                     face_box=list(target_box) if target_box else None,
                     box_label=box_vn,
-                    drowsiness_score=fm.score,
-                    ear=ear_val_float,
-                    mar=mar,
+                    drowsiness_score=100,
+                    ear=danger_ear,
+                    mar=danger_mar,
                     alert_event_id=eid,
                     event_dt=event_dt,
+                    duration=danger_dur,
                 )
                 self.last_evidence_time = current_loop_time
 
@@ -982,7 +1019,11 @@ class CloudCameraSession:
                 else (
                     "ORANGE"
                     if status == "Orange"
-                    else ("YELLOW" if (status == "Warning" or face_missing) else "SAFE")
+                    else (
+                        "YELLOW"
+                        if status == "Warning"
+                        else ("UNKNOWN" if face_missing else "SAFE")
+                    )
                 )
             )
             if status_changed or (current_loop_time - self.last_iot_ai_sync >= 1.0):
@@ -1009,10 +1050,13 @@ class CloudCameraSession:
             # Reset Peak Frame Buffer khi kết thúc hành vi
             if not fm.is_eye_closed:
                 self.best_eye_frame, self.best_eye_box, self.min_ear_val = None, None, 999.0
+                self.best_eye_ear, self.best_eye_mar = None, None
             if fm.yawn_candidate_start == 0:
                 self.best_mouth_frame, self.best_mouth_box, self.max_mar_val = None, None, -1.0
+                self.best_mouth_ear, self.best_mouth_mar = None, None
             if not fm.is_head_dropped:
                 self.best_head_frame, self.best_head_box, self.max_pitch_val = None, None, -999.0
+                self.best_head_ear, self.best_head_mar = None, None
 
             self.prev_status = status
 
@@ -1117,7 +1161,8 @@ class CloudCameraSession:
         mar: Optional[float],
         alert_event_id: Optional[str],
         event_dt: Optional[datetime] = None,
-    ) -> Dict[str, str]:
+        duration: str = "1.0s",
+    ) -> Dict[str, Any]:
         """Vẽ ảnh bằng chứng 640x480 + mã hóa JPEG + đẩy lên Render ở luồng nền để không làm khựng WebSocket realtime."""
         if warning_level == "Warning":
             folder_name, level_lbl = "CanhBaoVang", "VANG"
@@ -1168,6 +1213,7 @@ class CloudCameraSession:
                         latitude=lat_snapshot,
                         longitude=lng_snapshot,
                         location_address=addr_snapshot,
+                        duration=duration,
                     )
             except Exception as exc:
                 print(f"⚠️ [CloudAI] Async evidence worker error: {exc}")
@@ -1181,6 +1227,9 @@ class CloudCameraSession:
             "alertType": classify_alert_type(reason_text, warning_level),
             "severityLevel": "CRITICAL" if warning_level == "Danger" else ("DANGER" if warning_level == "Orange" else "WARNING"),
             "drowsinessScore": int(drowsiness_score),
+            "ear": round(float(ear), 2) if ear is not None else None,
+            "mar": round(float(mar), 2) if mar is not None else None,
+            "duration": duration,
         }
 
     def _push_alert_to_backend(
@@ -1231,6 +1280,7 @@ class CloudCameraSession:
         latitude: Optional[float] = None,
         longitude: Optional[float] = None,
         location_address: str = "",
+        duration: str = "1.0s",
     ) -> None:
         if not jpg_bytes or len(jpg_bytes) > 3 * 1024 * 1024:
             return
@@ -1241,6 +1291,7 @@ class CloudCameraSession:
             "deviceCode": self.device_code or "PI-001",
             "folder": str(folder)[:30],
             "reason": str(reason)[:255],
+            "duration": str(duration or "1.0s")[:30],
             "drowsinessScore": max(0, min(100, int(drowsiness_score))),
         }
         if alert_event_id:

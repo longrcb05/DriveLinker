@@ -171,6 +171,9 @@ export interface CloudEvidenceCapture {
   alertType?: string;
   severityLevel?: string;
   drowsinessScore?: number;
+  ear?: number | null;
+  mar?: number | null;
+  duration?: string;
 }
 
 export interface CloudAiFrameResult {
@@ -1590,7 +1593,9 @@ export default function DriverCamera() {
       }
 
       if (isRunningRef.current && localAiActiveRef.current) {
-        localAiLoopTimerRef.current = setTimeout(runTick, 90);
+        // Nhịp lấy mẫu ~30 FPS (33ms) đồng bộ chuẩn Config.TARGET_FPS = 30 của localhost main.py
+        // để đo chính xác thời gian chớp mắt thường (0.08–0.30s) vs chớp mắt chậm (>= 0.32s).
+        localAiLoopTimerRef.current = setTimeout(runTick, 33);
       }
     };
 
@@ -1781,8 +1786,8 @@ export default function DriverCamera() {
                     : data.score,
                 reason: String(captured.reason || data.reason || '').slice(0, 200),
                 folder: String(captured.folder || 'CanhBaoVang').slice(0, 50),
-                ear: data.ear ?? undefined,
-                mar: data.mar ?? undefined,
+                ear: typeof captured.ear === 'number' ? captured.ear : (data.ear ?? undefined),
+                mar: typeof captured.mar === 'number' ? captured.mar : (data.mar ?? undefined),
                 vehiclePlate: targetPlate || undefined,
                 latitude: data.lat ?? coords?.lat ?? undefined,
                 longitude: data.lng ?? coords?.lng ?? undefined,

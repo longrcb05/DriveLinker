@@ -17,7 +17,7 @@ import path from 'path';
 import fs from 'fs/promises';
 import prisma from '@/lib/prisma';
 
-export type AiAlertLevel = 'SAFE' | 'YELLOW' | 'ORANGE' | 'RED';
+export type AiAlertLevel = 'SAFE' | 'UNKNOWN' | 'YELLOW' | 'ORANGE' | 'RED';
 
 export interface AiTelemetryState {
   drowsinessScore: number;
@@ -35,9 +35,9 @@ export interface AiAlertState {
   eventId: string;
   alertType: string;
   severityLevel: 'WARNING' | 'DANGER' | 'CRITICAL';
-  alertLevel: 'YELLOW' | 'ORANGE' | 'RED';
+  alertLevel: 'UNKNOWN' | 'YELLOW' | 'ORANGE' | 'RED';
   reason: string;
-  folder: 'CanhBaoVang' | 'CanhBaoCam' | 'CanhBaoDo';
+  folder: 'CanhBaoVang' | 'CanhBaoCam' | 'CanhBaoDo' | 'Unknown';
   drowsinessScore?: number;
   ear?: number;
   mar?: number;
@@ -263,6 +263,7 @@ class AiLiveStateManagerClass {
     const head = (payload.headPoseStatus || '').toUpperCase() === 'DROPPED' ? 'DROPPED' : 'NORMAL';
 
     const rawLevel = (payload.alertLevel || '').toUpperCase();
+    const rawHead = (payload.headPoseStatus || '').toUpperCase();
     let normalizedLevel: AiAlertLevel;
     if (rawLevel === 'RED' || rawLevel === 'DANGER' || rawLevel === 'CRITICAL') {
       normalizedLevel = 'RED';
@@ -270,6 +271,8 @@ class AiLiveStateManagerClass {
       normalizedLevel = 'ORANGE';
     } else if (rawLevel === 'YELLOW' || rawLevel === 'WARNING') {
       normalizedLevel = 'YELLOW';
+    } else if (rawLevel === 'UNKNOWN' || rawLevel === 'NO_FACE' || rawHead === 'NO_FACE') {
+      normalizedLevel = 'UNKNOWN';
     } else if (rawLevel === 'SAFE' || rawLevel === 'NORMAL') {
       normalizedLevel = 'SAFE';
     } else {
@@ -319,11 +322,17 @@ class AiLiveStateManagerClass {
   ): void {
     const state = this.getOrCreateState(ctx);
     const sevUpper = (payload.severityLevel || '').toUpperCase();
+    const typeUpper = (payload.alertType || '').toUpperCase();
+    const folderLower = (payload.folder || '').trim().toLowerCase();
     let sev: 'WARNING' | 'DANGER' | 'CRITICAL' = 'WARNING';
-    let level: 'YELLOW' | 'ORANGE' | 'RED' = 'YELLOW';
-    let folderName: 'CanhBaoVang' | 'CanhBaoCam' | 'CanhBaoDo' = 'CanhBaoVang';
+    let level: 'UNKNOWN' | 'YELLOW' | 'ORANGE' | 'RED' = 'YELLOW';
+    let folderName: 'CanhBaoVang' | 'CanhBaoCam' | 'CanhBaoDo' | 'Unknown' = 'CanhBaoVang';
 
-    if (payload.folder === 'CanhBaoCam' || sevUpper === 'ORANGE') {
+    if (folderLower === 'unknown' || typeUpper === 'NO_FACE' || typeUpper === 'UNKNOWN') {
+      sev = 'WARNING';
+      level = 'UNKNOWN';
+      folderName = 'Unknown';
+    } else if (payload.folder === 'CanhBaoCam' || sevUpper === 'ORANGE') {
       sev = 'DANGER';
       level = 'ORANGE';
       folderName = 'CanhBaoCam';
@@ -347,6 +356,9 @@ class AiLiveStateManagerClass {
     } else if (payload.folder === 'CanhBaoCam') {
       level = 'ORANGE';
       folderName = 'CanhBaoCam';
+    } else if (folderLower === 'unknown') {
+      level = 'UNKNOWN';
+      folderName = 'Unknown';
     }
 
     // Tự động tính toán các thông số EAR, MAR và Điểm buồn ngủ tương ứng với loại vi phạm
@@ -425,13 +437,19 @@ class AiLiveStateManagerClass {
 
   private computeCurrentLevel(state: DeviceLiveState): AiAlertLevel {
     const now = Date.now();
-    const severityRank: Record<AiAlertLevel, number> = { SAFE: 0, YELLOW: 1, ORANGE: 2, RED: 3 };
+    const severityRank: Record<AiAlertLevel, number> = {
+      SAFE: 0,
+      UNKNOWN: 1,
+      YELLOW: 2,
+      ORANGE: 3,
+      RED: 4,
+    };
     const isRecentTelemetry = state.latestTelemetry !== null && (now - state.latestTelemetry.updatedAt) < 20000;
     if (isRecentTelemetry && state.latestTelemetry) {
       let level: AiAlertLevel = state.latestTelemetry.alertLevel;
       if (
         state.latestAlert &&
-        (now - state.latestAlert.updatedAt) < 5000 &&
+        (now - state.latestAlert.updatedAt) < 15000 &&
         severityRank[state.latestAlert.alertLevel] > severityRank[level]
       ) {
         level = state.latestAlert.alertLevel;
