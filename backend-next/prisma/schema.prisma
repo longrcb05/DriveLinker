@@ -404,7 +404,8 @@ model AiEvidenceImage {
   fileName        String   @map("filename") @db.VarChar(255)
   mimeType        String   @default("image/jpeg") @map("mimetype") @db.VarChar(50)
   sizeBytes       Int      @default(0) @map("sizebytes")
-  imageData       Bytes    @map("imagedata")
+  imageUrl        String?  @map("imageurl") @db.VarChar(500)
+  imageData       Bytes?   @map("imagedata")
   capturedAt      DateTime @default(now()) @map("capturedat")
 
   @@index([capturedAt(sort: Desc)])

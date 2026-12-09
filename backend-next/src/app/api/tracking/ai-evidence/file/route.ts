@@ -32,11 +32,30 @@ export async function GET(request: NextRequest) {
       return new NextResponse('Thiếu tham số id hoặc folder/file', { status: 400 });
     }
 
-    const { buffer, contentType } = id
-      ? await EvidenceService.streamEvidenceById(id, authCtx.organizationId)
-      : await EvidenceService.streamEvidenceFile(folder, file, authCtx.organizationId);
+    if (id) {
+      const result = await EvidenceService.streamEvidenceById(id, authCtx.organizationId);
+      if (result.redirectUrl) {
+        return NextResponse.redirect(result.redirectUrl, 302);
+      }
+      if (!result.buffer) {
+        return new NextResponse('Không tìm thấy dữ liệu ảnh bằng chứng.', { status: 404 });
+      }
+      return new NextResponse(new Uint8Array(result.buffer), {
+        status: 200,
+        headers: {
+          'Content-Type': result.contentType,
+          'Cache-Control': 'private, max-age=3600',
+        },
+      });
+    }
 
-    return new NextResponse(buffer, {
+    const { buffer, contentType } = await EvidenceService.streamEvidenceFile(
+      folder,
+      file,
+      authCtx.organizationId
+    );
+
+    return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
         'Content-Type': contentType,

@@ -3,6 +3,7 @@ import path from 'path';
 import prisma from '@/lib/prisma';
 import AiLiveStateManager from '@/ai/service/AiLiveStateManager';
 import { AppError } from '@/common/errors/ApiErrorHandler';
+import { uploadEvidenceToCloudinary } from '@/lib/cloudinaryStorage';
 
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024; // 3MB cap (Phase 8 anti-OOM)
 const MAX_LOCAL_FILE_META_CACHE = 500;
@@ -39,8 +40,9 @@ export class EvidenceService {
 
   /**
    * Lưu ảnh bằng chứng từ thiết bị IoT/AI:
-   * - Lưu nhị phân vào bảng PostgreSQL `AiEvidenceImage` (hoạt động ổn định trên Vercel Serverless + Neon/Supabase).
-   * - Ở môi trường local (không phải Vercel), lưu thêm bản sao dự phòng vào public/uploads/evidence/<orgId>/.
+   * - Ưu tiên tải lên Cloudinary (nếu đã cấu hình CLOUDINARY_*) để lưu link `imageUrl` (imageData = null), tiết kiệm dung lượng PostgreSQL.
+   * - Nếu chưa cấu hình hoặc Cloudinary tạm lỗi, tự động fallback lưu nhị phân vào cột `imageData` trong PostgreSQL.
+   * - Ở môi trường local (không phải Vercel/Render), lưu thêm bản sao dự phòng vào public/uploads/evidence/<orgId>/.
    */
   static async saveEvidence(
     organizationId: number,
@@ -181,11 +183,11 @@ export class EvidenceService {
             alertEventId: String(data.alertEventId).slice(0, 80),
             fileName: safeFileName,
           },
-          select: { id: true, sizeBytes: true },
+          select: { id: true, sizeBytes: true, imageUrl: true },
         });
         if (existingEv) {
           return {
-            evidenceUrl: `/api/tracking/ai-evidence/file?id=${existingEv.id.toString()}`,
+            evidenceUrl: existingEv.imageUrl || `/api/tracking/ai-evidence/file?id=${existingEv.id.toString()}`,
             fileName: safeFileName,
             sizeBytes: existingEv.sizeBytes,
           };
@@ -195,7 +197,20 @@ export class EvidenceService {
       }
     }
 
-    // 1. Lưu trực tiếp vào Cloud PostgreSQL (bảo toàn chính xác dấu thời gian client capturedAt khi đồng bộ ngoại tuyến)
+    // 1. Ưu tiên đẩy ảnh lên Cloudinary (nếu đã cấu hình); tự fallback sang lưu nhị phân PostgreSQL nếu chưa bật hoặc lỗi mạng
+    const cloudUpload = await uploadEvidenceToCloudinary({
+      base64Payload,
+      mimeType: mime,
+      organizationId,
+      folder,
+      fileName: safeFileName,
+    });
+    const cloudImageUrl = cloudUpload?.secureUrl ? cloudUpload.secureUrl.slice(0, 500) : null;
+    if (cloudImageUrl) {
+      evidenceUrl = cloudImageUrl;
+    }
+
+    // 1b. Lưu metadata (kèm imageUrl từ Cloudinary hoặc imageData fallback) vào PostgreSQL
     try {
       const savedRow = await prisma.aiEvidenceImage.create({
         data: {
@@ -214,12 +229,13 @@ export class EvidenceService {
           fileName: safeFileName,
           mimeType: mime,
           sizeBytes: buffer.length,
-          imageData: buffer,
+          imageUrl: cloudImageUrl,
+          imageData: cloudImageUrl ? null : buffer,
           capturedAt: capturedAtDate,
         },
-        select: { id: true },
+        select: { id: true, imageUrl: true },
       });
-      evidenceUrl = `/api/tracking/ai-evidence/file?id=${savedRow.id.toString()}`;
+      evidenceUrl = savedRow.imageUrl || `/api/tracking/ai-evidence/file?id=${savedRow.id.toString()}`;
     } catch (dbSaveErr: any) {
       console.warn('[Evidence] Không lưu được ảnh vào DB (DB offline/local dev):', dbSaveErr?.message);
     }
@@ -969,6 +985,7 @@ export class EvidenceService {
           drowsinessScore: true,
           fileName: true,
           sizeBytes: true,
+          imageUrl: true,
           capturedAt: true,
         },
         orderBy: { capturedAt: 'desc' },
@@ -1077,7 +1094,7 @@ export class EvidenceService {
           folder: alertLevel,
           folderName: row.folder || (isUnknown ? 'Unknown' : 'CanhBaoVang'),
           fileName: row.fileName,
-          image: `/api/tracking/ai-evidence/file?id=${row.id.toString()}`,
+          image: row.imageUrl || `/api/tracking/ai-evidence/file?id=${row.id.toString()}`,
           time: displayTime,
           date: displayDate,
           occurredAt: dt.toISOString(),
@@ -1139,6 +1156,7 @@ export class EvidenceService {
 
   /**
    * Stream ảnh bằng chứng theo ID lưu trong Cloud PostgreSQL (cô lập theo organizationId).
+   * Nếu bản ghi đã chuyển sang lưu trên Cloudinary (`imageUrl` có giá trị, `imageData` null), trả về `redirectUrl`.
    */
   static async streamEvidenceById(idStr: string, organizationId: number) {
     if (!/^\d+$/.test(idStr)) {
@@ -1146,14 +1164,22 @@ export class EvidenceService {
     }
     const row = await prisma.aiEvidenceImage.findFirst({
       where: { id: BigInt(idStr), organizationId },
-      select: { imageData: true, mimeType: true },
+      select: { imageData: true, imageUrl: true, mimeType: true },
     });
-    if (!row || !row.imageData) {
+    if (!row || (!row.imageData && !row.imageUrl)) {
       throw new AppError('Không tìm thấy ảnh bằng chứng thuộc doanh nghiệp của bạn.', 404);
     }
+    if (row.imageData) {
+      return {
+        buffer: Buffer.from(row.imageData),
+        contentType: row.mimeType || 'image/jpeg',
+        redirectUrl: null as string | null,
+      };
+    }
     return {
-      buffer: Buffer.from(row.imageData),
+      buffer: null as Buffer | null,
       contentType: row.mimeType || 'image/jpeg',
+      redirectUrl: row.imageUrl,
     };
   }
 
