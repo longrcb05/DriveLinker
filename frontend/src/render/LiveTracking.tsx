@@ -1333,16 +1333,38 @@ export default function LiveTracking() {
     return belongsToActive(activeVehicle?.recentEvidence) ? (activeVehicle?.recentEvidence || null) : null;
   }, [previewEvidence, realAiEvidence, activeVehicle]);
 
-  // Tọa độ hiển thị hợp nhất của thanh địa chỉ phía trên: luôn ưu tiên tọa độ gắn với ảnh camera đang hiển thị rồi mới tới tọa độ xe
+  // Tọa độ hiển thị hợp nhất của thanh địa chỉ phía trên:
+  // - Nếu đang bấm xem chi tiết 1 ảnh cũ (previewEvidence) -> hiển thị đúng tọa độ bức ảnh đó
+  // - Nếu đang ở tab Xem lại lộ trình -> luôn dùng tọa độ mới nhất của xe (khớp điểm Kết thúc trên bản đồ)
+  // - Nếu đang ở Giám sát AI -> so sánh thời gian và ưu tiên tọa độ MỚI HƠN giữa xe và ảnh bằng chứng
   const activeHeaderCoords = useMemo<{ lat: number; lng: number } | null>(() => {
-    if (currentEvidence && isValidGpsCoords(currentEvidence.latitude, currentEvidence.longitude)) {
-      return { lat: currentEvidence.latitude as number, lng: currentEvidence.longitude as number };
+    const hasVehCoords = Boolean(activeVehicle && isValidGpsCoords(activeVehicle.lat, activeVehicle.lng));
+    const hasEvCoords = Boolean(
+      currentEvidence && isValidGpsCoords(currentEvidence.latitude, currentEvidence.longitude)
+    );
+
+    if (previewEvidence && hasEvCoords) {
+      return { lat: currentEvidence!.latitude as number, lng: currentEvidence!.longitude as number };
     }
-    if (activeVehicle && isValidGpsCoords(activeVehicle.lat, activeVehicle.lng)) {
-      return { lat: activeVehicle.lat, lng: activeVehicle.lng };
+    if (rightViewMode === 'ROUTE_PLAYBACK' && hasVehCoords) {
+      return { lat: activeVehicle!.lat, lng: activeVehicle!.lng };
+    }
+    if (hasVehCoords && hasEvCoords) {
+      const vehTs = activeVehicle?.lastUpdatedAt || 0;
+      const evTs = currentEvidence?.timestamp || 0;
+      if (vehTs >= evTs) {
+        return { lat: activeVehicle!.lat, lng: activeVehicle!.lng };
+      }
+      return { lat: currentEvidence!.latitude as number, lng: currentEvidence!.longitude as number };
+    }
+    if (hasVehCoords) {
+      return { lat: activeVehicle!.lat, lng: activeVehicle!.lng };
+    }
+    if (hasEvCoords) {
+      return { lat: currentEvidence!.latitude as number, lng: currentEvidence!.longitude as number };
     }
     return null;
-  }, [currentEvidence, activeVehicle]);
+  }, [previewEvidence, rightViewMode, currentEvidence, activeVehicle]);
 
   // Chuyển đổi tọa độ GPS của ảnh camera / xe đang chọn sang địa chỉ thực tế (có cache RAM + localStorage, không gọi lặp)
   useEffect(() => {

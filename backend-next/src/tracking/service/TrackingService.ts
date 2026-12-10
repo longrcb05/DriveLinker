@@ -194,6 +194,7 @@ export class TrackingService {
       vehiclePlate?: string;
       latitude: number;
       longitude: number;
+      accuracy?: number;
       speed?: number;
       movementStatus?: 'MOVING' | 'STOPPED' | 'PARKED';
       recordedAt?: string;
@@ -233,6 +234,58 @@ export class TrackingService {
 
     const recordedAt = payload.recordedAt ? new Date(payload.recordedAt) : new Date();
     const validRecordedAt = Number.isNaN(recordedAt.getTime()) ? new Date() : recordedAt;
+
+    // Lọc sai số GPS vượt ngưỡng cho phép (> 100m — loại bỏ định vị IP/trạm BTS sai số xa)
+    const rawAccuracy =
+      typeof payload.accuracy === 'number' && Number.isFinite(payload.accuracy) && payload.accuracy >= 0
+        ? payload.accuracy
+        : undefined;
+    const MAX_ACCEPTABLE_GPS_ACCURACY_M = 100;
+    if (rawAccuracy !== undefined && rawAccuracy > MAX_ACCEPTABLE_GPS_ACCURACY_M) {
+      return {
+        vehicleId: vehicle.id,
+        plateNumber: vehicle.licensePlate,
+        latitude: vehicle.lastLatitude ?? lat,
+        longitude: vehicle.lastLongitude ?? lng,
+        speed: vehicle.lastSpeed ? Number(vehicle.lastSpeed) : 0,
+        movementStatus: vehicle.movementStatus || 'STOPPED',
+        lastSeenAt: vehicle.lastSeenAt?.toISOString() ?? validRecordedAt.toISOString(),
+        gpsStatus: (isValidGpsCoord(vehicle.lastLatitude, vehicle.lastLongitude) ? 'VALID' : 'NO_GPS') as VehicleGpsStatus,
+        ignoredReason: 'LOW_ACCURACY',
+      };
+    }
+
+    // Chặn điểm nhảy tọa độ bất thường (teleport > 1km với vận tốc suy luận > 220km/h trong < 60s khi độ chính xác kém)
+    if (
+      isValidGpsCoord(vehicle.lastLatitude, vehicle.lastLongitude) &&
+      vehicle.lastSeenAt &&
+      validRecordedAt.getTime() > vehicle.lastSeenAt.getTime()
+    ) {
+      const elapsedSec = (validRecordedAt.getTime() - vehicle.lastSeenAt.getTime()) / 1000;
+      if (elapsedSec > 0 && elapsedSec <= 60) {
+        const jumpKm = haversineDistanceKm(
+          vehicle.lastLatitude as number,
+          vehicle.lastLongitude as number,
+          lat,
+          lng
+        );
+        const impliedKmh = jumpKm / (elapsedSec / 3600);
+        const isHighPrecisionSatellite = rawAccuracy !== undefined && rawAccuracy <= 35;
+        if (jumpKm > 0.15 && impliedKmh > 220 && !isHighPrecisionSatellite) {
+          return {
+            vehicleId: vehicle.id,
+            plateNumber: vehicle.licensePlate,
+            latitude: vehicle.lastLatitude as number,
+            longitude: vehicle.lastLongitude as number,
+            speed: vehicle.lastSpeed ? Number(vehicle.lastSpeed) : 0,
+            movementStatus: vehicle.movementStatus || 'MOVING',
+            lastSeenAt: vehicle.lastSeenAt.toISOString(),
+            gpsStatus: 'VALID' as VehicleGpsStatus,
+            ignoredReason: 'GPS_JUMP_SPIKE',
+          };
+        }
+      }
+    }
 
     // Tính tốc độ thực tế (km/h): ưu tiên payload.speed, nếu không có thì suy luận từ quãng đường di chuyển
     let resolvedSpeed = 0;
@@ -279,23 +332,40 @@ export class TrackingService {
     }
 
     // Ghi bổ sung vào bảng gpslogs theo đúng mốc thời gian recordedAt gốc (giữ đủ tuyến đường ngoại tuyến
-    // cho tính năng Xem lại lộ trình) với eventId chống trùng lặp khi retry đồng bộ.
+    // cho tính năng Xem lại lộ trình) với eventId chống trùng lặp khi retry đồng bộ hoặc gửi kép < 2s.
     try {
-      const session = await resolveOrCreateMonitoringSession(vehicle.id, organizationId, 'GPS');
-      const gpsEventId = `CGPS-${vehicle.id}-${validRecordedAt.getTime().toString(36)}`;
-      await prisma.gpsLog.upsert({
-        where: { eventId: gpsEventId },
-        update: {},
-        create: {
-          eventId: gpsEventId,
+      const recentDuplicate = await prisma.gpsLog.findFirst({
+        where: {
           vehicleId: vehicle.id,
-          monitoringSessionId: session.id,
-          latitude: lat,
-          longitude: lng,
-          speed: resolvedSpeed,
-          recordedAt: validRecordedAt,
+          recordedAt: {
+            gte: new Date(validRecordedAt.getTime() - 2000),
+            lte: new Date(validRecordedAt.getTime() + 2000),
+          },
         },
+        select: { id: true, latitude: true, longitude: true },
       });
+
+      const isSameSpotDuplicate =
+        recentDuplicate &&
+        haversineDistanceKm(recentDuplicate.latitude, recentDuplicate.longitude, lat, lng) < 0.01;
+
+      if (!isSameSpotDuplicate) {
+        const session = await resolveOrCreateMonitoringSession(vehicle.id, organizationId, 'GPS');
+        const gpsEventId = `CGPS-${vehicle.id}-${validRecordedAt.getTime().toString(36)}`;
+        await prisma.gpsLog.upsert({
+          where: { eventId: gpsEventId },
+          update: {},
+          create: {
+            eventId: gpsEventId,
+            vehicleId: vehicle.id,
+            monitoringSessionId: session.id,
+            latitude: lat,
+            longitude: lng,
+            speed: resolvedSpeed,
+            recordedAt: validRecordedAt,
+          },
+        });
+      }
     } catch {
       // Bảng vehicle đã cập nhật tọa độ thực tế thành công
     }
