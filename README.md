@@ -55,7 +55,7 @@
         <img src="https://github.com/longrcb05.png?size=140" width="88" height="88" alt="Nguyễn Nhật Long" />
       </a><br />
       <a href="https://github.com/longrcb05"><sub><b>Nguyễn&nbsp;Nhật&nbsp;Long</b></sub></a><br />
-      <img src="https://img.shields.io/badge/Full--Stack_%26_Integration-0284C7?style=flat-square" alt="Full-Stack & Integration" /><br />
+      <img src="https://img.shields.io/badge/Team_Leader_%C2%B7_Full--Stack-0284C7?style=flat-square" alt="Team Leader · Full-Stack" /><br />
       <sub><code>@longrcb05</code></sub>
     </td>
     <td align="center" valign="top" width="20%">
@@ -97,7 +97,7 @@
 
 | # | Member | Primary Role | Core Responsibilities |
 | :-: | :--- | :--- | :--- |
-| **01** | **Nguyễn Nhật Long** (`@longrcb05`) | **Full-Stack & System Integration** | End-to-end FE–BE–AI integration, Live Tracking, Camera AI & Offline Auto-Sync (IndexedDB), GNSS GPS & Reverse Geocoding (`<= 100m`), Cloudinary CDN storage, Mobile UI/UX & PWA, Cloud deployment |
+| **01** | **Nguyễn Nhật Long** (`@longrcb05`) | **Team Leader · Full-Stack & Integration** | Project leadership & planning, end-to-end FE–BE–AI integration, Live Tracking, Camera AI & Offline Auto-Sync (IndexedDB), GNSS GPS & Reverse Geocoding (`<= 100m`), Cloudinary CDN storage, Mobile UI/UX & PWA, Cloud deployment |
 | **02** | **Nguyễn Phạm Thiên Ân** (`@Thienan1309`) | **Full-Stack & Security Lead** | Next.js API architecture, Prisma ORM & PostgreSQL, JWT & Multi-Tenant security isolation, Rental Contracts, Core Admin APIs, Database seeding & deployment |
 | **03** | **Nguyễn Minh Toàn** (`@NguyenMinhToan2501`) | **AI Engineer** | `DriverLinkerAI` module (MediaPipe Face Landmarker, EAR/MAR/Head Pitch detection, YOLOv8), multi-tier fatigue logic, device GPS locator & Hugging Face Spaces deployment |
 | **04** | **Nguyễn Ngọc Bằng** (`@ngocbang1101`) | **Frontend Developer** | Admin Portal UI, Fleet Management, Behavior Analytics & Charts, Bilingual support (VI / EN), Dashboard UI/UX polish |
@@ -319,7 +319,7 @@ Ensure your local PostgreSQL service is running, or point `DATABASE_URL` in `bac
 
 <div align="center">
 
-**DriveLinker** · Built with ❤️ by **5 Capstone 1 Members**
+**DriveLinker** · Built with ❤️ by **Team C1SE.69**
 
 [![Back to Top](https://img.shields.io/badge/⬆_Back_to_Top-0F172A?style=for-the-badge)](#readme-top)
 
