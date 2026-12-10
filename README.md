@@ -8,7 +8,7 @@
 
 **`DRIVE SAFE · ARRIVE ALIVE`**
 
-*Nền tảng **Quản lý Đội xe Đa doanh nghiệp (Multi-Tenant SaaS)** kết hợp **AI Giám sát An toàn Tài xế Thời gian thực**, **Định vị GPS vệ tinh độ chính xác cao (`<= 100m`)**, **Hoạt động Offline tự đồng bộ** và **Lưu trữ Ảnh bằng chứng trên Cloudinary CDN**.*
+*A **Multi-Tenant Fleet Management SaaS** powered by **Real-Time AI Driver Safety Monitoring**, **High-Precision GNSS Tracking (`<= 100m`)**, **Offline-First Auto-Sync**, and **Cloudinary CDN Evidence Storage**.*
 
 <p>
   <a href="https://drive-linker-update.vercel.app" target="_blank">
@@ -34,60 +34,60 @@
   <img src="https://img.shields.io/badge/Tailwind_CSS-3.x-38B2AC?style=flat-square&logo=tailwindcss&logoColor=white" alt="Tailwind CSS" />
 </p>
 
-[Đội ngũ phát triển](#-đội-ngũ-phát-triển-5-thành-viên) •
-[Tính năng nổi bật](#-tính-năng-nổi-bật) •
-[Kiến trúc hệ thống](#-kiến-trúc-hệ-thống) •
-[Hệ thống cảnh báo AI](#-hệ-thống-cảnh-báo-ai-4-cấp-độ) •
-[Cài đặt & Chạy Local](#-hướng-dẫn-cài-đặt--khởi-chạy-local)
+[Development Team](#-development-team-5-members) •
+[Key Features](#-key-features) •
+[AI Alert Tiers](#-4-tier-ai-alert-system) •
+[Architecture](#-system-architecture) •
+[Getting Started](#-getting-started-local-setup)
 
 </div>
 
 ---
 
-## 👥 Đội ngũ phát triển (5 Thành viên)
+## 👥 Development Team (5 Members)
 
 <div align="center">
 
-<table>
+<table width="100%">
   <tr>
-    <td align="center" width="20%">
+    <td align="center" valign="top" width="20%">
       <a href="https://github.com/longrcb05">
-        <img src="https://github.com/longrcb05.png?size=120" width="84" height="84" style="border-radius:50%" alt="Nguyễn Nhật Long" /><br />
-        <sub><b>Nguyễn Nhật Long</b></sub>
+        <img src="https://github.com/longrcb05.png?size=140" width="88" height="88" alt="Nguyễn Nhật Long" />
       </a><br />
-      <img src="https://img.shields.io/badge/Full--Stack_%26_Integration-0284C7?style=flat-square" alt="Role" /><br />
+      <a href="https://github.com/longrcb05"><sub><b>Nguyễn&nbsp;Nhật&nbsp;Long</b></sub></a><br />
+      <img src="https://img.shields.io/badge/Full--Stack_%26_Integration-0284C7?style=flat-square" alt="Full-Stack & Integration" /><br />
       <sub><code>@longrcb05</code></sub>
     </td>
-    <td align="center" width="20%">
+    <td align="center" valign="top" width="20%">
       <a href="https://github.com/Thienan1309">
-        <img src="https://github.com/Thienan1309.png?size=120" width="84" height="84" style="border-radius:50%" alt="Nguyễn Phạm Thiên Ân" /><br />
-        <sub><b>Nguyễn Phạm Thiên Ân</b></sub>
+        <img src="https://github.com/Thienan1309.png?size=140" width="88" height="88" alt="Nguyễn Phạm Thiên Ân" />
       </a><br />
-      <img src="https://img.shields.io/badge/Full--Stack_%26_Security-7C3AED?style=flat-square" alt="Role" /><br />
+      <a href="https://github.com/Thienan1309"><sub><b>Nguyễn&nbsp;Phạm&nbsp;Thiên&nbsp;Ân</b></sub></a><br />
+      <img src="https://img.shields.io/badge/Full--Stack_%26_Security-7C3AED?style=flat-square" alt="Full-Stack & Security" /><br />
       <sub><code>@Thienan1309</code></sub>
     </td>
-    <td align="center" width="20%">
+    <td align="center" valign="top" width="20%">
       <a href="https://github.com/NguyenMinhToan2501">
-        <img src="https://github.com/NguyenMinhToan2501.png?size=120" width="84" height="84" style="border-radius:50%" alt="Nguyễn Minh Toàn" /><br />
-        <sub><b>Nguyễn Minh Toàn</b></sub>
+        <img src="https://github.com/NguyenMinhToan2501.png?size=140" width="88" height="88" alt="Nguyễn Minh Toàn" />
       </a><br />
-      <img src="https://img.shields.io/badge/AI_Engineer-DC2626?style=flat-square" alt="Role" /><br />
+      <a href="https://github.com/NguyenMinhToan2501"><sub><b>Nguyễn&nbsp;Minh&nbsp;Toàn</b></sub></a><br />
+      <img src="https://img.shields.io/badge/AI_Engineer-DC2626?style=flat-square" alt="AI Engineer" /><br />
       <sub><code>@NguyenMinhToan2501</code></sub>
     </td>
-    <td align="center" width="20%">
+    <td align="center" valign="top" width="20%">
       <a href="https://github.com/ngocbang1101">
-        <img src="https://github.com/ngocbang1101.png?size=120" width="84" height="84" style="border-radius:50%" alt="Nguyễn Ngọc Bằng" /><br />
-        <sub><b>Nguyễn Ngọc Bằng</b></sub>
+        <img src="https://github.com/ngocbang1101.png?size=140" width="88" height="88" alt="Nguyễn Ngọc Bằng" />
       </a><br />
-      <img src="https://img.shields.io/badge/Frontend_Developer-059669?style=flat-square" alt="Role" /><br />
+      <a href="https://github.com/ngocbang1101"><sub><b>Nguyễn&nbsp;Ngọc&nbsp;Bằng</b></sub></a><br />
+      <img src="https://img.shields.io/badge/Frontend_Developer-059669?style=flat-square" alt="Frontend Developer" /><br />
       <sub><code>@ngocbang1101</code></sub>
     </td>
-    <td align="center" width="20%">
+    <td align="center" valign="top" width="20%">
       <a href="https://github.com/NhatMinh2004">
-        <img src="https://github.com/NhatMinh2004.png?size=120" width="84" height="84" style="border-radius:50%" alt="Nhật Minh" /><br />
-        <sub><b>Nhật Minh</b></sub>
+        <img src="https://github.com/NhatMinh2004.png?size=140" width="88" height="88" alt="Nhật Minh" />
       </a><br />
-      <img src="https://img.shields.io/badge/Frontend_Developer-EA580C?style=flat-square" alt="Role" /><br />
+      <a href="https://github.com/NhatMinh2004"><sub><b>Nhật&nbsp;Minh</b></sub></a><br />
+      <img src="https://img.shields.io/badge/Frontend_Developer-EA580C?style=flat-square" alt="Frontend Developer" /><br />
       <sub><code>@NhatMinh2004</code></sub>
     </td>
   </tr>
@@ -95,52 +95,52 @@
 
 </div>
 
-| STT | Thành viên | Vai trò chính | Phân công chi tiết |
+| # | Member | Primary Role | Core Responsibilities |
 | :-: | :--- | :--- | :--- |
-| **01** | **Nguyễn Nhật Long** (`@longrcb05`) | **Full-Stack & System Integration** | Tích hợp hệ thống FE–BE–AI, Live Tracking, Camera AI & Offline Auto-Sync (IndexedDB), GPS vệ tinh & Reverse Geocoding (`<= 100m`), Cloudinary CDN, Mobile UI/UX & PWA, Triển khai Cloud |
-| **02** | **Nguyễn Phạm Thiên Ân** (`@Thienan1309`) | **Full-Stack & Security Lead** | Kiến trúc Backend Next.js API, Prisma ORM & PostgreSQL, Bảo mật JWT & Multi-Tenant Isolation, Quản lý Hợp đồng, Core Admin, Seed dữ liệu & Triển khai |
-| **03** | **Nguyễn Minh Toàn** (`@NguyenMinhToan2501`) | **AI Engineer** | Phát triển module `DriverLinkerAI` (MediaPipe Face Landmarker, EAR/MAR/Head Pitch, YOLOv8), logic cảnh báo đa cấp, định vị thiết bị & triển khai Hugging Face Spaces |
-| **04** | **Nguyễn Ngọc Bằng** (`@ngocbang1101`) | **Frontend Developer** | Giao diện Admin Portal, Quản lý Đội xe, Báo cáo & Phân tích hành vi, Đa ngôn ngữ (VI/EN), tối ưu trải nghiệm người dùng |
-| **05** | **Nhật Minh** (`@NhatMinh2004`) | **Frontend Developer** | Giao diện Core Admin, Quản lý Doanh nghiệp đối tác, Gói thuê bao & Doanh thu hệ thống (Billing / Revenue) |
+| **01** | **Nguyễn Nhật Long** (`@longrcb05`) | **Full-Stack & System Integration** | End-to-end FE–BE–AI integration, Live Tracking, Camera AI & Offline Auto-Sync (IndexedDB), GNSS GPS & Reverse Geocoding (`<= 100m`), Cloudinary CDN storage, Mobile UI/UX & PWA, Cloud deployment |
+| **02** | **Nguyễn Phạm Thiên Ân** (`@Thienan1309`) | **Full-Stack & Security Lead** | Next.js API architecture, Prisma ORM & PostgreSQL, JWT & Multi-Tenant security isolation, Rental Contracts, Core Admin APIs, Database seeding & deployment |
+| **03** | **Nguyễn Minh Toàn** (`@NguyenMinhToan2501`) | **AI Engineer** | `DriverLinkerAI` module (MediaPipe Face Landmarker, EAR/MAR/Head Pitch detection, YOLOv8), multi-tier fatigue logic, device GPS locator & Hugging Face Spaces deployment |
+| **04** | **Nguyễn Ngọc Bằng** (`@ngocbang1101`) | **Frontend Developer** | Admin Portal UI, Fleet Management, Behavior Analytics & Charts, Bilingual support (VI / EN), Dashboard UI/UX polish |
+| **05** | **Nhật Minh** (`@NhatMinh2004`) | **Frontend Developer** | Core Admin Portal, Tenant & Partner Management, Subscription Plans & System Revenue / Billing dashboards |
 
 ---
 
-## ✨ Tính năng nổi bật
+## ✨ Key Features
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>🤖 Giám sát An toàn Tài xế bằng AI</h3>
+      <h3>🤖 Real-Time AI Driver Monitoring</h3>
       <ul>
-        <li>Theo dõi thời gian thực các chỉ số <b>EAR</b> (mắt), <b>MAR</b> (miệng), <b>Head Pitch</b> (góc cúi đầu) trên khung hình chuẩn <code>640×480</code>.</li>
-        <li>Ghi lại đúng <b>ảnh bằng chứng khoảnh khắc vi phạm (Peak Frame)</b> kèm thông số EAR/MAR/thời lượng chính xác.</li>
-        <li>Cảnh báo âm thanh cabin, rung Haptic trên điện thoại và hỗ trợ điều phối viên bấm <b>Phát còi cabin khẩn cấp</b> từ xa.</li>
+        <li>Continuously tracks <b>EAR</b> (Eye Aspect Ratio), <b>MAR</b> (Mouth Aspect Ratio), and <b>Head Pitch</b> at standardized <code>640×480</code> resolution.</li>
+        <li>Captures the exact <b>Peak Violation Frame</b> with synchronized EAR/MAR metrics and duration.</li>
+        <li>Triggers instant cabin audio alerts, mobile haptic vibration, and supports remote <b>Emergency Cabin Siren</b> dispatch from the Control Center.</li>
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>📡 Chế độ Ngoại tuyến (Offline-First) & Tự đồng bộ</h3>
+      <h3>📡 Offline-First Mode & Auto-Sync</h3>
       <ul>
-        <li>Khi mất Internet, Camera tự chuyển sang <b>Offline Browser AI</b> (MediaPipe cục bộ) và phát <b>tiếng bíp cảnh báo tín hiệu</b> (mất mạng / có mạng lại).</li>
-        <li>Toàn bộ ảnh bằng chứng, cảnh báo và lộ trình GPS vệ tinh được lưu an toàn trong <b>IndexedDB</b>.</li>
-        <li><b>Tự động đồng bộ 100%</b> ngay khi có mạng trở lại mà tài xế không cần thao tác tay.</li>
+        <li>Automatically switches to <b>Offline Browser AI</b> (local MediaPipe) when network drops, accompanied by distinct disconnect/reconnect signal beeps.</li>
+        <li>Persists captured evidence photos, alerts, and satellite GPS trails safely inside <b>IndexedDB</b>.</li>
+        <li><b>100% Automatic Synchronization</b> the moment connectivity returns — zero manual driver intervention required.</li>
       </ul>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>📍 Định vị GPS & Xem lại lộ trình</h3>
+      <h3>📍 High-Precision GPS & Route Playback</h3>
       <ul>
-        <li>Lọc sai số GPS vệ tinh chặt <b><code>&lt;= 100m</code></b> (khóa GNSS <code>&lt;= 35m</code>), chặn nhiễu IP/trạm phát sóng và chốt chính xác điểm dừng cuối cùng.</li>
-        <li>Phân giải tọa độ sang địa chỉ thực tế chuẩn từng <b>1–2 số nhà</b> với <b>ArcGIS World ReverseGeocode</b> + fallback <b>Nominatim <code>zoom=17</code></b>.</li>
-        <li>Xem lại hành trình với 5 mốc thời gian (<code>1h · 4h · 8h · 24h · Tùy chọn</code>), bản đồ Thường / Vệ tinh và thống kê quãng đường – tốc độ.</li>
+        <li>Strict GNSS accuracy filtering (<b><code>&lt;= 100m</code></b>, satellite lock <code>&lt;= 35m</code>), anti-teleport jump filtering, and automatic final-stop coordinate flush.</li>
+        <li>Street & house-number resolution within 1–2 addresses using <b>ArcGIS World ReverseGeocode</b> with <b>Nominatim <code>zoom=17</code></b> fallback.</li>
+        <li>Interactive Route Playback across 5 time presets (<code>1h · 4h · 8h · 24h · Custom</code>) with Street / Satellite map layers, distance, and speed analytics.</li>
       </ul>
     </td>
     <td width="50%" valign="top">
       <h3>☁️ Cloudinary CDN & Multi-Tenant SaaS</h3>
       <ul>
-        <li>Đẩy ảnh bằng chứng AI trực tiếp lên <b>Cloudinary CDN</b> (<code>org_&lt;id&gt;/&lt;MucCanhBao&gt;</code>) — giải phóng hoàn toàn dung lượng ảnh nhị phân khỏi PostgreSQL, kèm cơ chế tự động fallback về DB khi Cloud gián đoạn.</li>
-        <li>Cô lập dữ liệu hoàn toàn giữa các doanh nghiệp (<b>Multi-Tenant</b>), đầy đủ phân hệ Đội xe, Hợp đồng, Duyệt đơn giá, Phân tích và Chuông cảnh báo đếm ngược mỗi <code>8s</code>.</li>
-        <li>Tối ưu giao diện <b>Mobile Responsive & PWA</b> (thêm ra màn hình chính iOS/Android với biểu tượng DriveLinker).</li>
+        <li>Uploads AI evidence images directly to <b>Cloudinary CDN</b> (<code>org_&lt;id&gt;/&lt;AlertTier&gt;</code>) — keeping PostgreSQL lightweight with automatic DB binary fallback on network outages.</li>
+        <li>Strict <b>Multi-Tenant Isolation</b> across Fleet, IoT Devices, Rental Contracts, Pricing Approvals, Analytics, and a live <code>8s</code>-countdown Fleet Alert Bell.</li>
+        <li>Fully responsive <b>Mobile & PWA</b> experience (iOS/Android Home Screen install with DriveLinker branding).</li>
       </ul>
     </td>
   </tr>
@@ -148,25 +148,25 @@
 
 ---
 
-## 🚨 Hệ thống Cảnh báo AI (4 Cấp độ)
+## 🚨 4-Tier AI Alert System
 
-| Cấp độ | Hành vi phát hiện | Phản ứng tự động | Thư mục lưu Cloudinary |
+| Severity Tier | Detected Behavior | Automated Response | Cloudinary Storage Path |
 | :--- | :--- | :--- | :--- |
-| 🔴 **Cảnh báo Đỏ** *(Khẩn cấp)* | Ngủ gật kéo dài (`>= 1.5s`), Gục đầu nhắm mắt (`>= 0.7s`) | Kích hoạt còi báo động khẩn cấp Cabin + Rung mạnh + Ghi bằng chứng | `.../CanhBaoDo/` |
-| 🟠 **Cảnh báo Cam** *(Nguy hiểm)* | Ngáp sâu kéo dài (`>= 3.0s`), Lặp lại 5 lần cảnh báo Vàng / 10 phút | Phát giọng nói nhắc tài xế tập trung + Ghi bằng chứng | `.../CanhBaoCam/` |
-| 🟡 **Cảnh báo Vàng** *(Lưu ý)* | Chớp mắt chậm (`>= 0.33s`), Ngáp nhẹ / dấu hiệu mệt mỏi sớm | Hiển thị cảnh báo đèn vàng Taplo Cabin + Ghi bằng chứng | `.../CanhBaoVang/` |
-| ⚫ **Unknown** *(Mất tín hiệu mặt)* | Camera bị che khuất / không phát hiện khuôn mặt tài xế | Phát cảnh báo giọng nói nhắc chỉnh lại góc Camera + Ghi bằng chứng | `.../Unknown/` |
+| 🔴 **Red Alert** *(Critical)* | Prolonged microsleep (`>= 1.5s`), Head drop with closed eyes (`>= 0.7s`) | Emergency Cabin Siren + Heavy Haptic + Evidence Capture | `.../CanhBaoDo/` |
+| 🟠 **Orange Alert** *(Warning)* | Deep prolonged yawn (`>= 3.0s`), 5× Yellow alerts within 10 minutes | Cabin Voice Reminder + Evidence Capture | `.../CanhBaoCam/` |
+| 🟡 **Yellow Alert** *(Caution)* | Slow eye blink (`>= 0.33s`), Early drowsiness / mild fatigue signs | Dashboard Yellow Warning Indicator + Evidence Capture | `.../CanhBaoVang/` |
+| ⚫ **Unknown** *(No Face)* | Camera obstructed or driver face missing from frame | Voice Prompt to Adjust Camera Angle + Evidence Capture | `.../Unknown/` |
 
 ---
 
-## 🏗️ Kiến trúc hệ thống
+## 🏗️ System Architecture
 
 ```mermaid
 flowchart LR
     subgraph Client["📱 Driver Camera & Fleet Web (Vercel)"]
         CAM["DriverCamera (/camera)<br/>WebSocket + Offline AI + GNSS GPS"]
-        IDB[("IndexedDB<br/>Hàng đợi Offline Auto-Sync")]
-        WEB["Dashboard & LiveTracking<br/>Bản đồ Leaflet + Route Playback"]
+        IDB[("IndexedDB<br/>Offline Auto-Sync Queue")]
+        WEB["Dashboard & LiveTracking<br/>Leaflet Map + Route Playback"]
     end
 
     subgraph AI["🧠 AI Inference (Hugging Face Spaces)"]
@@ -178,26 +178,26 @@ flowchart LR
     end
 
     subgraph Cloud["☁️ Cloud Storage & Database"]
-        CLD[("Cloudinary CDN<br/>Ảnh bằng chứng AI")]
+        CLD[("Cloudinary CDN<br/>AI Evidence Images")]
         DB[("Supabase PostgreSQL<br/>Metadata · GPS Logs · Alerts")]
     end
 
-    CAM -- "Khung hình 640×480 (WS)" --> HF
-    CAM -. "Khi mất mạng" .-> IDB
-    IDB -. "Tự đồng bộ khi có mạng" .-> API
+    CAM -- "640×480 Frames (WS)" --> HF
+    CAM -. "When Offline" .-> IDB
+    IDB -. "Auto-Sync on Reconnect" .-> API
     HF -- "Telemetry + Peak Evidence" --> API
     CAM -- "GPS (<=100m) + Offline Sync" --> API
-    API -- "1. Upload trực tiếp" --> CLD
-    API -- "2. Lưu URL + Metadata" --> DB
-    WEB -- "REST API (Polling / Auth)" --> API
-    WEB -- "Tải ảnh trực tiếp từ CDN" --> CLD
+    API -- "1. Direct Upload" --> CLD
+    API -- "2. Save URL + Metadata" --> DB
+    WEB -- "REST API (Auth / Polling)" --> API
+    WEB -- "Direct CDN Image Load" --> CLD
 ```
 
 ---
 
-## 🧰 Công nghệ & Hạ tầng triển khai
+## 🧰 Tech Stack & Cloud Infrastructure
 
-| Thành phần | Stack công nghệ | Môi trường Production |
+| Layer | Technologies | Production Host |
 | :--- | :--- | :--- |
 | **Frontend** (`frontend/`) | React 19, TypeScript, Vite 8, Tailwind CSS, Leaflet, Recharts, MediaPipe Tasks Vision | [Vercel](https://drive-linker-update.vercel.app) |
 | **Backend** (`backend-next/`) | Next.js 16 (App Router), TypeScript, Prisma 5, Zod, `jose` (JWT), `bcryptjs` | [Render](https://drivelinker-2hyz.onrender.com) |
@@ -207,12 +207,12 @@ flowchart LR
 
 ---
 
-## 📁 Cấu trúc thư mục
+## 📁 Project Structure
 
 ```text
 DriveLinker/
 ├── frontend/                     # React + TypeScript + Vite Web App & PWA
-│   ├── public/                   # PWA icons (192/512/apple-touch-icon), manifest, âm thanh cảnh báo
+│   ├── public/                   # PWA icons (192/512/apple-touch-icon), manifest, alert audio
 │   └── src/
 │       ├── api/                  # Axios client, auth, dashboard, tracking, contract services
 │       ├── components/           # VehicleRoutePlayback, FleetAlertBell, Modals...
@@ -225,26 +225,26 @@ DriveLinker/
 │       ├── app/api/              # REST Endpoints (/auth, /tracking, /ai, /alerts, /dashboard, /admin...)
 │       ├── lib/                  # prisma.ts, cloudinaryStorage.ts
 │       └── tracking/             # TrackingService (GPS <= 100m), EvidenceService (Cloudinary + DB fallback)
-├── DriverLinkerAI/               # Python AI Engine (api_server.py cho Cloud & main.py cho Localhost)
+├── DriverLinkerAI/               # Python AI Engine (api_server.py for Cloud & main.py for Localhost)
 └── README.md
 ```
 
 ---
 
-## 🚀 Hướng dẫn Cài đặt & Khởi chạy (Local)
+## 🚀 Getting Started (Local Setup)
 
-### Yêu cầu môi trường
-- **Node.js** `>= 18.x` *(khuyên dùng Node 20 / 22)*
-- **Python** `3.10+` *(chỉ cần khi chạy AI Server cục bộ)*
-- **PostgreSQL** cục bộ hoặc chuỗi kết nối **Supabase**
+### Prerequisites
+- **Node.js** `>= 18.x` *(Node 20 / 22 recommended)*
+- **Python** `3.10+` *(optional, only required to run the AI server locally)*
+- **PostgreSQL** local instance or **Supabase** connection string
 
-### 1. Tải mã nguồn
+### 1. Clone the Repository
 ```bash
 git clone https://github.com/longrcb05/DriveLinker.git
 cd DriveLinker
 ```
 
-### 2. Khởi chạy Backend (`backend-next`)
+### 2. Run the Backend (`backend-next`)
 ```bash
 cd backend-next
 npm install
@@ -252,16 +252,16 @@ npx prisma generate
 npx prisma db push
 npm run dev
 ```
-> Backend chạy tại `http://localhost:3000`.
+> Backend runs at `http://localhost:3000`.
 
 <details>
-<summary><b>🔑 Xem danh sách biến môi trường mẫu (<code>backend-next/.env</code>)</b></summary>
+<summary><b>🔑 Sample Environment Variables (<code>backend-next/.env</code>)</b></summary>
 
 ```env
 DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require"
 JWT_SECRET="your-strong-jwt-secret"
 
-# Lưu trữ ảnh bằng chứng AI trên Cloudinary (miễn phí)
+# Free Cloudinary storage for AI evidence images
 CLOUDINARY_CLOUD_NAME="your_cloud_name"
 CLOUDINARY_API_KEY="your_api_key"
 CLOUDINARY_API_SECRET="your_api_secret"
@@ -270,15 +270,15 @@ CLOUDINARY_FOLDER="drivelinker-evidence"
 
 </details>
 
-### 3. Khởi chạy Frontend (`frontend`)
+### 3. Run the Frontend (`frontend`)
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
-> Frontend chạy tại `http://localhost:5173`.
+> Frontend runs at `http://localhost:5173`.
 
-### 4. Khởi chạy AI Server cục bộ (`DriverLinkerAI` — tùy chọn)
+### 4. Run the AI Server Locally (`DriverLinkerAI` — Optional)
 ```bash
 cd DriverLinkerAI
 pip install -r requirements-cloud.txt
@@ -287,12 +287,12 @@ uvicorn api_server:app --host 0.0.0.0 --port 7860
 
 ---
 
-## 🔧 Xử lý lỗi thường gặp (Troubleshooting)
+## 🔧 Troubleshooting
 
 <details>
-<summary><b>1. Lỗi màn hình trắng trang Overview / <code>Invalid hook call</code></b></summary>
+<summary><b>1. Blank Screen on Overview Page / <code>Invalid hook call</code></b></summary>
 
-Xung đột cache giữa `react-leaflet` và Vite. Tắt server (`Ctrl + C`), xóa `frontend/node_modules` và `package-lock.json`, sau đó chạy lại:
+Caused by a Vite dependency cache conflict with `react-leaflet`. Stop the dev server (`Ctrl + C`), delete `frontend/node_modules` and `package-lock.json`, then run:
 ```bash
 cd frontend
 npm install
@@ -302,16 +302,16 @@ npm run dev --force
 </details>
 
 <details>
-<summary><b>2. Lỗi <code>TS6133: '...' is declared but its value is never read</code> khi build</b></summary>
+<summary><b>2. <code>TS6133: '...' is declared but its value is never read</code> during build</b></summary>
 
-TypeScript bật kiểm tra chặt biến/import thừa. Mở file báo lỗi trong VS Code, nhấn `Shift + Alt + O` để dọn import thừa, lưu file và chạy lại `npm run build`.
+TypeScript strict unused-variable checks are enabled. Open the reported file in VS Code, press `Shift + Alt + O` to organize/remove unused imports, save, and re-run `npm run build`.
 
 </details>
 
 <details>
-<summary><b>3. Lỗi <code>P1001: Can't reach database server</code> khi chạy <code>prisma db push</code></b></summary>
+<summary><b>3. <code>P1001: Can't reach database server</code> on <code>prisma db push</code></b></summary>
 
-Dịch vụ PostgreSQL cục bộ đang tắt hoặc chưa trỏ đúng Supabase. Bật PostgreSQL local hoặc truyền chuỗi kết nối Supabase (`?sslmode=require`) vào `DATABASE_URL` trước khi chạy `npx prisma db push`.
+Ensure your local PostgreSQL service is running, or point `DATABASE_URL` in `backend-next/.env` to your Supabase PostgreSQL Session Pooler URL (`?sslmode=require`) before running `npx prisma db push`.
 
 </details>
 
@@ -321,6 +321,6 @@ Dịch vụ PostgreSQL cục bộ đang tắt hoặc chưa trỏ đúng Supabase
 
 **DriveLinker** · Built with ❤️ by **5 Capstone 1 Members**
 
-[![Back to Top](https://img.shields.io/badge/⬆_Lên_đầu_trang-0F172A?style=for-the-badge)](#readme-top)
+[![Back to Top](https://img.shields.io/badge/⬆_Back_to_Top-0F172A?style=for-the-badge)](#readme-top)
 
 </div>
