@@ -37,6 +37,7 @@ export interface OfflineCameraGpsPayload {
   vehiclePlate: string;
   latitude: number;
   longitude: number;
+  accuracy?: number;
   speed?: number;
   movementStatus?: 'MOVING' | 'STOPPED' | 'PARKED';
   recordedAt: string;

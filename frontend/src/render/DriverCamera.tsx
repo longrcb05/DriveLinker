@@ -35,11 +35,29 @@ import type { OfflineSyncCounts } from '../utils/offlineAlertQueue';
 
 const nowEpochMs = (): number => Date.now();
 
-const LAST_KNOWN_GPS_STORAGE_KEY = 'dl_last_known_gps_v1';
+const LAST_KNOWN_GPS_STORAGE_KEY = 'dl_last_known_gps_v3';
+const LEGACY_LAST_KNOWN_GPS_STORAGE_KEYS = ['dl_last_known_gps_v1', 'dl_last_known_gps_v2'];
+const MAX_ACCEPTABLE_GPS_ACCURACY_M = 100;  // Chỉ nhận GPS chuẩn <= 100m (loại bỏ định vị IP/trạm BTS sai số xa)
+const GOOD_GPS_ACCURACY_M = 35;             // Ngưỡng khóa vệ tinh GNSS chuẩn (1-2 số nhà)
+const STRICT_OVERWRITE_MAX_ACCURACY_M = 65; // Khi đã khóa GPS tốt (<= 35m), không cho tín hiệu > 65m ghi đè
+
+function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 interface CachedGpsFix {
   lat: number;
   lng: number;
+  accuracy?: number;
   address: string;
   plate?: string;
   updatedAt: number;
@@ -67,6 +85,10 @@ function isValidCachedGpsFix(val: unknown): val is CachedGpsFix {
 function readLastKnownGps(plate?: string): CachedGpsFix | null {
   if (typeof window === 'undefined') return null;
   try {
+    // Dọn cache GPS cũ (từng lưu địa chỉ lỗi OSM / chưa lọc chặt sai số <= 500m)
+    for (const oldKey of LEGACY_LAST_KNOWN_GPS_STORAGE_KEYS) {
+      window.localStorage.removeItem(oldKey);
+    }
     const raw = window.localStorage.getItem(LAST_KNOWN_GPS_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as StoredGpsCacheEnvelope | CachedGpsFix;
@@ -88,10 +110,18 @@ function readLastKnownGps(plate?: string): CachedGpsFix | null {
 function saveLastKnownGps(fix: {
   lat: number;
   lng: number;
+  accuracy?: number;
   address?: string;
   plate?: string;
 }): void {
   if (typeof window === 'undefined' || !isValidGpsCoords(fix.lat, fix.lng)) return;
+  if (
+    typeof fix.accuracy === 'number' &&
+    Number.isFinite(fix.accuracy) &&
+    fix.accuracy > MAX_ACCEPTABLE_GPS_ACCURACY_M
+  ) {
+    return;
+  }
   try {
     const raw = window.localStorage.getItem(LAST_KNOWN_GPS_STORAGE_KEY);
     let envelope: StoredGpsCacheEnvelope = {};
@@ -104,6 +134,10 @@ function saveLastKnownGps(fix: {
     const entry: CachedGpsFix = {
       lat: fix.lat,
       lng: fix.lng,
+      accuracy:
+        typeof fix.accuracy === 'number' && Number.isFinite(fix.accuracy)
+          ? Math.round(fix.accuracy)
+          : undefined,
       address: (fix.address || '').trim(),
       plate: fix.plate ? fix.plate.trim().toUpperCase() : undefined,
       updatedAt: nowEpochMs(),
@@ -420,6 +454,17 @@ export default function DriverCamera() {
     initialCachedGps ? 'CACHED' : 'NONE'
   );
   const geoHighAccuracyFallbackRef = useRef<boolean>(false);
+  const geoHighAccRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastAcceptedAccuracyRef = useRef<number | null>(
+    typeof initialCachedGps?.accuracy === 'number' ? initialCachedGps.accuracy : null
+  );
+  const lastAcceptedGpsAtRef = useRef<number>(initialCachedGps?.updatedAt || 0);
+  const lastGoodGpsAtRef = useRef<number>(
+    typeof initialCachedGps?.accuracy === 'number' && initialCachedGps.accuracy <= GOOD_GPS_ACCURACY_M
+      ? initialCachedGps.updatedAt
+      : 0
+  );
+  const lastBeSyncedCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const lastTabBroadcastAtRef = useRef<number>(0);
   const currentPlateStateRef = useRef<string>(plate);
   const currentDeviceStateRef = useRef<string>(deviceCode);
@@ -1132,6 +1177,10 @@ export default function DriverCamera() {
   };
 
   const stopGeolocation = () => {
+    if (geoHighAccRetryTimerRef.current) {
+      clearTimeout(geoHighAccRetryTimerRef.current);
+      geoHighAccRetryTimerRef.current = null;
+    }
     if (geoWatchIdRef.current !== null && 'geolocation' in navigator) {
       navigator.geolocation.clearWatch(geoWatchIdRef.current);
       geoWatchIdRef.current = null;
@@ -1171,8 +1220,48 @@ export default function DriverCamera() {
             const lng = pos.coords.longitude;
             if (!isValidGpsCoords(lat, lng)) return;
 
+            const now = Date.now();
+            const rawAccuracy =
+              typeof pos.coords.accuracy === 'number' && Number.isFinite(pos.coords.accuracy) && pos.coords.accuracy >= 0
+                ? Math.round(pos.coords.accuracy)
+                : undefined;
+
+            // 1. Chỉ chấp nhận tín hiệu GPS sai số <= 100m (chặn triệt để định vị IP/trạm BTS lệch xa)
+            if (rawAccuracy !== undefined && rawAccuracy > MAX_ACCEPTABLE_GPS_ACCURACY_M) {
+              return;
+            }
+
+            // 2. Nếu vừa khóa vệ tinh GPS tốt (<= 35m trong 3 phút gần nhất), không cho tín hiệu > 65m ghi đè
+            if (
+              rawAccuracy !== undefined &&
+              rawAccuracy > STRICT_OVERWRITE_MAX_ACCURACY_M &&
+              lastGoodGpsAtRef.current > 0 &&
+              now - lastGoodGpsAtRef.current < 3 * 60 * 1000
+            ) {
+              return;
+            }
+
+            // 3. Chặn xung nhảy GPS bất thường (> 100m trong < 10 giây khi độ chính xác > 35m)
+            const prevCoords = currentCoordsRef.current;
+            if (prevCoords && lastAcceptedGpsAtRef.current > 0) {
+              const dtSec = (now - lastAcceptedGpsAtRef.current) / 1000;
+              if (dtSec > 0 && dtSec < 10) {
+                const jumpMeters = haversineMeters(prevCoords.lat, prevCoords.lng, lat, lng);
+                if (jumpMeters > 100 && (rawAccuracy === undefined || rawAccuracy > GOOD_GPS_ACCURACY_M)) {
+                  return;
+                }
+              }
+            }
+
             currentCoordsRef.current = { lat, lng };
             setCurrentCoords({ lat, lng });
+            lastAcceptedGpsAtRef.current = now;
+            if (rawAccuracy !== undefined) {
+              lastAcceptedAccuracyRef.current = rawAccuracy;
+              if (rawAccuracy <= GOOD_GPS_ACCURACY_M) {
+                lastGoodGpsAtRef.current = now;
+              }
+            }
             gpsSourceModeRef.current = 'SATELLITE';
             setGpsSourceMode('SATELLITE');
 
@@ -1187,11 +1276,12 @@ export default function DriverCamera() {
               resolvedAddressRef.current = cachedAddr;
               lastResolvedAddrCoordsRef.current = { lat, lng };
               setResolvedAddress(cachedAddr);
-              saveLastKnownGps({ lat, lng, address: cachedAddr, plate: activePlate });
+              saveLastKnownGps({ lat, lng, accuracy: rawAccuracy, address: cachedAddr, plate: activePlate });
             } else if (isCurrentlyOnline) {
               saveLastKnownGps({
                 lat,
                 lng,
+                accuracy: rawAccuracy,
                 address: resolvedAddressRef.current,
                 plate: activePlate,
               });
@@ -1200,7 +1290,7 @@ export default function DriverCamera() {
                   resolvedAddressRef.current = addr;
                   lastResolvedAddrCoordsRef.current = { lat, lng };
                   setResolvedAddress(addr);
-                  saveLastKnownGps({ lat, lng, address: addr, plate: activePlate });
+                  saveLastKnownGps({ lat, lng, accuracy: rawAccuracy, address: addr, plate: activePlate });
                   const openWs = wsRef.current;
                   if (openWs && openWs.readyState === WebSocket.OPEN) {
                     openWs.send(JSON.stringify({ type: 'gps', lat, lng, address: addr }));
@@ -1212,8 +1302,7 @@ export default function DriverCamera() {
               const prevAddrCoords = lastResolvedAddrCoordsRef.current;
               if (
                 prevAddrCoords &&
-                (Math.abs(lat - prevAddrCoords.lat) > 0.0015 ||
-                  Math.abs(lng - prevAddrCoords.lng) > 0.0015)
+                haversineMeters(prevAddrCoords.lat, prevAddrCoords.lng, lat, lng) > 150
               ) {
                 resolvedAddressRef.current = '';
                 lastResolvedAddrCoordsRef.current = null;
@@ -1222,12 +1311,12 @@ export default function DriverCamera() {
               saveLastKnownGps({
                 lat,
                 lng,
+                accuracy: rawAccuracy,
                 address: resolvedAddressRef.current,
                 plate: activePlate,
               });
             }
 
-            const now = Date.now();
             const rawSpeedMs = pos.coords.speed;
             const speedKmh =
               typeof rawSpeedMs === 'number' && Number.isFinite(rawSpeedMs) && rawSpeedMs >= 0
@@ -1236,21 +1325,33 @@ export default function DriverCamera() {
             const movementStatus: 'MOVING' | 'STOPPED' =
               speedKmh !== undefined && speedKmh < 2 ? 'STOPPED' : 'MOVING';
 
-            // Đẩy GPS lên Backend (/api/tracking/camera-gps) khi có mạng, hoặc tự động lưu vào hàng đợi IndexedDB khi ngoại tuyến
-            // để khi có mạng trở lại toàn bộ lộ trình ngoại tuyến được đồng bộ đầy đủ vào bảng gpslogs & Xem lại lộ trình.
+            // Đẩy GPS lên Backend (/api/tracking/camera-gps) mỗi 4 giây hoặc ngay khi xe di chuyển >= 10m
+            // để định vị cuối cùng bám sát từng số nhà trên trục đường thực tế (tự xếp hàng IndexedDB khi ngoại tuyến).
+            const movedMetersSinceSync = lastBeSyncedCoordsRef.current
+              ? haversineMeters(
+                  lastBeSyncedCoordsRef.current.lat,
+                  lastBeSyncedCoordsRef.current.lng,
+                  lat,
+                  lng
+                )
+              : Infinity;
             const gridKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
             if (
               hasRealTenantToken() &&
               activePlate &&
-              (gridKey !== lastBeGpsGridRef.current || now - lastBeGpsSyncAtRef.current >= 15000)
+              (movedMetersSinceSync >= 10 ||
+                (gridKey !== lastBeGpsGridRef.current && now - lastBeGpsSyncAtRef.current >= 2000) ||
+                now - lastBeGpsSyncAtRef.current >= 4000)
             ) {
               lastBeGpsGridRef.current = gridKey;
               lastBeGpsSyncAtRef.current = now;
+              lastBeSyncedCoordsRef.current = { lat, lng };
               void dispatchOrQueueOfflineGps({
                 gpsPayload: {
                   vehiclePlate: activePlate,
                   latitude: lat,
                   longitude: lng,
+                  accuracy: rawAccuracy,
                   speed: speedKmh,
                   movementStatus,
                   recordedAt: new Date(now).toISOString(),
@@ -1278,7 +1379,8 @@ export default function DriverCamera() {
             hydrateCachedGpsIfEmpty();
             const isCurrentlyOnline =
               typeof navigator === 'undefined' || navigator.onLine !== false;
-            // Nếu đang online trên máy tính không có chip GPS phần cứng và chế độ vệ tinh quá thời gian chờ, hạ nhẹ sang chế độ tiêu chuẩn
+            // Nếu đang online trên máy tính không có chip GPS phần cứng và chế độ vệ tinh quá thời gian chờ,
+            // hạ tạm sang chế độ tiêu chuẩn nhưng tự thử nâng cấp lại lên GPS độ chính xác cao sau 45 giây.
             if (
               useHighAccuracy &&
               isCurrentlyOnline &&
@@ -1287,13 +1389,19 @@ export default function DriverCamera() {
             ) {
               geoHighAccuracyFallbackRef.current = true;
               beginWatch(false);
+              geoHighAccRetryTimerRef.current = setTimeout(() => {
+                if (isRunningRef.current) {
+                  geoHighAccuracyFallbackRef.current = false;
+                  beginWatch(true);
+                }
+              }, 45000);
             }
           },
           {
-            // Bật enableHighAccuracy: true để kích hoạt chip GNSS/GPS vệ tinh trên điện thoại/thiết bị định vị (hoạt động 100% không cần mạng)
+            // Bật enableHighAccuracy: true và maximumAge: 0 để luôn lấy tín hiệu vệ tinh GNSS mới nhất, không dùng cache cũ
             enableHighAccuracy: useHighAccuracy,
-            maximumAge: 15000,
-            timeout: useHighAccuracy ? 15000 : 10000,
+            maximumAge: 0,
+            timeout: useHighAccuracy ? 20000 : 12000,
           }
         );
       } catch {
@@ -1323,6 +1431,33 @@ export default function DriverCamera() {
     const prevSession = sessionIdRef.current;
     const prevPlate = activePlateRef.current;
     const prevDevice = activeDeviceRef.current;
+
+    // Đẩy ngay tọa độ GPS cuối cùng trước khi tắt Camera để điểm "Kết thúc" bám đúng vị trí dừng xe thực tế
+    const finalPlate = (prevPlate || currentPlateStateRef.current || '').trim().toUpperCase();
+    const finalCoords = currentCoordsRef.current;
+    if (
+      wasRunning &&
+      hasRealTenantToken() &&
+      finalPlate &&
+      finalCoords &&
+      isValidGpsCoords(finalCoords.lat, finalCoords.lng)
+    ) {
+      const stopNow = nowEpochMs();
+      lastBeGpsSyncAtRef.current = stopNow;
+      lastBeSyncedCoordsRef.current = { lat: finalCoords.lat, lng: finalCoords.lng };
+      void dispatchOrQueueOfflineGps({
+        gpsPayload: {
+          vehiclePlate: finalPlate,
+          latitude: finalCoords.lat,
+          longitude: finalCoords.lng,
+          accuracy: lastAcceptedAccuracyRef.current ?? undefined,
+          speed: 0,
+          movementStatus: 'STOPPED',
+          recordedAt: new Date(stopNow).toISOString(),
+        },
+        clientTimestampMs: stopNow,
+      });
+    }
 
     manualStopRef.current = isManual;
     isRunningRef.current = false;
