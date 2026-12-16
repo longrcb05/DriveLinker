@@ -4,6 +4,7 @@ import { RentalContractResponse } from '@/rental/dto/RentalContractResponse';
 import { ContractStatus } from '@/rental/enums/ContractStatus';
 import { MonitoringStatus } from '@/monitoring/enums/MonitoringStatus';
 import { ConflictError, AppError } from '@/common/errors/ApiErrorHandler';
+import { uploadImageDataUrlToCloudinary } from '@/lib/cloudinaryStorage';
 
 /**
  * Service chứa logic nghiệp vụ về hợp đồng (tạo, duyệt, bàn giao, trả xe, tra cứu).
@@ -161,7 +162,42 @@ export class RentalContractService {
       take: 500,
     });
 
-    return list.map((item: any) => new RentalContractResponse(item));
+    // Gắn chữ ký điện tử mới nhất (nếu đã ký lại trên hệ thống / Cloudinary)
+    const sigMap = new Map<string, { signatureUrl: string; reSignedAt: string | null }>();
+    if (list.length > 0) {
+      const ids = list.map((c: any) => String(c.id));
+      const sigLogs = await prisma.auditLog.findMany({
+        where: {
+          organizationId,
+          entityType: 'RentalContract',
+          action: 'CONTRACT_RESIGNED',
+          entityId: { in: ids },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      for (const log of sigLogs) {
+        if (!log.entityId || sigMap.has(log.entityId) || !log.metadata) continue;
+        try {
+          const parsed = JSON.parse(log.metadata) as { signatureUrl?: string; signedAt?: string };
+          if (parsed?.signatureUrl) {
+            sigMap.set(log.entityId, {
+              signatureUrl: parsed.signatureUrl,
+              reSignedAt: parsed.signedAt || log.createdAt.toISOString(),
+            });
+          }
+        } catch {
+          // ignore malformed metadata
+        }
+      }
+    }
+
+    return list.map((item: any) => {
+      const sig = sigMap.get(String(item.id));
+      return new RentalContractResponse({
+        ...item,
+        ...(sig ? { signatureUrl: sig.signatureUrl, reSignedAt: sig.reSignedAt } : {}),
+      });
+    });
   }
 
   /**
@@ -187,7 +223,33 @@ export class RentalContractService {
       throw new Error('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.');
     }
 
-    return new RentalContractResponse(contract);
+    let signatureUrl: string | null | undefined;
+    let reSignedAt: string | null | undefined;
+    const latestSig = await prisma.auditLog.findFirst({
+      where: {
+        organizationId,
+        entityType: 'RentalContract',
+        action: 'CONTRACT_RESIGNED',
+        entityId: String(contract.id),
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (latestSig?.metadata) {
+      try {
+        const parsed = JSON.parse(latestSig.metadata) as { signatureUrl?: string; signedAt?: string };
+        if (parsed?.signatureUrl) {
+          signatureUrl = parsed.signatureUrl;
+          reSignedAt = parsed.signedAt || latestSig.createdAt.toISOString();
+        }
+      } catch {
+        // ignore malformed metadata
+      }
+    }
+
+    return new RentalContractResponse({
+      ...contract,
+      ...(signatureUrl ? { signatureUrl, reSignedAt: reSignedAt ?? null } : {}),
+    });
   }
 
   /**
@@ -285,6 +347,28 @@ export class RentalContractService {
       updateData.vehicleId = requestedVehicleId;
     }
 
+    const targetVehicleId = isChangingVehicle && requestedVehicleId ? requestedVehicleId : existing.vehicleId;
+    const isTimeOrVehicleChanged =
+      isChangingVehicle ||
+      dto.startTime !== undefined ||
+      dto.endTime !== undefined;
+
+    if (isTimeOrVehicleChanged) {
+      const overlapping = await prisma.rentalContract.findFirst({
+        where: {
+          id: { not: contractId },
+          vehicleId: targetVehicleId,
+          status: { in: [ContractStatus.ACTIVE, ContractStatus.CONFIRMED] },
+          startTime: { lt: nextEnd },
+          endTime: { gt: nextStart },
+        },
+        select: { id: true },
+      });
+      if (overlapping) {
+        throw new ConflictError('Phương tiện đã có hợp đồng ACTIVE/CONFIRMED trùng khoảng thời gian.');
+      }
+    }
+
     const updated = await prisma.$transaction(async (tx) => {
       if (isChangingVehicle && requestedVehicleId && existing.status === ContractStatus.ACTIVE) {
         // Tài xế phụ trách chính là khách hàng thuê xe: giải phóng xe cũ và đồng bộ khách thuê sang xe mới
@@ -299,6 +383,31 @@ export class RentalContractService {
             driverName: existing.customer?.fullName?.trim() || null,
             driverPhone: existing.customer?.phone?.trim() || null,
           },
+        });
+        // Đồng bộ MonitoringSession đang hoạt động sang xe mới để tránh GPS/AI gắn nhầm xe cũ
+        await tx.monitoringSession.updateMany({
+          where: { contractId, status: MonitoringStatus.ACTIVE },
+          data: { vehicleId: requestedVehicleId },
+        });
+      } else if (isChangingVehicle && requestedVehicleId && existing.status === ContractStatus.CONFIRMED) {
+        // Giải phóng xe cũ nếu không còn hợp đồng CONFIRMED nào khác và đánh dấu RESERVED cho xe mới
+        const anotherConfirmed = await tx.rentalContract.findFirst({
+          where: {
+            id: { not: contractId },
+            vehicleId: existing.vehicleId,
+            status: ContractStatus.CONFIRMED,
+          },
+          select: { id: true },
+        });
+        if (!anotherConfirmed) {
+          await tx.vehicle.updateMany({
+            where: { id: existing.vehicleId, status: 'RESERVED' },
+            data: { status: 'AVAILABLE' },
+          });
+        }
+        await tx.vehicle.updateMany({
+          where: { id: requestedVehicleId, status: 'AVAILABLE' },
+          data: { status: 'RESERVED' },
         });
       }
 
@@ -530,17 +639,24 @@ export class RentalContractService {
         throw new ConflictError('Chỉ có thể hủy hợp đồng ở trạng thái DRAFT hoặc CONFIRMED.');
       }
 
+      const now = new Date();
       const claimed = await tx.rentalContract.updateMany({
         where: {
           id: contractId,
           organizationId,
           status: { in: [ContractStatus.DRAFT, ContractStatus.CONFIRMED] },
         },
-        data: { status: ContractStatus.CANCELLED },
+        data: { status: ContractStatus.CANCELLED, hasPendingPriceRequest: false },
       });
       if (claimed.count === 0) {
         throw new ConflictError('Hợp đồng vừa thay đổi trạng thái.');
       }
+
+      // Tự động từ chối các yêu cầu đổi giá đang treo khi hợp đồng bị hủy
+      await tx.priceChangeRequest.updateMany({
+        where: { contractId: contract.id, status: 'PENDING' },
+        data: { status: 'REJECTED', reviewedAt: now },
+      });
 
       if (contract.vehicle.status === 'RESERVED') {
         const anotherConfirmed = await tx.rentalContract.findFirst({
@@ -614,8 +730,9 @@ export class RentalContractService {
       outstandingDebt?: number;
       isSettled?: boolean;
       incidentPhotoCount?: number;
+      incidentPhotos?: Array<{ id?: string; name?: string; dataUrl?: string; url?: string; uploadedAt?: string }>;
     }
-  ): Promise<void> {
+  ): Promise<{ incidentPhotoUrls: Array<{ id: string; name: string; url: string; uploadedAt: string }> }> {
     const contract = await prisma.rentalContract.findFirst({
       where: { id: contractId, organizationId },
     });
@@ -651,6 +768,39 @@ export class RentalContractService {
       }
     }
 
+    // Upload ảnh hiện trường lên Cloudinary CDN (tối đa 6 ảnh), giữ nguyên các ảnh đã có URL https://
+    const uploadedPhotos: Array<{ id: string; name: string; url: string; uploadedAt: string }> = [];
+    if (Array.isArray(payload?.incidentPhotos)) {
+      const capped = payload.incidentPhotos.slice(0, 6);
+      for (let i = 0; i < capped.length; i++) {
+        const item = capped[i];
+        const photoId = String(item?.id || `IMG-${Date.now()}-${i}`).slice(0, 64);
+        const photoName = String(item?.name || `recall_${contractId}_${i + 1}.jpg`).slice(0, 120);
+        const uploadedAt = item?.uploadedAt || new Date().toISOString();
+        const candidate = String(item?.url || item?.dataUrl || '').trim();
+        if (!candidate) continue;
+
+        if (/^https?:\/\//i.test(candidate)) {
+          uploadedPhotos.push({ id: photoId, name: photoName, url: candidate, uploadedAt });
+        } else if (candidate.startsWith('data:image/')) {
+          const cloudRes = await uploadImageDataUrlToCloudinary({
+            dataUrl: candidate,
+            organizationId,
+            subFolder: 'RecallIncident',
+            fileName: `contract_${contractId}_${photoName}`,
+          });
+          if (cloudRes?.secureUrl) {
+            uploadedPhotos.push({
+              id: photoId,
+              name: photoName,
+              url: cloudRes.secureUrl,
+              uploadedAt,
+            });
+          }
+        }
+      }
+    }
+
     const structuredMeta = payload
       ? JSON.stringify({
           handoverOdo: payload.handoverOdo ?? null,
@@ -661,7 +811,8 @@ export class RentalContractService {
           depositRefund: Number(payload.depositRefund ?? 0),
           outstandingDebt: Number(payload.outstandingDebt ?? 0),
           isSettled: Boolean(payload.isSettled),
-          incidentPhotoCount: Number(payload.incidentPhotoCount ?? 0),
+          incidentPhotoCount: uploadedPhotos.length > 0 ? uploadedPhotos.length : Number(payload.incidentPhotoCount ?? 0),
+          incidentPhotoUrls: uploadedPhotos,
           updatedAt: new Date().toISOString(),
         })
       : undefined;
@@ -703,6 +854,64 @@ export class RentalContractService {
         });
       }
     });
+
+    return { incidentPhotoUrls: uploadedPhotos };
+  }
+
+  /**
+   * Ký lại chữ ký điện tử cho hợp đồng và lưu lên Cloudinary + AuditLog để đồng bộ đa thiết bị.
+   */
+  public static async resignContract(
+    contractId: number,
+    organizationId: number,
+    userId: number,
+    signatureData: string
+  ): Promise<{ signatureUrl: string; signedAt: string }> {
+    const contract = await prisma.rentalContract.findFirst({
+      where: { id: contractId, organizationId },
+    });
+
+    if (!contract) {
+      throw new AppError('Không tìm thấy hợp đồng hoặc bạn không có quyền truy cập.', 404);
+    }
+
+    if (contract.status === ContractStatus.CANCELLED) {
+      throw new ConflictError('Không thể ký lại hợp đồng đã hủy.');
+    }
+
+    const trimmedSig = String(signatureData || '').trim();
+    if (!trimmedSig.startsWith('data:image/') && !/^https?:\/\//i.test(trimmedSig)) {
+      throw new AppError('Dữ liệu chữ ký điện tử không hợp lệ.', 400);
+    }
+
+    let signatureUrl = trimmedSig;
+    if (trimmedSig.startsWith('data:image/')) {
+      const cloudRes = await uploadImageDataUrlToCloudinary({
+        dataUrl: trimmedSig,
+        organizationId,
+        subFolder: 'Signatures',
+        fileName: `contract_${contractId}_signature`,
+      });
+      if (cloudRes?.secureUrl) {
+        signatureUrl = cloudRes.secureUrl;
+      } else if (trimmedSig.length > 250_000) {
+        throw new AppError('Chữ ký vượt quá dung lượng cho phép khi chưa kết nối lưu trữ đám mây.', 413);
+      }
+    }
+
+    const signedAt = new Date().toISOString();
+    await prisma.auditLog.create({
+      data: {
+        organizationId,
+        userId,
+        action: 'CONTRACT_RESIGNED',
+        entityType: 'RentalContract',
+        entityId: String(contractId),
+        metadata: JSON.stringify({ signatureUrl, signedAt }),
+      },
+    });
+
+    return { signatureUrl, signedAt };
   }
 
   /**
@@ -743,11 +952,18 @@ export class RentalContractService {
           recallStatus: 'COMPLETED',
           status: ContractStatus.COMPLETED,
           actualReturnTime: now,
+          hasPendingPriceRequest: false,
         },
       });
       if (res.count === 0) {
         throw new ConflictError('Hợp đồng vừa được hoàn tất hoặc thay đổi bởi người khác.');
       }
+
+      // Tự động từ chối các yêu cầu đổi giá đang treo khi hợp đồng đã hoàn tất thu hồi
+      await tx.priceChangeRequest.updateMany({
+        where: { contractId: contract.id, status: 'PENDING' },
+        data: { status: 'REJECTED', reviewedAt: now },
+      });
 
       if (payload?.inspectionResult) {
         await tx.vehicle.update({

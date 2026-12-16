@@ -38,8 +38,10 @@ export class RentalContractResponse {
   driverName?: string | null;
   driverPhone?: string | null;
   staffName?: string;
+  signatureUrl?: string | null;
+  reSignedAt?: string | null;
 
-  constructor(contract: RentalContractWithRelations) {
+  constructor(contract: RentalContractWithRelations & { signatureUrl?: string | null; reSignedAt?: string | null }) {
     this.id = contract.id;
     this.customerId = contract.customerId;
     this.vehicleId = contract.vehicleId;
@@ -71,6 +73,12 @@ export class RentalContractResponse {
     }
     if (contract.createdByStaff) {
       this.staffName = contract.createdByStaff.fullName;
+    }
+    if (contract.signatureUrl !== undefined) {
+      this.signatureUrl = contract.signatureUrl;
+    }
+    if (contract.reSignedAt !== undefined) {
+      this.reSignedAt = contract.reSignedAt;
     }
   }
 }

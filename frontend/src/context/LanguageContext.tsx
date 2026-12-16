@@ -11,6 +11,8 @@ import { LanguageContext, type Language } from './languageStore';
 const dictionaries = { vi, en };
 
 const STORAGE_KEY = 'dl_language';
+const ADMIN_LANG_KEY = 'sys_admin_lang_v1';
+const ADMIN_LANG_EVENT = 'drivelinker:admin-lang-change';
 
 function resolveKeyPath(obj: unknown, path: string): string | undefined {
   const keys = path.split('.');
@@ -27,14 +29,20 @@ function resolveKeyPath(obj: unknown, path: string): string | undefined {
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<Language>(() => {
-    const saved = localStorage.getItem(STORAGE_KEY);
+    const saved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(ADMIN_LANG_KEY);
     return saved === 'en' ? 'en' : 'vi';
   });
 
   const setLanguage = (lang: Language) => {
     setLanguageState(lang);
-    localStorage.setItem(STORAGE_KEY, lang);
+    try {
+      localStorage.setItem(STORAGE_KEY, lang);
+      localStorage.setItem(ADMIN_LANG_KEY, lang);
+    } catch {
+      // ignore storage errors
+    }
     document.documentElement.lang = lang;
+    window.dispatchEvent(new CustomEvent(ADMIN_LANG_EVENT, { detail: lang }));
   };
 
   const toggleLanguage = () => {
@@ -44,6 +52,26 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.documentElement.lang = language;
   }, [language]);
+
+  // Đồng bộ 2 chiều khi đổi ngôn ngữ từ bất kỳ trang Admin nào dùng toggleAdminLang()
+  useEffect(() => {
+    const syncFromAdmin = (evt: Event) => {
+      const detail = (evt as CustomEvent).detail;
+      const next: Language =
+        detail === 'en' || detail === 'vi'
+          ? detail
+          : localStorage.getItem(STORAGE_KEY) === 'en' || localStorage.getItem(ADMIN_LANG_KEY) === 'en'
+            ? 'en'
+            : 'vi';
+      setLanguageState((prev) => (prev === next ? prev : next));
+    };
+    window.addEventListener(ADMIN_LANG_EVENT, syncFromAdmin);
+    window.addEventListener('storage', syncFromAdmin);
+    return () => {
+      window.removeEventListener(ADMIN_LANG_EVENT, syncFromAdmin);
+      window.removeEventListener('storage', syncFromAdmin);
+    };
+  }, []);
 
   const t = (keyPath: string, params?: Record<string, string | number>): string => {
     const dict = dictionaries[language] || dictionaries.vi;

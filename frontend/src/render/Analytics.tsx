@@ -914,15 +914,15 @@ export default function Analytics() {
           <span className="text-sky-600">{t('nav.analytics')}</span>
         </div>
 
-        <div className="flex items-end justify-between">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
           <div>
-            <h2 className="text-2xl font-bold text-slate-800 leading-tight">{t('analytics.title')}</h2>
+            <h2 className="text-xl sm:text-2xl font-bold text-slate-800 leading-tight">{t('analytics.title')}</h2>
             <p className="text-xs text-slate-500 mt-1">{t('analytics.subtitle')}</p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
             {/* Bộ chọn khoảng ngày (Start Date -> End Date) với kiểm tra hợp lệ AN_03 */}
-            <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-lg border shadow-sm border-slate-200">
+            <div className="flex flex-wrap items-center gap-2 bg-white px-3 py-1.5 rounded-lg border shadow-sm border-slate-200">
               <div className="flex items-center gap-1.5">
                 <label className="text-[11px] font-bold text-slate-500 uppercase">
                   {language === 'vi' ? 'Từ ngày' : 'Start Date'}
@@ -969,6 +969,17 @@ export default function Analytics() {
               </button>
             </div>
 
+            {/* Nút xem trước báo cáo & xuất CSV */}
+            <button
+              type="button"
+              onClick={() => setIsReportModalOpen(true)}
+              disabled={Boolean(dateRangeError)}
+              className="bg-white text-slate-700 border border-slate-200 px-3.5 py-2 rounded-lg text-sm font-medium flex items-center gap-2 hover:bg-slate-50 transition-all shadow-xs cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              <Download className="w-4 h-4 text-sky-600" />
+              <span>{language === 'vi' ? 'Xem trước / CSV' : 'Preview / CSV'}</span>
+            </button>
+
             {/* Nút xuất báo cáo Excel trực tiếp - Tải thẳng file .xlsx về máy tính không qua màn hình trung gian */}
             <button
               type="button"
@@ -995,7 +1006,7 @@ export default function Analytics() {
       </div>
 
       {/* KHU VỰC 2: THẺ THỐNG KÊ (KPI CARDS) */}
-      <div className="px-6 grid grid-cols-4 gap-4 mb-6">
+      <div className="px-4 sm:px-6 grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6">
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between transition-all hover:shadow-md">
           <div className="flex justify-between items-start mb-2">
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t('analytics.totalViolations')}</p>

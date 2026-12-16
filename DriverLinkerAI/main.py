@@ -696,6 +696,7 @@ if __name__ == "__main__":
                 face_was_lost = True
                 face_box_smoother.reset()
                 raw_face_box = best_yolo_box if best_yolo_box else None
+                smoothed_face_box = face_box_smoother.update(raw_face_box)
                 missing_duration = current_loop_time - last_face_seen_time
                 # Bug I-01 + AI-H4: Truyền missing_duration để bảo toàn ORANGE_VOICE khi mất landmark tạm thời
                 fatigue_manager.on_face_lost(current_loop_time, missing_duration=missing_duration)
@@ -763,9 +764,6 @@ if __name__ == "__main__":
                                 } if _iot_client else None,
                             )
                             print(f"📸 [UNKNOWN] ĐÃ CHỤP ẢNH KHÔNG THẤY KHUÔN MAT ({missing_duration:.1f}s): {img_unknown}")
-
-            # Làm mịn tọa độ bounding box bằng EMA filter chống rung giật
-            smoothed_face_box = face_box_smoother.update(raw_face_box)
 
             # 3. Lấy kết quả và quản lý cảnh báo nhạy bén (Responsive Alerting)
             status, color, should_alert, violation_reason = fatigue_manager.get_status(current_loop_time)
@@ -1086,10 +1084,15 @@ if __name__ == "__main__":
                 _last_iot_ai_sync = current_loop_time
                 eye_st = "UNKNOWN" if not face_detected else ("CLOSED" if fatigue_manager.is_eye_closed else "OPEN")
                 head_st = "NO_FACE" if not face_detected else ("DROPPED" if fatigue_manager.is_head_dropped else "NORMAL")
+                is_missing_face_now = (
+                    not face_detected
+                    and (current_loop_time - last_face_seen_time) >= Config.FACE_MISSING_TIME
+                )
                 live_level = (
                     "RED" if status == "Danger"
                     else ("ORANGE" if status == "Orange"
-                    else ("YELLOW" if status == "Warning" else "SAFE"))
+                    else ("YELLOW" if status == "Warning"
+                    else ("UNKNOWN" if is_missing_face_now else "SAFE")))
                 )
                 # AI-H2: Chỉ gửi EAR/MAR hiện tại khi có khuôn mặt ở frame hiện tại (không gửi dữ liệu cũ)
                 cur_ear = ear_val_float if face_detected else None

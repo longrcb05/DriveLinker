@@ -69,8 +69,8 @@ export class TelemetryService {
 
     const speedValue = parsed.speed ?? 0;
 
-    // Lưu log GPS và cập nhật vị trí mới nhất của Xe trong 1 transaction
-    await prisma.$transaction(async (tx: { gpsLog: { create: (arg0: { data: { eventId: string; vehicleId: any; monitoringSessionId: any; latitude: number; longitude: number; speed: number; recordedAt: Date; }; }) => any; }; vehicle: { update: (arg0: { where: { id: any; }; data: { lastLatitude: number; lastLongitude: number; lastSpeed: number; lastSeenAt: Date; movementStatus: string; }; }) => any; }; }) => {
+    // Lưu log GPS và chỉ cập nhật vị trí mới nhất của Xe nếu điểm mới >= lastSeenAt (tránh dữ liệu offline cũ ghi đè vị trí hiện tại)
+    await prisma.$transaction(async (tx) => {
       await tx.gpsLog.create({
         data: {
           eventId: parsed.eventId,
@@ -83,18 +83,30 @@ export class TelemetryService {
         },
       });
 
-      const movementStatus = parsed.movementStatus || vehicle.movementStatus || 'MOVING';
-
-      await tx.vehicle.update({
+      const currentVehicle = await tx.vehicle.findUnique({
         where: { id: vehicle.id },
-        data: {
-          lastLatitude: parsed.latitude,
-          lastLongitude: parsed.longitude,
-          lastSpeed: speedValue,
-          lastSeenAt: recordedAtDate,
-          movementStatus,
-        },
+        select: { lastSeenAt: true },
       });
+
+      const isNewerOrEqual =
+        !currentVehicle?.lastSeenAt ||
+        recordedAtDate.getTime() >= currentVehicle.lastSeenAt.getTime();
+
+      if (isNewerOrEqual) {
+        const derivedStatus = speedValue >= 3 ? 'MOVING' : 'STOPPED';
+        const movementStatus = parsed.movementStatus || derivedStatus;
+
+        await tx.vehicle.update({
+          where: { id: vehicle.id },
+          data: {
+            lastLatitude: parsed.latitude,
+            lastLongitude: parsed.longitude,
+            lastSpeed: speedValue,
+            lastSeenAt: recordedAtDate,
+            movementStatus,
+          },
+        });
+      }
     });
 
     // Sự kiện Telemetry thời gian thực (Realtime Event)

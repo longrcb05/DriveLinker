@@ -28,8 +28,8 @@ export async function POST(
       body = undefined;
     }
 
-    await RentalContractService.receiveRecalledVehicle(contractId, user.organizationId, body as any);
-    return ApiResponse.success(null, 'Đã ghi nhận tiếp nhận xe thu hồi và biên bản hiện trường.');
+    const result = await RentalContractService.receiveRecalledVehicle(contractId, user.organizationId, body as any);
+    return ApiResponse.success(result, 'Đã ghi nhận tiếp nhận xe thu hồi và biên bản hiện trường.');
   } catch (error: unknown) {
     return handleApiError(error, 'Lỗi xác nhận nhận xe thu hồi.');
   }

@@ -1,26 +1,34 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { startGlobalOfflineSyncMonitor } from './utils/offlineSyncManager';
 import DashboardLayout from './UI/DashboardLayout';
 import ProtectedRoute from './UI/ProtectedRoute';
-
-import Login from './render/Login';
-import Overview from './render/Overview';
-import Settings from './render/Settings';
-import LiveTracking from './render/LiveTracking';
-import DriverCamera from './render/DriverCamera';
-import Analytics from './render/Analytics';
-import ContractManagement from './render/ContractManagement';
-import CreateContract from './render/CreateContract';
-import PriceApprovals from './render/PriceApprovals';
-import FleetManagement from './render/FleetManagement';
-
-import AdminLogin from './render/admin/AdminLogin';
-import AdminDashboard from './render/admin/AdminDashboard';
-import AdminTenantList from './render/admin/AdminTenantList';
-import AdminAccountList from './render/admin/AdminAccountList';
-import AdminDevices from './render/admin/AdminDevices';
 import { LanguageProvider } from './context/LanguageContext';
+
+// Code-splitting theo từng trang (React.lazy) giúp giảm mạnh dung lượng JS tải lần đầu trên 4G/Mobile
+const Login = lazy(() => import('./render/Login'));
+const Overview = lazy(() => import('./render/Overview'));
+const Settings = lazy(() => import('./render/Settings'));
+const LiveTracking = lazy(() => import('./render/LiveTracking'));
+const DriverCamera = lazy(() => import('./render/DriverCamera'));
+const Analytics = lazy(() => import('./render/Analytics'));
+const ContractManagement = lazy(() => import('./render/ContractManagement'));
+const CreateContract = lazy(() => import('./render/CreateContract'));
+const PriceApprovals = lazy(() => import('./render/PriceApprovals'));
+const FleetManagement = lazy(() => import('./render/FleetManagement'));
+
+const AdminLogin = lazy(() => import('./render/admin/AdminLogin'));
+const AdminDashboard = lazy(() => import('./render/admin/AdminDashboard'));
+const AdminTenantList = lazy(() => import('./render/admin/AdminTenantList'));
+const AdminAccountList = lazy(() => import('./render/admin/AdminAccountList'));
+const AdminDevices = lazy(() => import('./render/admin/AdminDevices'));
+
+const RouteLoadingFallback = () => (
+  <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[#F8FAFC] text-slate-500 gap-3">
+    <div className="w-8 h-8 rounded-full border-3 border-sky-200 border-t-sky-600 animate-spin" />
+    <span className="text-xs font-semibold tracking-wide text-slate-400">DriveLinker...</span>
+  </div>
+);
 
 // Middleware bảo vệ Core Admin - SỬ DỤNG SESSION_STORAGE ĐỂ BẢO MẬT TỐI ĐA
 const RequireAdminAuth = ({ children }: { children: React.ReactNode }) => {
@@ -42,7 +50,8 @@ export default function App() {
   return (
     <LanguageProvider>
       <BrowserRouter>
-        <Routes>
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <Routes>
           <Route path="/" element={<Navigate to="/portal/login" replace />} />
           <Route path="/portal/login" element={<Login />} />
 
@@ -118,7 +127,8 @@ export default function App() {
 
           {/* Catch-all route xử lý đường dẫn sai, tránh trắng trang */}
           <Route path="*" element={<Navigate to="/overview" replace />} />
-        </Routes>
+          </Routes>
+        </Suspense>
       </BrowserRouter>
     </LanguageProvider>
   );

@@ -147,3 +147,84 @@ export async function uploadEvidenceToCloudinary(params: {
     return null;
   }
 }
+
+const DATA_URL_IMAGE_REGEX = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/i;
+
+/**
+ * Helper upload tổng quát cho ảnh dạng Data URL (chữ ký điện tử hợp đồng, ảnh biên bản thu hồi xe...).
+ * Giới hạn 5MB/ảnh, sử dụng cùng cấu hình CLOUDINARY_* sẵn có, trả về null nếu chưa cấu hình hoặc lỗi tạm thời.
+ */
+export async function uploadImageDataUrlToCloudinary(params: {
+  dataUrl: string;
+  organizationId: number;
+  subFolder: string;
+  fileName: string;
+}): Promise<CloudinaryUploadResult | null> {
+  const cfg = getCloudinaryConfig();
+  if (!cfg) return null;
+
+  const raw = String(params.dataUrl || '').trim();
+  const match = DATA_URL_IMAGE_REGEX.exec(raw);
+  if (!match) return null;
+
+  const mimeType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+  const base64Payload = match[2].replace(/\s+/g, '');
+  const estimatedBytes = Math.floor((base64Payload.length * 3) / 4);
+  if (estimatedBytes <= 0 || estimatedBytes > 5 * 1024 * 1024) {
+    return null;
+  }
+
+  const cleanSub = params.subFolder
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '') || 'Misc';
+  const targetFolder = `${cfg.baseFolder}/org_${params.organizationId}/${cleanSub}`;
+  const publicId = sanitizePublicId(params.fileName);
+  const timestamp = Math.floor(Date.now() / 1000);
+
+  const signature = buildCloudinarySignature(
+    { folder: targetFolder, public_id: publicId, timestamp },
+    cfg.apiSecret
+  );
+
+  const form = new FormData();
+  form.append('file', `data:${mimeType};base64,${base64Payload}`);
+  form.append('api_key', cfg.apiKey);
+  form.append('timestamp', String(timestamp));
+  form.append('folder', targetFolder);
+  form.append('public_id', publicId);
+  form.append('signature', signature);
+
+  const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/image/upload`;
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(12000),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.warn(`[Cloudinary] Upload ${cleanSub} thất bại (HTTP ${res.status}): ${errText.slice(0, 240)}`);
+      return null;
+    }
+
+    const json = (await res.json()) as {
+      secure_url?: string;
+      public_id?: string;
+      bytes?: number;
+    };
+
+    if (!json?.secure_url) return null;
+
+    return {
+      secureUrl: json.secure_url,
+      publicId: json.public_id || `${targetFolder}/${publicId}`,
+      bytes: typeof json.bytes === 'number' ? json.bytes : estimatedBytes,
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[Cloudinary] Lỗi kết nối khi upload ${cleanSub}: ${msg}`);
+    return null;
+  }
+}

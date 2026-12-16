@@ -13,6 +13,8 @@ export const ADMIN_LANG_CHANGE_EVENT = 'drivelinker:admin-lang-change';
 
 export const readAdminLang = (): AdminLang => {
   try {
+    const primary = localStorage.getItem('dl_language');
+    if (primary === 'en' || primary === 'vi') return primary;
     return localStorage.getItem(ADMIN_LANG_STORAGE_KEY) === 'en' ? 'en' : 'vi';
   } catch {
     return 'vi';
@@ -22,6 +24,7 @@ export const readAdminLang = (): AdminLang => {
 export const toggleAdminLang = (): AdminLang => {
   const next: AdminLang = readAdminLang() === 'vi' ? 'en' : 'vi';
   try {
+    localStorage.setItem('dl_language', next);
     localStorage.setItem(ADMIN_LANG_STORAGE_KEY, next);
   } catch {
     // ignore storage errors

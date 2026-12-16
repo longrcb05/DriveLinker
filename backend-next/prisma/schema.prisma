@@ -143,6 +143,8 @@ model RentalContract {
   monitoringSessions MonitoringSession[]
   priceRequests      PriceChangeRequest[]
 
+  @@index([organizationId, status])
+  @@index([vehicleId, status])
   @@map("rentalcontracts")
 }
 
@@ -180,6 +182,8 @@ model MonitoringSession {
   aiResults AiResult[]
   alerts    Alert[]
 
+  @@index([vehicleId, status])
+  @@index([contractId, status])
   @@map("monitoringsessions")
 }
 
@@ -234,6 +238,7 @@ model GpsLog {
   vehicle           Vehicle           @relation(fields: [vehicleId], references: [id])
   monitoringSession MonitoringSession @relation(fields: [monitoringSessionId], references: [id])
 
+  @@index([vehicleId, recordedAt(sort: Desc)])
   @@map("gpslogs")
 }
 
@@ -279,6 +284,9 @@ model Alert {
   resolver          User?             @relation("ResolvedAlerts", fields: [resolvedBy], references: [id])
   actions           AlertAction[]
 
+  @@index([organizationId, occurredAt(sort: Desc)])
+  @@index([organizationId, resolutionStatus])
+  @@index([vehicleId, occurredAt(sort: Desc)])
   @@map("alerts")
 }
 
@@ -305,6 +313,8 @@ model AuditLog {
   metadata       String?  @map("metadata")
   createdAt      DateTime @default(now()) @map("createdat")
 
+  @@index([organizationId, userId, createdAt(sort: Desc)])
+  @@index([entityType, entityId, createdAt(sort: Desc)])
   @@map("auditlogs")
 }
 
@@ -410,6 +420,8 @@ model AiEvidenceImage {
 
   @@index([capturedAt(sort: Desc)])
   @@index([folder, capturedAt(sort: Desc)])
+  @@index([organizationId, capturedAt(sort: Desc)])
+  @@index([organizationId, vehicleId, capturedAt(sort: Desc)])
   @@map("aievidenceimages")
 }
 

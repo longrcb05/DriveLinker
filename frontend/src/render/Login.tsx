@@ -93,13 +93,33 @@ const DEMO_DB = {
 export default function Login() {
   const { language, toggleLanguage } = useLanguage();
 
-  // Khởi tạo các trường thông tin rỗng - không điền sẵn dữ liệu
-  const [tenantCode, setTenantCode] = useState('');
-  const [username, setUsername] = useState('');
+  // Khởi tạo từ thông tin đã chọn "Ghi nhớ" (chỉ lưu mã công ty & username, tuyệt đối không lưu mật khẩu)
+  const [tenantCode, setTenantCode] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('dl_remembered_login_v1') || 'null');
+      return typeof saved?.tenantCode === 'string' ? saved.tenantCode : '';
+    } catch {
+      return '';
+    }
+  });
+  const [username, setUsername] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('dl_remembered_login_v1') || 'null');
+      return typeof saved?.username === 'string' ? saved.username : '';
+    } catch {
+      return '';
+    }
+  });
   const [password, setPassword] = useState('');
 
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(false);
+  const [rememberMe, setRememberMe] = useState(() => {
+    try {
+      return Boolean(localStorage.getItem('dl_remembered_login_v1'));
+    } catch {
+      return false;
+    }
+  });
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lockoutSeconds, setLockoutSeconds] = useState<number>(0);
@@ -277,6 +297,18 @@ export default function Login() {
           }
         }
         localStorage.setItem('accessibleTenants', JSON.stringify(accessibleList));
+        try {
+          if (rememberMe) {
+            localStorage.setItem(
+              'dl_remembered_login_v1',
+              JSON.stringify({ tenantCode: codeInput, username: userInput })
+            );
+          } else {
+            localStorage.removeItem('dl_remembered_login_v1');
+          }
+        } catch {
+          // ignore storage errors
+        }
 
         setIsLoading(false);
         navigate('/overview');
