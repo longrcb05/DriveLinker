@@ -1530,7 +1530,7 @@ export default function CreateContract() {
                                 resolvedVehicleId = Number(matchedV.id);
                             }
 
-                            await contractService.update(numericBackendId, {
+                            const updateRes = await contractService.update(numericBackendId, {
                                 ...(resolvedVehicleId ? { vehicleId: resolvedVehicleId } : {}),
                                 ...(startDt ? { startTime: startDt.toISOString() } : {}),
                                 ...(endDt ? { endTime: endDt.toISOString() } : {}),
@@ -1538,6 +1538,26 @@ export default function CreateContract() {
                                 depositAmount: Number(formData.depositAmount) || 0,
                                 notes: `Cập nhật hợp đồng thuê xe ${cleanPlate || 'tự lái'} - Khách: ${formData.renterName}`,
                             });
+
+                            // Đồng bộ hồ sơ khách hàng lên Backend khi chỉnh sửa thông tin Bên B trong hợp đồng
+                            const resolvedCustomerId = Number(
+                                updateRes?.data?.customerId ||
+                                    (prevMeta as { customerId?: number }).customerId ||
+                                    0
+                            );
+                            if (resolvedCustomerId > 0) {
+                                try {
+                                    await customerService.update(resolvedCustomerId, {
+                                        fullName: formData.renterName.trim(),
+                                        phone: formData.renterPhone.trim(),
+                                        idCardNumber: formData.cccdNumber.trim(),
+                                        drivingLicense: formData.licenseNumber.trim() || undefined,
+                                        address: formData.renterAddress.trim() || undefined,
+                                    });
+                                } catch (custSyncErr) {
+                                    console.warn('Customer profile sync warning during contract edit:', custSyncErr);
+                                }
+                            }
                         } catch (editErr: unknown) {
                             setIsSaving(false);
                             return failValidation(

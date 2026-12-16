@@ -13,7 +13,7 @@ import { isManagerRole } from '../utils/roleUtils';
 import contractService from '../api/contractService';
 import customerService, { type CustomerData } from '../api/customerService';
 import priceService from '../api/priceService';
-import { hasRealTenantToken } from '../api/axiosClient';
+import axiosClient, { hasRealTenantToken } from '../api/axiosClient';
 import { printContractElement } from '../utils/contractPrint';
 import LegalContractDocument from '../components/LegalContractDocument';
 import { getErrorMessage } from '../utils/errorUtils';
@@ -153,6 +153,7 @@ interface ContractDraftRecord extends StoredContractRecord {
 
 interface RawBackendContract {
   id: number;
+  customerId?: number;
   vehicleId?: number;
   vehicleStatus?: string;
   customerName?: string;
@@ -162,7 +163,10 @@ interface RawBackendContract {
   licensePlate?: string;
   status?: string;
   recallStatus?: string;
+  recallNote?: string | null;
   hasPendingPriceRequest?: boolean;
+  signatureUrl?: string | null;
+  reSignedAt?: string | null;
   price?: number;
   depositAmount?: number;
   notes?: string;
@@ -405,11 +409,15 @@ export default function ContractManagement() {
             const rentalDays = computeRentalDays(bc.startTime, bc.endTime, cur.rentalDays);
             const totalRentalAmount = unitRate > 0 ? unitRate * rentalDays : 0;
 
+            const syncedSignature = bc.signatureUrl || cur.signature || cur.contractData?.signatureData || null;
+            const syncedReSignedAt = bc.reSignedAt || (typeof cur.reSignedAt === 'string' ? cur.reSignedAt : undefined);
+
             return {
               ...cur,
               id: cId,
               contractCode: cId,
               backendId: bc.id,
+              customerId: bc.customerId ?? (typeof cur.customerId === 'number' ? cur.customerId : undefined),
               vehicleId: bc.vehicleId ?? cur.vehicleId,
               vehicleStatus: bc.vehicleStatus ?? cur.vehicleStatus,
               tenantId,
@@ -424,7 +432,13 @@ export default function ContractManagement() {
               type: 'E_CONTRACT',
               status: bc.status || 'DRAFT',
               recallStatus: normalizedRecall,
+              recallNote: bc.recallNote ?? (typeof cur.recallNote === 'string' ? cur.recallNote : null),
               hasPendingRequest: Boolean(bc.hasPendingPriceRequest),
+              signature: syncedSignature,
+              ...(syncedReSignedAt ? { reSignedAt: syncedReSignedAt } : {}),
+              ...(syncedSignature && cur.contractData
+                ? { contractData: { ...cur.contractData, signatureData: syncedSignature } }
+                : {}),
               rentalDays,
               totalRentalAmount,
               price: unitRate,
@@ -932,22 +946,53 @@ export default function ContractManagement() {
     const newSigData = canvas?.toDataURL('image/png') || null;
     if (!newSigData) return;
 
-    const signedAtIso = new Date().toISOString();
+    let finalSignature = newSigData;
+    let signedAtIso = new Date().toISOString();
+
+    if (hasRealTenantToken() && viewingContract.backendId) {
+      try {
+        const res = await axiosClient.post(`/contracts/${viewingContract.backendId}/resign`, {
+          signatureData: newSigData,
+        });
+        const payload = res?.data?.data;
+        if (payload?.signatureUrl) {
+          finalSignature = String(payload.signatureUrl);
+        }
+        if (payload?.signedAt) {
+          signedAtIso = String(payload.signedAt);
+        }
+      } catch (beErr: unknown) {
+        setReSignError(
+          getErrorMessage(
+            beErr,
+            language === 'vi'
+              ? 'Không thể đồng bộ chữ ký điện tử lên hệ thống. Vui lòng thử lại.'
+              : 'Failed to sync electronic signature to server. Please try again.'
+          )
+        );
+        return;
+      }
+    }
+
     const updatedViewing: StoredContractRecord = {
       ...viewingContract,
       type: 'E_CONTRACT',
-      signature: newSigData,
+      signature: finalSignature,
       reSignedAt: signedAtIso,
       contractData: viewingContract.contractData
-        ? { ...viewingContract.contractData, signatureData: newSigData }
-        : { signatureData: newSigData },
+        ? { ...viewingContract.contractData, signatureData: finalSignature }
+        : { signatureData: finalSignature },
     };
 
     const allStored: StoredContractRecord[] = JSON.parse(localStorage.getItem('sys_e_contracts') || '[]');
     const nextStored = allStored.map((c) =>
       c.id === viewingContract.id && c.tenantId === tenantId ? updatedViewing : c
     );
-    localStorage.setItem('sys_e_contracts', JSON.stringify(nextStored));
+    try {
+      localStorage.setItem('sys_e_contracts', JSON.stringify(nextStored));
+    } catch {
+      // Bỏ qua nếu bộ nhớ trình duyệt đầy — chữ ký đã được lưu an toàn trên Cloudinary + Backend
+    }
     setContracts((prev) => prev.map((c) => (c.id === viewingContract.id ? updatedViewing : c)));
     setViewingContract(updatedViewing);
     setIsReSigning(false);
@@ -1090,20 +1135,20 @@ export default function ContractManagement() {
             <span className="text-sky-600">{t('contracts.breadcrumbContracts')}</span>
           </div>
 
-          <div className="flex items-end justify-between">
-            <h2 className="text-2xl font-bold text-slate-800 leading-tight">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <h2 className="text-xl sm:text-2xl font-bold text-slate-800 leading-tight">
               {t('contracts.title')}
             </h2>
             <button
               onClick={() => navigate('/create-contract')}
-              className="bg-[#0EA5E9] hover:bg-sky-600 text-white px-5 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 transition-all shadow-sm cursor-pointer"
+              className="bg-[#0EA5E9] hover:bg-sky-600 text-white px-4 sm:px-5 py-2.5 rounded-lg text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-sm cursor-pointer shrink-0"
             >
               <User className="w-4 h-4" /> {t('contracts.createContract')}
             </button>
           </div>
         </div>
 
-        <div className="px-6 grid grid-cols-4 gap-4 mb-6">
+        <div className="px-4 sm:px-6 grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6">
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
               {t('contracts.kpiTotal')}

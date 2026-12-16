@@ -557,18 +557,23 @@ export class CorePlatformService {
   }
 
   static async getBillingInvoices() {
-    const [list, metaLogs] = await Promise.all([
-      prisma.billingInvoice.findMany({
-        include: { organization: { select: { id: true, name: true, companyCode: true, planExpiresAt: true } } },
-        orderBy: { createdAt: 'desc' },
-        take: 200,
-      }),
-      prisma.auditLog.findMany({
-        where: { entityType: 'BILLING_INVOICE' },
-        orderBy: { createdAt: 'desc' },
-        take: 1000,
-      }),
-    ]);
+    const list = await prisma.billingInvoice.findMany({
+      include: { organization: { select: { id: true, name: true, companyCode: true, planExpiresAt: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+
+    const invoiceCodes = list.map((inv) => inv.invoiceCode).filter(Boolean);
+    const metaLogs =
+      invoiceCodes.length > 0
+        ? await prisma.auditLog.findMany({
+            where: {
+              entityType: 'BILLING_INVOICE',
+              entityId: { in: invoiceCodes },
+            },
+            orderBy: { createdAt: 'desc' },
+          })
+        : [];
 
     const metaByCode = new Map<string, Record<string, unknown>>();
     for (const log of metaLogs) {

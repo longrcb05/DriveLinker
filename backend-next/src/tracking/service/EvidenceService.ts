@@ -972,50 +972,90 @@ export class EvidenceService {
         };
       }
 
-      const rows = await prisma.aiEvidenceImage.findMany({
-        where: {
-          organizationId: options.organizationId,
-          ...(targetVehicleIdsFilter && targetVehicleIdsFilter.length === 1
-            ? { vehicleId: targetVehicleIdsFilter[0] }
-            : targetVehicleIdsFilter && targetVehicleIdsFilter.length > 1
-              ? { vehicleId: { in: targetVehicleIdsFilter } }
-              : {}),
-        },
-        select: {
-          id: true,
-          vehicleId: true,
-          vehiclePlate: true,
-          alertEventId: true,
-          folder: true,
-          alertLevel: true,
-          reason: true,
-          duration: true,
-          ear: true,
-          mar: true,
-          drowsinessScore: true,
-          fileName: true,
-          sizeBytes: true,
-          imageUrl: true,
-          capturedAt: true,
-        },
-        orderBy: { capturedAt: 'desc' },
-        take: 100,
-      });
+      const baseWhere: Record<string, unknown> = {
+        organizationId: options.organizationId,
+        ...(targetVehicleIdsFilter && targetVehicleIdsFilter.length === 1
+          ? { vehicleId: targetVehicleIdsFilter[0] }
+          : targetVehicleIdsFilter && targetVehicleIdsFilter.length > 1
+            ? { vehicleId: { in: targetVehicleIdsFilter } }
+            : {}),
+      };
+
+      const folderFilterMap: Record<string, Record<string, unknown>> = {
+        RED: { OR: [{ alertLevel: 'RED' }, { folder: 'CanhBaoDo' }] },
+        ORANGE: { OR: [{ alertLevel: 'ORANGE' }, { folder: 'CanhBaoCam' }] },
+        YELLOW: { OR: [{ alertLevel: 'YELLOW' }, { folder: 'CanhBaoVang' }] },
+        UNKNOWN: { OR: [{ alertLevel: 'UNKNOWN' }, { folder: 'Unknown' }] },
+      };
+      const activeFolderCondition =
+        options?.folderFilter && options.folderFilter !== 'ALL'
+          ? folderFilterMap[options.folderFilter]
+          : undefined;
+
+      const listWhere = activeFolderCondition
+        ? { AND: [baseWhere, activeFolderCondition] }
+        : baseWhere;
+
+      const selectFields = {
+        id: true,
+        vehicleId: true,
+        vehiclePlate: true,
+        alertEventId: true,
+        folder: true,
+        alertLevel: true,
+        reason: true,
+        duration: true,
+        ear: true,
+        mar: true,
+        drowsinessScore: true,
+        fileName: true,
+        sizeBytes: true,
+        imageUrl: true,
+        capturedAt: true,
+      };
+
+      const canUseDbGroupCounts = !normalizedTargetPlate || Boolean(targetVehicleIdsFilter && targetVehicleIdsFilter.length > 0);
+
+      const [rows, latestOverallRow, groupedCounts] = await Promise.all([
+        prisma.aiEvidenceImage.findMany({
+          where: listWhere as any,
+          select: selectFields,
+          orderBy: { capturedAt: 'desc' },
+          take: 100,
+        }),
+        activeFolderCondition
+          ? prisma.aiEvidenceImage.findFirst({
+              where: baseWhere as any,
+              select: selectFields,
+              orderBy: { capturedAt: 'desc' },
+            })
+          : Promise.resolve(null),
+        canUseDbGroupCounts
+          ? prisma.aiEvidenceImage.groupBy({
+              by: ['alertLevel', 'folder'],
+              where: baseWhere as any,
+              _count: { _all: true },
+            })
+          : Promise.resolve(null),
+      ]);
 
       // Lọc ảnh theo đúng biển số xe đang xem (hỗ trợ cả biển số động truyền từ /camera?plate=... lẫn xe gắn thiết bị PI-001)
-      const matchedRows = !normalizedTargetPlate
-        ? rows
-        : rows.filter((row) => {
-            const rowPlate = normalizePlate(row.vehiclePlate);
-            if (!rowPlate) return activeMonitoredPlate === normalizedTargetPlate;
-            return rowPlate === normalizedTargetPlate || rowPlate.includes(normalizedTargetPlate) || normalizedTargetPlate.includes(rowPlate);
-          });
+      const plateMatches = (row: (typeof rows)[number]) => {
+        if (!normalizedTargetPlate) return true;
+        const rowPlate = normalizePlate(row.vehiclePlate);
+        if (!rowPlate) return activeMonitoredPlate === normalizedTargetPlate;
+        return rowPlate === normalizedTargetPlate || rowPlate.includes(normalizedTargetPlate) || normalizedTargetPlate.includes(rowPlate);
+      };
+      const matchedRows = rows.filter(plateMatches);
+      const matchedLatestRow =
+        latestOverallRow && plateMatches(latestOverallRow) ? latestOverallRow : null;
 
       // Nạp tọa độ GPS thực tế của từng bức ảnh (ưu tiên GPS gắn trên Alert tại thời điểm chụp, fallback GPS của Xe)
+      const rowsForCoords = matchedLatestRow ? [...matchedRows, matchedLatestRow] : matchedRows;
       const alertEventIds = Array.from(
-        new Set(matchedRows.map((r) => r.alertEventId).filter((id): id is string => Boolean(id)))
+        new Set(rowsForCoords.map((r) => r.alertEventId).filter((id): id is string => Boolean(id)))
       );
-      const vehicleIds = Array.from(new Set(matchedRows.map((r) => r.vehicleId).filter((id) => id > 0)));
+      const vehicleIds = Array.from(new Set(rowsForCoords.map((r) => r.vehicleId).filter((id) => id > 0)));
       const [linkedAlerts, linkedVehicles] = await Promise.all([
         alertEventIds.length > 0
           ? prisma.alert.findMany({
@@ -1129,11 +1169,23 @@ export class EvidenceService {
       };
 
       const mapped = matchedRows.map(mapRow);
-      for (const item of mapped) {
-        if (item.alertLevel === 'RED') redCount++;
-        else if (item.alertLevel === 'ORANGE') orangeCount++;
-        else if (item.alertLevel === 'UNKNOWN') unknownCount++;
-        else yellowCount++;
+      if (Array.isArray(groupedCounts)) {
+        for (const grp of groupedCounts) {
+          const cnt = grp._count._all;
+          const lvl = String(grp.alertLevel || '').toUpperCase();
+          const fld = String(grp.folder || '').toLowerCase();
+          if (lvl === 'UNKNOWN' || fld === 'unknown') unknownCount += cnt;
+          else if (lvl === 'RED' || fld === 'canhbaodo') redCount += cnt;
+          else if (lvl === 'ORANGE' || fld === 'canhbaocam') orangeCount += cnt;
+          else yellowCount += cnt;
+        }
+      } else {
+        for (const item of mapped) {
+          if (item.alertLevel === 'RED') redCount++;
+          else if (item.alertLevel === 'ORANGE') orangeCount++;
+          else if (item.alertLevel === 'UNKNOWN') unknownCount++;
+          else yellowCount++;
+        }
       }
 
       const filteredItems =
@@ -1141,17 +1193,20 @@ export class EvidenceService {
           ? mapped
           : mapped.filter((item) => item.alertLevel === options.folderFilter);
 
+      const recentItem = matchedLatestRow ? mapRow(matchedLatestRow) : mapped[0] || null;
+      const totalCount = yellowCount + orangeCount + redCount + unknownCount;
+
       return {
-        recent: mapped[0] || null,
+        recent: recentItem,
         items: filteredItems,
         counts: {
-          total: yellowCount + orangeCount + redCount + unknownCount,
+          total: totalCount,
           yellow: yellowCount,
           orange: orangeCount,
           red: redCount,
           unknown: unknownCount,
         },
-        aiOnline: AiLiveStateManager.isTelemetryFresh(deviceCode) || mapped.length > 0,
+        aiOnline: AiLiveStateManager.isTelemetryFresh(deviceCode) || totalCount > 0,
       };
     } catch (err: any) {
       console.warn('[Evidence] Lỗi đọc bằng chứng từ Cloud DB:', err?.message);

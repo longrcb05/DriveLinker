@@ -217,12 +217,21 @@ export class DashboardService {
         cur.latitude !== null &&
         cur.longitude !== null
       ) {
-        totalDistanceKm += haversineDistanceKm(
+        const segKm = haversineDistanceKm(
           points[i - 1].latitude as number,
           points[i - 1].longitude as number,
           cur.latitude,
           cur.longitude
         );
+        const prevSpd =
+          typeof points[i - 1].speed === 'number' && Number.isFinite(points[i - 1].speed)
+            ? (points[i - 1].speed as number)
+            : 0;
+        // Bỏ qua nhiễu trôi GPS (< 15m) khi xe đang đỗ tại chỗ (cả hai điểm tốc độ < 2 km/h)
+        const isStationaryDrift = segKm < 0.015 && spd < 2 && prevSpd < 2;
+        if (!isStationaryDrift) {
+          totalDistanceKm += segKm;
+        }
       }
     }
 

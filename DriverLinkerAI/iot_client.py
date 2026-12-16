@@ -387,34 +387,46 @@ class IoTClient:
                         self._spool_count = 0
                         self._set_offline(False)
                         return synced
-                    # Xóa tạm tệp spool trước khi duyệt batch; bất kỳ sự kiện mới nào phát sinh
-                    # trong lúc đang gửi sẽ được ghi nối vào tệp spool mới và sẽ được merge lại sau vòng lặp
-                    self._write_spool_items_unlocked([])
 
-                remaining: List[Dict[str, Any]] = []
+                # KHÔNG xóa tệp spool trước khi gửi thành công để tránh mất dữ liệu khi mất điện / crash đột ngột.
+                # Theo dõi số phần tử đầu hàng đợi đã được xử lý (ok/drop) và chỉ cắt bỏ chúng sau khi gửi xong.
+                consumed_count = 0
                 stopped_on_network = False
 
-                for idx, item in enumerate(batch):
+                for item in batch:
                     if self._stop_event.is_set():
-                        remaining = batch[idx:]
                         stopped_on_network = True
                         break
 
                     outcome = self._send_once(active_session, item)
                     if outcome == "ok":
                         synced += 1
+                        consumed_count += 1
                     elif outcome == "drop":
-                        continue
+                        consumed_count += 1
                     else:
                         # Mạng vẫn chưa thông -> dừng ngay tại đây để KHÔNG BAO GIỜ đảo thứ tự sự kiện sau lên trước
-                        remaining = batch[idx:]
                         stopped_on_network = True
                         break
 
-                if remaining:
+                if consumed_count > 0:
+                    consumed_counts: Dict[str, int] = {}
+                    for it in batch[:consumed_count]:
+                        fp = json.dumps(it, ensure_ascii=False, sort_keys=True)
+                        consumed_counts[fp] = consumed_counts.get(fp, 0) + 1
                     with self._spool_lock:
-                        newly_added = self._load_spool_items_unlocked()
-                        self._write_spool_items_unlocked(remaining + newly_added)
+                        current_items = self._load_spool_items_unlocked()
+                        leftover: List[Dict[str, Any]] = []
+                        for cur in current_items:
+                            cur_fp = json.dumps(cur, ensure_ascii=False, sort_keys=True)
+                            rem = consumed_counts.get(cur_fp, 0)
+                            if rem > 0:
+                                consumed_counts[cur_fp] = rem - 1
+                                continue
+                            leftover.append(cur)
+                        self._write_spool_items_unlocked(leftover)
+
+                if stopped_on_network:
                     self._set_offline(True)
                     break
 

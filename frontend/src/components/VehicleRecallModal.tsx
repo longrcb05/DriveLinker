@@ -112,6 +112,7 @@ interface RecallContractInput {
   backendId?: number;
   status?: string;
   recallStatus?: string;
+  recallNote?: string | null;
   carPlate?: string;
   partnerName?: string;
   vehicle?: { licensePlate?: string; plate?: string };
@@ -152,11 +153,36 @@ function readInitialRecall(contractId: string, tenantId: string): VehicleRecallR
   }
 }
 
+interface BackendRecallNoteMeta {
+  handoverOdo?: number | null;
+  returnOdo?: number | null;
+  fuelLevel?: string | null;
+  exteriorNotes?: string | null;
+  damageFee?: number;
+  depositRefund?: number;
+  outstandingDebt?: number;
+  isSettled?: boolean;
+  incidentPhotoUrls?: Array<{ id?: string; name?: string; url?: string; uploadedAt?: string }>;
+}
+
+function parseBackendRecallNote(rawNote?: string | null): BackendRecallNoteMeta | null {
+  if (!rawNote || typeof rawNote !== 'string') return null;
+  const trimmed = rawNote.trim();
+  if (!trimmed.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as BackendRecallNoteMeta;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function VehicleRecallModal({ contract, onClose, onSuccess }: VehicleRecallModalProps) {
   const { t, language } = useLanguage();
   const tenantId = localStorage.getItem('tenantId') || 'COMPANY_A';
   const currentUser = localStorage.getItem('username') || 'Nhân viên';
   const initialRecall = readInitialRecall(contract.id, tenantId);
+  const backendRecallMeta = parseBackendRecallNote(contract.recallNote);
   const initialEffectiveRecall = String(contract.recallStatus || initialRecall?.status || 'NONE').toUpperCase();
 
   const [activeStage, setActiveStage] = useState<1 | 2 | 3>(() => {
@@ -177,7 +203,7 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
   const contractDeposit = parseMoneyValue(
     contract.depositAmount ?? contract.contractData?.depositAmount ?? initialRecall?.depositAmount ?? 0
   );
-  const initialFee = initialRecall?.damageFee ?? 0;
+  const initialFee = initialRecall?.damageFee ?? backendRecallMeta?.damageFee ?? 0;
   const initialSettlement = calculateSettlement(contractRentalTotal, contractDeposit, initialFee);
 
   const [receivedBy, setReceivedBy] = useState<string>(initialRecall?.receivedBy || currentUser);
@@ -185,24 +211,59 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
   const [handoverOdo, setHandoverOdo] = useState<string>(
     initialRecall?.handoverOdo !== undefined
       ? String(initialRecall.handoverOdo)
-      : contract.handoverOdo !== undefined
-        ? String(contract.handoverOdo)
-        : ''
+      : backendRecallMeta?.handoverOdo !== undefined && backendRecallMeta.handoverOdo !== null
+        ? String(backendRecallMeta.handoverOdo)
+        : contract.handoverOdo !== undefined
+          ? String(contract.handoverOdo)
+          : ''
   );
   const [mileage, setMileage] = useState<string>(
-    initialRecall?.returnOdo !== undefined ? String(initialRecall.returnOdo) : initialRecall?.mileage || ''
+    initialRecall?.returnOdo !== undefined
+      ? String(initialRecall.returnOdo)
+      : backendRecallMeta?.returnOdo !== undefined && backendRecallMeta.returnOdo !== null
+        ? String(backendRecallMeta.returnOdo)
+        : initialRecall?.mileage || ''
   );
-  const [fuelLevel, setFuelLevel] = useState<string>(initialRecall?.fuelLevel || '80%');
-  const [exteriorNotes, setExteriorNotes] = useState<string>(initialRecall?.exteriorNotes || 'Thân vỏ bình thường, không trầy xước.');
-  const [incidentPhotos, setIncidentPhotos] = useState<IncidentPhotoItem[]>(initialRecall?.incidentPhotos || []);
+  const [fuelLevel, setFuelLevel] = useState<string>(
+    initialRecall?.fuelLevel || backendRecallMeta?.fuelLevel || '80%'
+  );
+  const [exteriorNotes, setExteriorNotes] = useState<string>(
+    initialRecall?.exteriorNotes || backendRecallMeta?.exteriorNotes || 'Thân vỏ bình thường, không trầy xước.'
+  );
+  const [incidentPhotos, setIncidentPhotos] = useState<IncidentPhotoItem[]>(() => {
+    if (initialRecall?.incidentPhotos && initialRecall.incidentPhotos.length > 0) {
+      return initialRecall.incidentPhotos;
+    }
+    if (Array.isArray(backendRecallMeta?.incidentPhotoUrls) && backendRecallMeta.incidentPhotoUrls.length > 0) {
+      return backendRecallMeta.incidentPhotoUrls
+        .filter((p) => Boolean(p?.url))
+        .map((p, idx) => ({
+          id: p.id || `CLOUD-IMG-${idx}`,
+          name: p.name || `recall_${idx + 1}.jpg`,
+          dataUrl: String(p.url),
+          uploadedAt: p.uploadedAt || new Date().toISOString(),
+        }));
+    }
+    return [];
+  });
   const [damageFee, setDamageFee] = useState<number>(initialFee);
   const [depositRefund, setDepositRefund] = useState<number>(
-    initialRecall?.depositRefund !== undefined ? initialRecall.depositRefund : initialSettlement.depositRefund
+    initialRecall?.depositRefund !== undefined
+      ? initialRecall.depositRefund
+      : backendRecallMeta?.depositRefund !== undefined
+        ? backendRecallMeta.depositRefund
+        : initialSettlement.depositRefund
   );
   const [outstandingDebt, setOutstandingDebt] = useState<number>(
-    initialRecall?.outstandingDebt !== undefined ? initialRecall.outstandingDebt : initialSettlement.outstandingDebt
+    initialRecall?.outstandingDebt !== undefined
+      ? initialRecall.outstandingDebt
+      : backendRecallMeta?.outstandingDebt !== undefined
+        ? backendRecallMeta.outstandingDebt
+        : initialSettlement.outstandingDebt
   );
-  const [isSettled, setIsSettled] = useState<boolean>(Boolean(initialRecall?.isSettled));
+  const [isSettled, setIsSettled] = useState<boolean>(
+    Boolean(initialRecall?.isSettled ?? backendRecallMeta?.isSettled)
+  );
 
   const handleDamageFeeChange = (rawValue: string) => {
     const nextFee = Math.max(0, Number(rawValue) || 0);
@@ -277,7 +338,7 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
         ? Number(contract.id)
         : 0);
 
-  // Lưu record vào LocalStorage
+  // Lưu record vào LocalStorage (an toàn trước QuotaExceededError nếu có ảnh base64 lớn)
   const saveRecallRecord = (record: VehicleRecallRecord) => {
     const allRecalls: VehicleRecallRecord[] = JSON.parse(localStorage.getItem(RECALL_STORAGE_KEY) || '[]');
     const idx = allRecalls.findIndex(r => r.id === record.id);
@@ -286,7 +347,20 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
     } else {
       allRecalls.unshift(record);
     }
-    localStorage.setItem(RECALL_STORAGE_KEY, JSON.stringify(allRecalls));
+    try {
+      localStorage.setItem(RECALL_STORAGE_KEY, JSON.stringify(allRecalls));
+    } catch {
+      // Fallback: loại bỏ chuỗi base64 quá lớn, giữ lại các ảnh đã có Cloudinary URL https://
+      const compactRecalls = allRecalls.map((r) => ({
+        ...r,
+        incidentPhotos: (r.incidentPhotos || []).filter((p) => /^https?:\/\//i.test(p.dataUrl)),
+      }));
+      try {
+        localStorage.setItem(RECALL_STORAGE_KEY, JSON.stringify(compactRecalls));
+      } catch {
+        // Bỏ qua nếu bộ nhớ trình duyệt vẫn đầy — dữ liệu chính đã được lưu trên Backend
+      }
+    }
   };
 
   // Cập nhật trạng thái hợp đồng trong `sys_e_contracts`
@@ -386,9 +460,11 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
     setErrorMsg('');
 
     // Đồng bộ Backend TRƯỚC khi ghi local (hỗ trợ cả PENDING_RECALL -> RECEIVED và cập nhật idempotent khi đã RECEIVED)
+    // Ảnh hiện trường sẽ được Backend đẩy lên Cloudinary CDN để đồng bộ đa thiết bị và không làm đầy LocalStorage
+    let persistedPhotos: IncidentPhotoItem[] = incidentPhotos;
     if (hasRealTenantToken() && backendContractId) {
       try {
-        await axiosClient.post(`/contracts/${backendContractId}/recall-receive`, {
+        const res = await axiosClient.post(`/contracts/${backendContractId}/recall-receive`, {
           handoverOdo: parsedHandoverOdo,
           returnOdo: parsedReturnOdo,
           fuelLevel,
@@ -398,7 +474,23 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
           outstandingDebt: Math.max(0, Number(outstandingDebt) || 0),
           isSettled,
           incidentPhotoCount: incidentPhotos.length,
+          incidentPhotos: incidentPhotos.slice(0, 6).map((p) => ({
+            id: p.id,
+            name: p.name,
+            dataUrl: p.dataUrl,
+            uploadedAt: p.uploadedAt,
+          })),
         });
+        const cloudUrls = res?.data?.data?.incidentPhotoUrls;
+        if (Array.isArray(cloudUrls) && cloudUrls.length > 0) {
+          persistedPhotos = cloudUrls.map((p: { id?: string; name?: string; url?: string; uploadedAt?: string }, idx: number) => ({
+            id: p.id || `CLOUD-${idx}`,
+            name: p.name || `recall_${idx + 1}.jpg`,
+            dataUrl: String(p.url || ''),
+            uploadedAt: p.uploadedAt || new Date().toISOString(),
+          }));
+          setIncidentPhotos(persistedPhotos);
+        }
       } catch (beErr: unknown) {
         setErrorMsg(getErrorMessage(beErr, 'Không thể xác nhận tiếp nhận xe thu hồi trên hệ thống.'));
         return;
@@ -427,7 +519,7 @@ export default function VehicleRecallModal({ contract, onClose, onSuccess }: Veh
       mileage: `${parsedReturnOdo.toLocaleString('vi-VN')} km`,
       fuelLevel,
       exteriorNotes,
-      incidentPhotos,
+      incidentPhotos: persistedPhotos,
       depositAmount: contractDeposit,
       damageFee: Math.max(0, Number(damageFee) || 0),
       depositRefund: Math.max(0, Number(depositRefund) || 0),

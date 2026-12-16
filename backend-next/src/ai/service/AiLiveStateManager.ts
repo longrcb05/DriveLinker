@@ -512,6 +512,9 @@ class AiLiveStateManagerClass {
             state.latestTelemetry = parsed;
           }
         } catch {}
+      } else if (dbUpdatedMs >= state.lastUpdateTime) {
+        // Khi thiết bị đã markOffline() ghi telemetryJson = null xuống DB -> phản ánh OFFLINE ngay trên mọi instance
+        state.latestTelemetry = null;
       }
 
       if (row.latestAlertJson) {
@@ -660,14 +663,26 @@ class AiLiveStateManagerClass {
   /**
    * Đánh dấu Camera vừa được tắt thủ công để trạng thái chuyển CAMERA OFFLINE ngay lập tức
    * (không phải chờ hết 15-20s timeout telemetry), vẫn giữ lại ảnh bằng chứng gần nhất.
+   * Đồng thời xóa telemetryJson trong DB để instance cloud không tự hồi sinh trạng thái online cũ.
    */
   public markOffline(deviceCode?: string): void {
     const code = (deviceCode || AiLiveStateManagerClass.DEFAULT_DEVICE_CODE).trim();
     const state = this.states.get(code);
-    if (!state) return;
-    state.latestTelemetry = null;
-    state.lastUpdateTime = 0;
-    state.lastDbHydrateTime = Date.now();
+    const now = Date.now();
+    if (state) {
+      state.latestTelemetry = null;
+      state.lastUpdateTime = now;
+      state.lastDbHydrateTime = now;
+    }
+    void prisma.aiLiveState
+      .updateMany({
+        where: { deviceCode: code },
+        data: { telemetryJson: null },
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`[AiLiveStateManager] Không thể cập nhật trạng thái offline vào DB cho ${code}: ${msg}`);
+      });
   }
 
   /**
@@ -733,7 +748,7 @@ class AiLiveStateManagerClass {
   }
 }
 
-// Gắn singleton vào globalThis để tránh mất dữ liệu khi Next.js hot-reload
+// Gắn singleton vào globalThis vô điều kiện (kể cả production) để mọi route handler dùng chung 1 state
 const globalForAiState = globalThis as unknown as { aiLiveStateManager: AiLiveStateManagerClass };
 
 if (globalForAiState.aiLiveStateManager) {
@@ -742,9 +757,6 @@ if (globalForAiState.aiLiveStateManager) {
 }
 
 export const AiLiveStateManager = globalForAiState.aiLiveStateManager || new AiLiveStateManagerClass();
-
-if (process.env.NODE_ENV !== 'production') {
-  globalForAiState.aiLiveStateManager = AiLiveStateManager;
-}
+globalForAiState.aiLiveStateManager = AiLiveStateManager;
 
 export default AiLiveStateManager;
