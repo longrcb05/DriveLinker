@@ -74,6 +74,12 @@ export function handleApiError(
   if (errObj?.code === 'P2002') {
     return ApiResponse.error('Dữ liệu bị trùng lặp với bản ghi đã tồn tại.', 409);
   }
+  if (errObj?.code === 'P2003') {
+    return ApiResponse.error(
+      'Không thể xóa hoặc sửa đổi do bản ghi đang được liên kết bởi dữ liệu lịch sử khác.',
+      409
+    );
+  }
   if (errObj?.code === 'P2025') {
     return ApiResponse.error('Không tìm thấy bản ghi yêu cầu.', 404);
   }

@@ -451,13 +451,13 @@ class CloudCameraSession:
         self.last_active = time.time()
         self.lock = threading.Lock()
 
-        # Logger riêng cho từng session để không bao giờ trộn bộ đếm 5 lần vàng giữa các tài xế
+        # Logger in-memory riêng cho từng session (disable_disk_io=True để không rò rỉ OS thread / đĩa trên Cloud)
         safe_sid = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in session_id)[:48]
         session_dir = os.path.join(SESSION_LOG_ROOT, safe_sid)
-        os.makedirs(session_dir, exist_ok=True)
         self.warning_logger = WarningLogger(
             log_file=os.path.join(session_dir, "canh_bao_log.json"),
             text_log_file=os.path.join(session_dir, "canh_bao_log.txt"),
+            disable_disk_io=True,
         )
         self.fatigue_manager = FatigueManager(warning_logger=self.warning_logger)
         self.face_box_smoother = SmoothBox(alpha=getattr(Config, "YOLO_SMOOTH_ALPHA", 0.35))
@@ -614,6 +614,11 @@ class CloudCameraSession:
                 inst_fps = 1.0 / dt_mono
                 self.fps = inst_fps if self.fps <= 0.0 else (0.85 * self.fps + 0.15 * inst_fps)
             self.prev_mono = now_mono
+
+            # Nếu kết nối mạng bị treo hoặc reconnect sau > 1.5s -> reset bộ đếm thời gian tạm để tránh báo Đỏ giả
+            if self.frame_seq > 1 and dt_mono > 1.5:
+                self.fatigue_manager.reset_transient_timers(current_loop_time)
+                self.last_face_seen_time = current_loop_time
 
             fh, fw = frame.shape[:2]
             ear = None
@@ -845,21 +850,20 @@ class CloudCameraSession:
                             dismiss_alert = True
                             fm.reset_all_penalties(current_loop_time)
                 elif self.alert_reason_type == "EMERGENCY":
+                    # Không tắt còi khẩn cấp nếu tài xế vẫn đang ngủ/gục hoặc vừa gục mặt ra ngoài khung hình
+                    is_red_still_missing = (not face_detected) and getattr(fm, "red_alert_face_lost", False)
                     siren_dismiss = (
-                        (not fm.is_active_hazard and not fm.is_yawning and status != "Danger")
-                        or (alert_elapsed >= Config.ALERT_MAX_DURATION)
+                        (not fm.is_active_hazard and not fm.is_yawning and status != "Danger" and not is_red_still_missing)
+                        or (alert_elapsed >= Config.ALERT_MAX_DURATION and not fm.is_active_hazard and not is_red_still_missing)
                     )
                     if siren_dismiss:
-                        if getattr(fm, "red_alert_face_lost", False) or self.face_was_lost:
+                        if face_detected and (getattr(fm, "red_alert_face_lost", False) or self.face_was_lost) and fm.is_driver_alert:
                             dismiss_alert = True
                             fm.red_alert_face_lost = False
                             fm.reset_all_penalties(current_loop_time)
                         elif not fm.is_active_hazard:
                             self.alert_reason_type = "POST_RED_VOICE"
                             self.alert_start_time = current_loop_time
-                        else:
-                            dismiss_alert = True
-                            fm.reset_all_penalties(current_loop_time)
                 elif not should_alert:
                     dismiss_alert = True
 
@@ -976,13 +980,20 @@ class CloudCameraSession:
                 and (current_loop_time - self.last_evidence_time > 2.0)
             ):
                 disp_time = format_vn_display(event_dt)
-                target_frame = self.best_eye_frame if self.best_eye_frame is not None else frame
-                target_box = self.best_eye_box if self.best_eye_box is not None else smoothed_face_box
-                danger_ear = self.best_eye_ear if (self.best_eye_frame is not None and self.best_eye_ear is not None) else ear_val_float
-                danger_mar = self.best_eye_mar if (self.best_eye_frame is not None and self.best_eye_mar is not None) else mar
+                is_head_drop_danger = "GUC DAU" in violation_reason.upper()
+                if is_head_drop_danger and self.best_head_frame is not None:
+                    target_frame = self.best_head_frame
+                    target_box = self.best_head_box if self.best_head_box is not None else smoothed_face_box
+                    danger_ear = self.best_head_ear if self.best_head_ear is not None else ear_val_float
+                    danger_mar = self.best_head_mar if self.best_head_mar is not None else mar
+                else:
+                    target_frame = self.best_eye_frame if self.best_eye_frame is not None else frame
+                    target_box = self.best_eye_box if self.best_eye_box is not None else smoothed_face_box
+                    danger_ear = self.best_eye_ear if (self.best_eye_frame is not None and self.best_eye_ear is not None) else ear_val_float
+                    danger_mar = self.best_eye_mar if (self.best_eye_frame is not None and self.best_eye_mar is not None) else mar
                 box_vn = format_vietnamese_label(violation_reason, status)
                 danger_atype = classify_alert_type(violation_reason, status)
-                danger_dur = f"{Config.HEAD_EYES_CLOSED_TIME:.1f}s" if "GUC DAU" in violation_reason.upper() else f"{Config.MICROSLEEP_TIME:.1f}s"
+                danger_dur = f"{Config.HEAD_EYES_CLOSED_TIME:.1f}s" if is_head_drop_danger else f"{Config.MICROSLEEP_TIME:.1f}s"
                 eid = self._push_alert_to_backend(
                     alert_type=danger_atype,
                     severity_level="CRITICAL",
@@ -1214,6 +1225,7 @@ class CloudCameraSession:
                         longitude=lng_snapshot,
                         location_address=addr_snapshot,
                         duration=duration,
+                        event_dt=captured_dt,
                     )
             except Exception as exc:
                 print(f"⚠️ [CloudAI] Async evidence worker error: {exc}")
@@ -1281,6 +1293,7 @@ class CloudCameraSession:
         longitude: Optional[float] = None,
         location_address: str = "",
         duration: str = "1.0s",
+        event_dt: Optional[datetime] = None,
     ) -> None:
         if not jpg_bytes or len(jpg_bytes) > 3 * 1024 * 1024:
             return
@@ -1293,6 +1306,7 @@ class CloudCameraSession:
             "reason": str(reason)[:255],
             "duration": str(duration or "1.0s")[:30],
             "drowsinessScore": max(0, min(100, int(drowsiness_score))),
+            "occurredAt": to_utc_iso(event_dt or now_vn()),
         }
         if alert_event_id:
             payload["alertEventId"] = alert_event_id
@@ -1327,14 +1341,24 @@ _sessions_lock = threading.Lock()
 sessions: Dict[str, CloudCameraSession] = {}
 
 
+MAX_ACTIVE_SESSIONS = 200
+
+
 def get_or_create_session(session_id: str, plate: str = "", device_code: str = "") -> CloudCameraSession:
     now = time.time()
     with _sessions_lock:
         expired = [sid for sid, sess in sessions.items() if now - sess.last_active > SESSION_TTL_SECONDS]
         for sid in expired:
-            del sessions[sid]
+            old_sess = sessions.pop(sid, None)
+            if old_sess is not None:
+                old_sess.warning_logger.stop()
 
         if session_id not in sessions:
+            while len(sessions) >= MAX_ACTIVE_SESSIONS:
+                oldest_sid = min(sessions.items(), key=lambda kv: kv[1].last_active)[0]
+                old_sess = sessions.pop(oldest_sid, None)
+                if old_sess is not None:
+                    old_sess.warning_logger.stop()
             sessions[session_id] = CloudCameraSession(session_id, plate, device_code)
         else:
             sessions[session_id].last_active = now
@@ -1435,6 +1459,12 @@ async def websocket_detect(
     latest_frame: List[Optional[bytes]] = [None]
     frame_ready = asyncio.Event()
     disconnected = asyncio.Event()
+    send_lock = asyncio.Lock()
+
+    async def _safe_send_json(payload: Dict[str, Any]) -> None:
+        async with send_lock:
+            if not disconnected.is_set():
+                await websocket.send_json(payload)
 
     async def _receiver() -> None:
         try:
@@ -1460,11 +1490,11 @@ async def websocket_detect(
                             elif cmd_type == "driving_state":
                                 session.set_driving_state(bool(cmd.get("isDriving", True)))
                             elif cmd_type == "reset":
-                                session.reset()
-                                await websocket.send_json({"status": "reset_ok"})
+                                await asyncio.to_thread(session.reset)
+                                await _safe_send_json({"status": "reset_ok"})
                     except Exception:
                         pass
-        except WebSocketDisconnect:
+        except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
             disconnected.set()
@@ -1483,13 +1513,17 @@ async def websocket_detect(
             )
             if disconnected.is_set():
                 break
-            await websocket.send_json(result)
+            try:
+                await _safe_send_json(result)
+            except (WebSocketDisconnect, RuntimeError):
+                disconnected.set()
+                break
 
     recv_task = asyncio.create_task(_receiver())
     proc_task = asyncio.create_task(_processor())
     try:
         await asyncio.gather(recv_task, proc_task)
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
         disconnected.set()

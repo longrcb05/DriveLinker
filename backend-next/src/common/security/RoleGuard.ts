@@ -72,13 +72,18 @@ export class RoleGuard {
 
   /**
    * Yêu cầu quyền Core Platform Admin (mặc định SUPER_ADMIN).
+   * Bắt buộc organizationId === 0 và không phải phiên giả lập tenant.
    */
   static async requireCoreAdmin(
     req: NextRequest,
     allowedRoles: string[] = [CORE_ADMIN_ROLES.SUPER_ADMIN]
   ): Promise<JwtUserPayload> {
     const user = await this.requireAuth(req);
-    if (!allowedRoles.includes(user.role)) {
+    if (
+      user.organizationId !== 0 ||
+      user.isImpersonating ||
+      !allowedRoles.includes(user.role)
+    ) {
       throw new AuthError('Bạn không có quyền truy cập khu vực quản trị lõi.', 403);
     }
     return user;

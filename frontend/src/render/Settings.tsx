@@ -514,6 +514,7 @@ export default function Settings() {
       setIsApprovalModalOpen(false);
       setSelectedDevice(null);
       setIsAddAccountModalOpen(false);
+      setEditingAccount(null);
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);

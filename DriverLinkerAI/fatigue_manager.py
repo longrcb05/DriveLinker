@@ -35,6 +35,7 @@ class FatigueManager:
         self.confirmed_yawns = [] # danh sách timestamps các lần ngáp đã xác nhận trong 120s
         self.last_yawn_time = 0 # lưu lại mốc thời gian ngáp cuối cùng 
         self.red_alert_face_lost = False # cờ đánh dấu mất khuôn mặt ngay sau/trong khi bị cảnh báo đỏ
+        self.face_present = True # cờ đánh dấu có đang phát hiện khuôn mặt hay không (chặn tắt còi khi gục ra ngoài khung hình)
 
         # Lý do vi phạm độc lập cho từng hành vi (tránh ghi đè lẫn nhau)
         self.eye_reason = ""
@@ -156,6 +157,7 @@ class FatigueManager:
         - Không đang trong đợt cảnh báo cam do tích lũy 5 cảnh báo vàng
         """
         return (
+            self.face_present and
             not self.is_eye_closed and
             not self.is_sleeping and
             not self.is_yawning and
@@ -273,6 +275,7 @@ class FatigueManager:
         """
         if current_time is None:
             current_time = time.time()
+        self.face_present = True
         
         if isinstance(ear_data, (tuple, list)):
             ear_left, ear_right, ear_avg = ear_data[0], ear_data[1], ear_data[2]
@@ -335,6 +338,7 @@ class FatigueManager:
                             'timestamp': current_time
                         })
                     if was_active_head_drop:
+                        self.head_drop_warning_logged = False
                         self.completed_violations.append({
                             'warning_level': 'Danger',
                             'reason': f"GUC DAU NHAM MAT ({blink_duration:.1f}s)",
@@ -393,6 +397,10 @@ class FatigueManager:
 
             # Kiểm tra: nếu đạt đủ 5 cảnh báo vàng -> kích hoạt Cảnh Báo Cam (80/100) và reset biến đếm
             self._check_and_trigger_yellow_to_orange(current_time)
+        else:
+            # Lọc vùng chết (< 0.08s hoặc 0.30s–0.32s) để không kẹt vĩnh viễn lý do "NHAM MAT"
+            self.eye_reason = ""
+            self._reset_score_if_alert(current_time)
 
     def update_mouth(self, mar, current_time=None):
         """
@@ -405,6 +413,7 @@ class FatigueManager:
         """
         if current_time is None:
             current_time = time.time()
+        self.face_present = True
         
         self.confirmed_yawns = [t for t in self.confirmed_yawns if (current_time - t) <= Config.YAWN_COUNT_WINDOW]
 
@@ -519,6 +528,7 @@ class FatigueManager:
     def update_head(self, pitch_angle, current_time=None):
         if current_time is None:
             current_time = time.time()
+        self.face_present = True
 
         if pitch_angle > Config.HEAD_DROP_ANGLE:
             if not self.is_head_dropped:
@@ -629,6 +639,7 @@ class FatigueManager:
         if current_time is None:
             current_time = time.time()
 
+        self.face_present = False
         if self.red_alert_face_lost or self.is_active_hazard or (self.score >= 100) or self.is_sleeping or self.is_active_head_drop:
             self.red_alert_face_lost = True
 
@@ -765,7 +776,6 @@ class FatigueManager:
         self.orange_reason = ""
         self.is_orange_alert = False
         self.orange_alert_start_time = 0.0
-        self.slow_blink_count = 0
         self.slow_blink_until = 0.0
         self.confirmed_yawns = []
         self.is_yawning = False
@@ -780,10 +790,33 @@ class FatigueManager:
         if self.warning_logger is not None:
             self.warning_logger.reset_yellow_counter(current_time, reason="Hoàn tất Cảnh Báo Cam/Đỏ")
 
+    def reset_transient_timers(self, current_time=None):
+        """Reset các bộ đếm thời gian tạm thời khi chuyển mạng/kết nối lại hoặc khung hình bị đứng > 1.5s."""
+        if current_time is None:
+            current_time = time.time()
+        self.eye_closed_time = 0
+        self.is_eye_closed = False
+        self.is_sleeping = False
+        self.sleep_warning_logged = False
+        self.yawn_candidate_start = 0
+        self.yawn_max_mar = 0.0
+        self.is_yawning = False
+        self.is_deep_yawn = False
+        self.yawn_warning_logged = False
+        self.deep_yawn_warning_logged = False
+        self.head_drop_start_time = 0
+        self.head_open_start_time = None
+        self.head_closed_start_time = None
+        self.is_head_dropped = False
+        self.is_active_head_drop = False
+        self.head_drop_warning_logged = False
+        self.last_decay_time = current_time
+
     def reset(self, current_time=None):
         """Reset trạng thái và điểm về 0 khi kết thúc hoàn toàn phiên vi phạm."""
         if current_time is None:
             current_time = time.time()
+        self.face_present = True
         self.score = 0
         self.violation_reason = ""
         self.eye_reason = ""

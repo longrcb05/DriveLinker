@@ -68,7 +68,7 @@ export class CoreAdminService {
       },
     });
 
-    if (!admin && KNOWN_ADMINS[cleanUsername]) {
+    if (!admin && KNOWN_ADMINS[cleanUsername] && process.env.NODE_ENV !== 'production') {
       const info = KNOWN_ADMINS[cleanUsername];
       const defaultPassword = cleanUsername === 'superadmin' ? 'Password@123' : '123456';
       const defaultHash = bcrypt.hashSync(defaultPassword, 10);

@@ -45,6 +45,17 @@ export async function GET(request: NextRequest) {
 
     const hasExplicitTarget = Boolean(requestedDeviceCode || resolvedVehicleId || normalizedRequestedPlate);
 
+    // Nếu FE truyền biển số cụ thể nhưng không khớp xe nào trong doanh nghiệp -> trả trạng thái rỗng, không lấy nhầm xe khác
+    if (normalizedRequestedPlate && !resolvedVehicleId && !requestedDeviceCode) {
+      const emptyState = await AiLiveStateManager.getLiveState(false, null, {
+        deviceCode: undefined,
+        vehiclePlate: resolvedPlate,
+        organizationId: user.organizationId,
+        allowDiskHydrate: false,
+      });
+      return ApiResponse.success(emptyState);
+    }
+
     const device = hasExplicitTarget
       ? await prisma.device.findFirst({
           where: {

@@ -507,8 +507,34 @@ export class LocalOfflineAiEngine {
     return this.isSleeping || this.isActiveHeadDrop;
   }
 
+  private facePresent = true;
+  private lastProcessTimeSec = 0;
+
+  public resetTransientTimers(nowSec?: number): void {
+    const ts = nowSec ?? Date.now() / 1000;
+    this.eyeClosedTime = 0;
+    this.isEyeClosed = false;
+    this.isSleeping = false;
+    this.sleepWarningLogged = false;
+    this.yawnCandidateStart = 0;
+    this.yawnMaxMar = 0;
+    this.isYawning = false;
+    this.isDeepYawn = false;
+    this.yawnWarningLogged = false;
+    this.deepYawnWarningLogged = false;
+    this.headDropStartTime = 0;
+    this.headOpenStartTime = null;
+    this.headClosedStartTime = null;
+    this.isHeadDropped = false;
+    this.isActiveHeadDrop = false;
+    this.headDropWarningLogged = false;
+    this.lastFaceSeenTime = ts;
+    this.lastProcessTimeSec = ts;
+  }
+
   private get isDriverAlert(): boolean {
     return (
+      this.facePresent &&
       !this.isEyeClosed &&
       !this.isSleeping &&
       !this.isYawning &&
@@ -679,6 +705,7 @@ export class LocalOfflineAiEngine {
           });
         }
         if (wasActiveHeadDrop) {
+          this.headDropWarningLogged = false;
           this.completedViolations.push({
             warningLevel: 'Danger',
             reason: `GUC DAU NHAM MAT (${blinkDur.toFixed(1)}s)`,
@@ -707,6 +734,10 @@ export class LocalOfflineAiEngine {
           timestampSec: nowSec,
         });
         this.checkYellowToOrange(nowSec);
+      } else {
+        // Lọc vùng chết (< 0.08s hoặc 0.30s–0.32s) để không kẹt lý do "NHAM MAT"
+        this.eyeReason = '';
+        this.resetScoreIfAlert();
       }
     } else if (nowSec >= this.slowBlinkUntil) {
       if (this.eyeReason.startsWith('CHOP MAT CHAM') || this.eyeReason === 'DA MO MAT') {
@@ -863,6 +894,7 @@ export class LocalOfflineAiEngine {
   }
 
   private onFaceLost(missingDuration: number): void {
+    this.facePresent = false;
     if (this.redAlertFaceLost || this.isActiveHazard || this.score >= 100 || this.isSleeping || this.isActiveHeadDrop) {
       this.redAlertFaceLost = true;
     }
@@ -1037,6 +1069,10 @@ export class LocalOfflineAiEngine {
   ): LocalFrameProcessOutput {
     const nowMs = Date.now();
     const nowSec = nowMs / 1000;
+    if (this.lastProcessTimeSec > 0 && nowSec - this.lastProcessTimeSec > 1.5) {
+      this.resetTransientTimers(nowSec);
+    }
+    this.lastProcessTimeSec = nowSec;
     const fw = frameCanvas.width;
     const fh = frameCanvas.height;
 
@@ -1132,9 +1168,11 @@ export class LocalOfflineAiEngine {
             this.resetAllPenalties();
           }
         }
+        this.facePresent = true;
         this.faceWasLost = false;
       }
     } else {
+      this.facePresent = false;
       this.faceWasLost = true;
       smoothedBox = this.smoothFaceBox(null);
       missingDuration = Math.max(0, nowSec - this.lastFaceSeenTime);
@@ -1216,19 +1254,17 @@ export class LocalOfflineAiEngine {
           this.resetAllPenalties();
         }
       } else if (this.alertReasonType === 'EMERGENCY') {
+        const isRedStillMissing = !faceDetected && this.redAlertFaceLost;
         const sirenDismiss =
-          (!this.isActiveHazard && !this.isYawning && status !== 'Danger') ||
-          alertElapsed >= CFG.ALERT_MAX_DURATION;
+          (!this.isActiveHazard && !this.isYawning && status !== 'Danger' && !isRedStillMissing) ||
+          (alertElapsed >= CFG.ALERT_MAX_DURATION && !this.isActiveHazard && !isRedStillMissing);
         if (sirenDismiss) {
-          if (this.redAlertFaceLost || this.faceWasLost) {
+          if (faceDetected && (this.redAlertFaceLost || this.faceWasLost) && this.isDriverAlert) {
             dismiss = true;
             this.resetAllPenalties();
           } else if (!this.isActiveHazard) {
             this.alertReasonType = 'POST_RED_VOICE';
             this.alertStartTime = nowSec;
-          } else {
-            dismiss = true;
-            this.resetAllPenalties();
           }
         }
       } else if (!shouldAlert) {
@@ -1321,24 +1357,32 @@ export class LocalOfflineAiEngine {
       this.lastEvidenceTime = nowSec;
     }
 
-    // Dự phòng khẩn cấp: vừa chuyển cấp lên Danger (ngủ gật >= 1.5s) -> chụp ngay 1 ảnh bằng chứng tức thì
+    // Dự phòng khẩn cấp: vừa chuyển cấp lên Danger (ngủ gật >= 1.5s / gục đầu >= 0.7s) -> chụp ngay 1 ảnh bằng chứng tức thì
     if (
       status === 'Danger' &&
       this.prevStatus !== 'Danger' &&
       this.violationReason &&
       nowSec - this.lastEvidenceTime > 2.0
     ) {
+      const isHeadDropDanger = this.violationReason.toUpperCase().includes('GUC DAU');
+      const useHeadPeak = isHeadDropDanger && this.bestHeadCanvas !== null;
+      const dangerCanvas = useHeadPeak ? this.bestHeadCanvas! : this.bestEyeCanvas || frameCanvas;
+      const dangerBox = useHeadPeak ? this.bestHeadBox || smoothedBox : this.bestEyeBox || smoothedBox;
+      const dangerEar = useHeadPeak
+        ? this.bestHeadEar ?? earAvg
+        : (this.bestEyeCanvas ? this.bestEyeEar : null) ?? earAvg;
+      const dangerMar = useHeadPeak
+        ? this.bestHeadMar ?? marVal
+        : (this.bestEyeCanvas ? this.bestEyeMar : null) ?? marVal;
       capturedViolations.push(
         this.buildViolationRecord({
-          canvas: this.bestEyeCanvas || frameCanvas,
-          faceBox: this.bestEyeBox || smoothedBox,
+          canvas: dangerCanvas,
+          faceBox: dangerBox,
           warningLevel: 'Danger',
           reason: this.violationReason,
-          durationSec: this.violationReason.toUpperCase().includes('GUC DAU')
-            ? CFG.HEAD_EYES_CLOSED_TIME
-            : CFG.MICROSLEEP_TIME,
-          ear: (this.bestEyeCanvas ? this.bestEyeEar : null) ?? earAvg,
-          mar: (this.bestEyeCanvas ? this.bestEyeMar : null) ?? marVal,
+          durationSec: isHeadDropDanger ? CFG.HEAD_EYES_CLOSED_TIME : CFG.MICROSLEEP_TIME,
+          ear: dangerEar,
+          mar: dangerMar,
           score: 100,
           plate: ctxInfo.plate,
           deviceCode: ctxInfo.deviceCode,
@@ -1392,8 +1436,17 @@ export class LocalOfflineAiEngine {
               : 'NORMAL';
 
     const displayReason = faceMissing
-      ? `Camera không thấy khuôn mặt (${missingDuration.toFixed(1)}s)`
-      : this.violationReason || 'Tỉnh táo (AI cục bộ)';
+      ? `KHONG THAY KHUON MAT (${missingDuration.toFixed(1)}s)`
+      : this.violationReason || 'Tỉnh táo';
+
+    const hudFaceBox: [number, number, number, number] | null = smoothedBox
+      ? [
+          smoothedBox[0],
+          smoothedBox[1],
+          Math.max(0, smoothedBox[2] - smoothedBox[0]),
+          Math.max(0, smoothedBox[3] - smoothedBox[1]),
+        ]
+      : null;
 
     const behaviors: CloudBehaviorCounts = {
       microsleepCount: this.microsleepCount,
@@ -1420,7 +1473,7 @@ export class LocalOfflineAiEngine {
       faceDetected,
       faceMissing,
       missingDuration: Number(missingDuration.toFixed(1)),
-      faceBox: smoothedBox,
+      faceBox: hudFaceBox,
       boxLabel: formatVietnameseLabel(this.violationReason || status, status),
       reason: displayReason,
       soundType,

@@ -28,19 +28,33 @@ export class ReportService {
     response.onTimeTrips = Number(onTimeRows[0]?.count ?? 0);
     response.lateTrips = Number(lateRows[0]?.count ?? 0);
 
-    // 2. Cảnh báo (Alerts) - hỗ trợ cả schema cũ (WARNING/DANGER/CRITICAL) và mới (LOW/MEDIUM/HIGH)
+    const excludedAlertTypes = ['SPEEDING', 'OVERSPEED'];
+
+    // 2. Cảnh báo (Alerts) - hỗ trợ cả schema cũ (WARNING/DANGER/CRITICAL) và mới (LOW/MEDIUM/HIGH), loại SPEEDING/OVERSPEED
     const [level1, level2, level3, totalAlerts] = await Promise.all([
       prisma.alert.count({
-        where: { organizationId: orgId, severityLevel: { in: ['WARNING', 'LOW'] } },
+        where: {
+          organizationId: orgId,
+          alertType: { notIn: excludedAlertTypes },
+          severityLevel: { in: ['WARNING', 'LOW'] },
+        },
       }),
       prisma.alert.count({
-        where: { organizationId: orgId, severityLevel: { in: ['DANGER', 'MEDIUM'] } },
+        where: {
+          organizationId: orgId,
+          alertType: { notIn: excludedAlertTypes },
+          severityLevel: { in: ['DANGER', 'MEDIUM'] },
+        },
       }),
       prisma.alert.count({
-        where: { organizationId: orgId, severityLevel: { in: ['CRITICAL', 'HIGH'] } },
+        where: {
+          organizationId: orgId,
+          alertType: { notIn: excludedAlertTypes },
+          severityLevel: { in: ['CRITICAL', 'HIGH'] },
+        },
       }),
       prisma.alert.count({
-        where: { organizationId: orgId },
+        where: { organizationId: orgId, alertType: { notIn: excludedAlertTypes } },
       }),
     ]);
 
@@ -50,25 +64,37 @@ export class ReportService {
     response.totalAlerts = totalAlerts;
 
     // 3. Hiệu suất xử lý (Resolution)
-    const [resolvedAlerts, newAlerts, processingAlerts] = await Promise.all([
+    const [resolvedAlerts, newAlerts, inProgressAlerts] = await Promise.all([
       prisma.alert.count({
-        where: { organizationId: orgId, resolutionStatus: 'RESOLVED' },
+        where: {
+          organizationId: orgId,
+          alertType: { notIn: excludedAlertTypes },
+          resolutionStatus: 'RESOLVED',
+        },
       }),
       prisma.alert.count({
-        where: { organizationId: orgId, resolutionStatus: 'NEW' },
+        where: {
+          organizationId: orgId,
+          alertType: { notIn: excludedAlertTypes },
+          resolutionStatus: 'NEW',
+        },
       }),
       prisma.alert.count({
-        where: { organizationId: orgId, resolutionStatus: 'PROCESSING' },
+        where: {
+          organizationId: orgId,
+          alertType: { notIn: excludedAlertTypes },
+          resolutionStatus: { in: ['IN_PROGRESS', 'PROCESSING'] },
+        },
       }),
     ]);
 
     response.resolvedAlerts = resolvedAlerts;
-    response.pendingAlerts = newAlerts + processingAlerts;
+    response.pendingAlerts = newAlerts + inProgressAlerts;
 
     // 4. Phân loại theo AlertType
     const typeCounts = await prisma.alert.groupBy({
       by: ['alertType'],
-      where: { organizationId: orgId },
+      where: { organizationId: orgId, alertType: { notIn: excludedAlertTypes } },
       _count: { alertType: true },
     });
 

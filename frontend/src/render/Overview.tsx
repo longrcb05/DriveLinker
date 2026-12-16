@@ -58,7 +58,16 @@ import 'leaflet/dist/leaflet.css';
  * @param {string} plate - Biển số xe hiển thị trên nhãn Marker
  * @returns {L.DivIcon} Đối tượng DivIcon của Leaflet sẵn sàng render lên map layer
  */
+const escapeMarkerHtml = (raw: string): string =>
+  String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 const createVehicleIcon = (safetyStatus: string, plate: string, gpsStatus: VehicleGpsStatus = 'VALID') => {
+  const safePlate = escapeMarkerHtml(plate);
   const isAlert = safetyStatus === 'RED' || safetyStatus === 'ALERT';
   const isOrange = safetyStatus === 'ORANGE';
   const isWarning = safetyStatus === 'YELLOW' || safetyStatus === 'WARNING';
@@ -73,7 +82,7 @@ const createVehicleIcon = (safetyStatus: string, plate: string, gpsStatus: Vehic
     html: `
       <div style="position: relative; display: flex; flex-direction: column; align-items: center; cursor: pointer; ${opacityStyle}">
         <div style="background: white; border: 1.5px solid ${color}; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 800; font-family: monospace; color: #0f172a; box-shadow: 0 2px 4px rgba(0,0,0,0.18); white-space: nowrap; margin-bottom: 2px;">
-          ${plate}
+          ${safePlate}
         </div>
         <div style="width: 30px; height: 30px; border-radius: 50%; background: ${color}; display: flex; align-items: center; justify-content: center; color: white; box-shadow: 0 4px 10px ${shadow}; border: 2.5px solid white;" class="${pulse}">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -922,16 +931,32 @@ export default function Overview() {
           ? Math.max(40, Math.min(95, currentUtil + monthDiff * 4))
           : 0;
 
+    const revUnit = language === 'vi' ? 'Tr' : 'M';
+    const isPositiveGrowth =
+      !String(finalGrowthPercent || '').trim().startsWith('-') &&
+      !String(finalGrowthText || '').includes('Giảm') &&
+      !String(finalGrowthText || '').includes('Down');
+
     return {
       amount: finalAmount.toFixed(1),
       growth: finalGrowthText,
       growthPercent: finalGrowthPercent,
-      rentalRevenue: `${rentalPart} Tr`,
-      serviceRevenue: `${servicePart} Tr`,
+      isPositiveGrowth,
+      rentalRevenue: `${rentalPart} ${revUnit}`,
+      serviceRevenue: `${servicePart} ${revUnit}`,
       utilization: `${utilizationRate}%`,
       collection: `${collectionRate}%`
     };
-  }, [tenantId, currentViewDate, vehicles, backendContracts, today]);
+  }, [tenantId, currentViewDate, vehicles, backendContracts, today, language]);
+
+  // Đếm tổng phương tiện có tọa độ GPS hợp lệ (chưa áp safetyFilter)
+  const locatedCount = useMemo(
+    () =>
+      vehicles.filter(
+        (v) => (v.gpsStatus === 'VALID' || v.gpsStatus === 'STALE') && isValidGpsCoord(v.lat, v.lng)
+      ).length,
+    [vehicles]
+  );
 
   // Đếm phương tiện chưa có GPS hợp lệ (NO_GPS / INVALID)
   const unlocatedCount = useMemo(
@@ -1191,7 +1216,7 @@ export default function Overview() {
                   <span>{language === 'vi' ? 'Tất cả xe' : 'All Fleet'}</span>
                   <span className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold ${safetyFilter === 'ALL' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
                     }`}>
-                    {mapVehicles.length}
+                    {locatedCount}
                   </span>
                 </button>
 
@@ -1497,11 +1522,11 @@ export default function Overview() {
                   </div>
                   {isManager && (
                     <div className="flex flex-col items-end">
-                      <span className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full shadow-2xs ${revenueData.growth?.includes('Tăng')
+                      <span className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full shadow-2xs ${revenueData.isPositiveGrowth
                         ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
                         : 'bg-rose-50 text-rose-700 border border-rose-200/80'
                         }`}>
-                        <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
+                        <TrendingUp className={`w-3.5 h-3.5 ${revenueData.isPositiveGrowth ? 'text-emerald-600' : 'text-rose-600 rotate-180'}`} />
                         {localizeOverviewGrowth(revenueData.growthPercent || revenueData.growth, language)}
                       </span>
                       <span className="text-[9px] text-slate-400 mt-0.5 font-medium">
@@ -1648,66 +1673,82 @@ export default function Overview() {
           />
           <div className="relative w-full max-w-[420px] lg:w-[420px] h-full bg-white border-l border-slate-200 shadow-2xl flex flex-col z-10 animate-in slide-in-from-right duration-300">
 
-          {/* Drawer Header */}
-          <div className="p-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/80 shrink-0">
-            <h3 className="font-bold text-slate-800 text-sm flex items-center gap-2">
-              {activePanel === 'ALERTS' ? (
-                <>
-                  <BellRing className="w-4 h-4 text-rose-500 animate-bounce" />
-                  <span>{t('overview.drawerAlertList')}</span>
-                </>
-              ) : (
-                <>
-                  <Navigation className="w-4 h-4 text-sky-500" />
-                  <span>{t('overview.drawerVehicleList')} • {panelData.length}</span>
-                </>
-              )}
-            </h3>
-            <button
-              onClick={() => { setActivePanel(null); setSearchTerm(''); }}
-              className="p-1.5 hover:bg-slate-200/80 text-slate-400 hover:text-slate-800 rounded-lg transition-colors cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-
-          {/* Drawer Search Box */}
-          <div className="p-4 border-b border-slate-100 shrink-0 bg-white">
-            <div className="relative">
-              <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
-              <input
-                type="text"
-                placeholder={activePanel === 'ALERTS' ? t('overview.drawerSearchAlert') : t('overview.drawerSearchVehicle')}
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-                className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white transition-all font-medium text-slate-700"
-              />
-              {searchTerm && (
-                <button
-                  onClick={() => setSearchTerm('')}
-                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
+            {/* Drawer Header */}
+            <div className="p-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/80 shrink-0">
+              <h3 className="font-bold text-slate-800 text-sm flex items-center gap-2">
+                {activePanel === 'ALERTS' ? (
+                  <>
+                    <BellRing className="w-4 h-4 text-rose-500 animate-bounce" />
+                    <span>{t('overview.drawerAlertList')}</span>
+                  </>
+                ) : (
+                  <>
+                    <Navigation className="w-4 h-4 text-sky-500" />
+                    <span>{t('overview.drawerVehicleList')} • {panelData.length}</span>
+                  </>
+                )}
+              </h3>
+              <button
+                onClick={() => { setActivePanel(null); setSearchTerm(''); }}
+                className="p-1.5 hover:bg-slate-200/80 text-slate-400 hover:text-slate-800 rounded-lg transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
-          </div>
 
-          {/* Drawer Body List */}
-          <div className="flex-1 overflow-auto p-4 space-y-3 bg-[#F8FAFC]">
-            {activePanel === 'ALERTS' ? (
-              alerts.length === 0 ? (
-                <div className="py-16 px-4 text-center">
-                  <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-3 shadow-inner ring-1 ring-emerald-200/60">
-                    <CheckCircle2 className="w-7 h-7" />
-                  </div>
-                  <h4 className="text-sm font-extrabold text-slate-800">{t('overview.noAlertsTitle')}</h4>
-                  <p className="text-xs text-slate-400 mt-1 max-w-xs mx-auto">
-                    {t('overview.noAlertsDesc')}
-                  </p>
-                </div>
-              ) : (
-                alerts.filter(a => (a.vehicle ?? '').toLowerCase().includes(searchTerm.toLowerCase()) || (a.type ?? '').toLowerCase().includes(searchTerm.toLowerCase())).map((a, idx) => (
+            {/* Drawer Search Box */}
+            <div className="p-4 border-b border-slate-100 shrink-0 bg-white">
+              <div className="relative">
+                <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder={activePanel === 'ALERTS' ? t('overview.drawerSearchAlert') : t('overview.drawerSearchVehicle')}
+                  value={searchTerm}
+                  onChange={e => setSearchTerm(e.target.value)}
+                  className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white transition-all font-medium text-slate-700"
+                />
+                {searchTerm && (
+                  <button
+                    onClick={() => setSearchTerm('')}
+                    className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Drawer Body List */}
+            <div className="flex-1 overflow-auto p-4 space-y-3 bg-[#F8FAFC]">
+              {activePanel === 'ALERTS' ? (() => {
+                const matchedAlerts = alerts.filter(
+                  (a) =>
+                    (a.vehicle ?? '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+                    (a.type ?? '').toLowerCase().includes(searchTerm.toLowerCase())
+                );
+                if (alerts.length === 0) {
+                  return (
+                    <div className="py-16 px-4 text-center">
+                      <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-3 shadow-inner ring-1 ring-emerald-200/60">
+                        <CheckCircle2 className="w-7 h-7" />
+                      </div>
+                      <h4 className="text-sm font-extrabold text-slate-800">{t('overview.noAlertsTitle')}</h4>
+                      <p className="text-xs text-slate-400 mt-1 max-w-xs mx-auto">
+                        {t('overview.noAlertsDesc')}
+                      </p>
+                    </div>
+                  );
+                }
+                if (matchedAlerts.length === 0) {
+                  return (
+                    <div className="text-center py-12">
+                      <CheckCircle2 className="w-12 h-12 text-slate-300 mx-auto mb-2.5" />
+                      <p className="text-sm font-semibold text-slate-600">{t('overview.noMatchingData')}</p>
+                      <p className="text-xs text-slate-400 mt-1">{t('overview.adjustFilterPrompt')}</p>
+                    </div>
+                  );
+                }
+                return matchedAlerts.map((a, idx) => (
                   <div key={`alert-${a.id}-${idx}`} className="p-4 border border-rose-100 bg-white rounded-xl shadow-xs hover:border-rose-300 hover:shadow-sm transition-all">
                     <div className="flex justify-between items-start mb-2">
                       <span className="font-bold text-rose-600 text-sm flex items-center gap-1.5">
@@ -1724,76 +1765,75 @@ export default function Overview() {
                       <ArrowUpRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                ))
-              )
-            ) : (
-              panelData.map((v, idx) => {
-                const hasCoords = (v.gpsStatus === 'VALID' || v.gpsStatus === 'STALE') && isValidGpsCoord(v.lat, v.lng);
-                const gKey = hasCoords ? getCoordGridKey(v.lat as number, v.lng as number) : '';
-                const addr = gKey ? resolvedAddressByGrid[gKey] : '';
-                return (
-                  <div
-                    key={`panel-v-${v.id}-${idx}`}
-                    onClick={() => {
-                      if (hasCoords) {
-                        ensureAddressForCoords(v.lat, v.lng);
-                        setFocusTarget({ lat: v.lat as number, lng: v.lng as number, seq: Date.now() });
-                      }
-                    }}
-                    className="p-4 border border-slate-200/80 rounded-xl bg-white hover:border-sky-300 hover:shadow-xs transition-all cursor-pointer group"
-                  >
-                    <div className="flex justify-between items-start mb-2">
-                      <span className="font-mono font-bold text-slate-800 text-base group-hover:text-sky-600 transition-colors">{v.id}</span>
-                      <div className="flex items-center gap-1.5">
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${v.gpsStatus === 'VALID'
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : v.gpsStatus === 'STALE'
-                            ? 'bg-slate-100 text-slate-600 border border-slate-200'
-                            : v.gpsStatus === 'INVALID'
-                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                              : 'bg-amber-50 text-amber-800 border border-amber-200'
-                          }`}>
-                          {v.gpsStatus === 'VALID'
-                            ? (language === 'vi' ? 'GPS hợp lệ' : 'Valid GPS')
+                ));
+              })() : (
+                panelData.map((v, idx) => {
+                  const hasCoords = (v.gpsStatus === 'VALID' || v.gpsStatus === 'STALE') && isValidGpsCoord(v.lat, v.lng);
+                  const gKey = hasCoords ? getCoordGridKey(v.lat as number, v.lng as number) : '';
+                  const addr = gKey ? resolvedAddressByGrid[gKey] : '';
+                  return (
+                    <div
+                      key={`panel-v-${v.id}-${idx}`}
+                      onClick={() => {
+                        if (hasCoords) {
+                          ensureAddressForCoords(v.lat, v.lng);
+                          setFocusTarget({ lat: v.lat as number, lng: v.lng as number, seq: Date.now() });
+                        }
+                      }}
+                      className="p-4 border border-slate-200/80 rounded-xl bg-white hover:border-sky-300 hover:shadow-xs transition-all cursor-pointer group"
+                    >
+                      <div className="flex justify-between items-start mb-2">
+                        <span className="font-mono font-bold text-slate-800 text-base group-hover:text-sky-600 transition-colors">{v.id}</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${v.gpsStatus === 'VALID'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                             : v.gpsStatus === 'STALE'
-                              ? (language === 'vi' ? 'GPS cũ' : 'Stale GPS')
+                              ? 'bg-slate-100 text-slate-600 border border-slate-200'
                               : v.gpsStatus === 'INVALID'
-                                ? (language === 'vi' ? 'Tọa độ lỗi' : 'Invalid GPS')
-                                : (language === 'vi' ? 'Chưa xác định vị trí' : 'No GPS')}
-                        </span>
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${v.status === 'RENTING' ? 'bg-emerald-100 text-emerald-700' :
-                          v.status === 'AVAILABLE' ? 'bg-sky-100 text-sky-700' : 'bg-amber-100 text-amber-700'
-                          }`}>
-                          {v.status === 'RENTING' ? t('overview.kpiRenting') : v.status === 'AVAILABLE' ? t('overview.kpiAvailable') : t('overview.kpiMaintenance')}
-                        </span>
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                : 'bg-amber-50 text-amber-800 border border-amber-200'
+                            }`}>
+                            {v.gpsStatus === 'VALID'
+                              ? (language === 'vi' ? 'GPS hợp lệ' : 'Valid GPS')
+                              : v.gpsStatus === 'STALE'
+                                ? (language === 'vi' ? 'GPS cũ' : 'Stale GPS')
+                                : v.gpsStatus === 'INVALID'
+                                  ? (language === 'vi' ? 'Tọa độ lỗi' : 'Invalid GPS')
+                                  : (language === 'vi' ? 'Chưa xác định vị trí' : 'No GPS')}
+                          </span>
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${v.status === 'RENTING' ? 'bg-emerald-100 text-emerald-700' :
+                            v.status === 'AVAILABLE' ? 'bg-sky-100 text-sky-700' : 'bg-amber-100 text-amber-700'
+                            }`}>
+                            {v.status === 'RENTING' ? t('overview.kpiRenting') : v.status === 'AVAILABLE' ? t('overview.kpiAvailable') : t('overview.kpiMaintenance')}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="space-y-1 text-xs text-slate-500">
+                        <p className="font-medium text-slate-700">{language === 'en' && v.type === 'Xe giám sát AI' ? 'AI Monitored Vehicle' : v.type}</p>
+                        <p>{t('overview.driverLabel')} <span className="text-slate-800 font-semibold">{localizeOverviewDriver(v.driver, language)}</span></p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          📍 {hasCoords
+                            ? (addr || `${(v.lat as number).toFixed(5)}, ${(v.lng as number).toFixed(5)}`)
+                            : (language === 'vi' ? 'Chưa xác định vị trí GPS' : 'GPS position unavailable')}
+                        </p>
+                        <p className="text-[10px] text-slate-400">
+                          🕒 {formatGpsTimestampVN(v.lastSeenAt, language)}
+                        </p>
                       </div>
                     </div>
-                    <div className="space-y-1 text-xs text-slate-500">
-                      <p className="font-medium text-slate-700">{language === 'en' && v.type === 'Xe giám sát AI' ? 'AI Monitored Vehicle' : v.type}</p>
-                      <p>{t('overview.driverLabel')} <span className="text-slate-800 font-semibold">{localizeOverviewDriver(v.driver, language)}</span></p>
-                      <p className="text-[11px] text-slate-500 truncate">
-                        📍 {hasCoords
-                          ? (addr || `${(v.lat as number).toFixed(5)}, ${(v.lng as number).toFixed(5)}`)
-                          : (language === 'vi' ? 'Chưa xác định vị trí GPS' : 'GPS position unavailable')}
-                      </p>
-                      <p className="text-[10px] text-slate-400">
-                        🕒 {formatGpsTimestampVN(v.lastSeenAt, language)}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })
-            )}
+                  );
+                })
+              )}
 
-            {/* Empty State */}
-            {((activePanel === 'ALERTS' && alerts.length === 0) || (activePanel !== 'ALERTS' && panelData.length === 0)) && (
-              <div className="text-center py-12">
-                <CheckCircle2 className="w-12 h-12 text-slate-300 mx-auto mb-2.5" />
-                <p className="text-sm font-semibold text-slate-600">{t('overview.noMatchingData')}</p>
-                <p className="text-xs text-slate-400 mt-1">{t('overview.adjustFilterPrompt')}</p>
-              </div>
-            )}
-          </div>
+              {/* Empty State (chỉ cho danh sách xe, tránh trùng lặp với ALERTS ở trên) */}
+              {activePanel !== 'ALERTS' && panelData.length === 0 && (
+                <div className="text-center py-12">
+                  <CheckCircle2 className="w-12 h-12 text-slate-300 mx-auto mb-2.5" />
+                  <p className="text-sm font-semibold text-slate-600">{t('overview.noMatchingData')}</p>
+                  <p className="text-xs text-slate-400 mt-1">{t('overview.adjustFilterPrompt')}</p>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -1801,11 +1841,10 @@ export default function Overview() {
       {/* Toast thông báo Làm mới dữ liệu */}
       {refreshToast?.show && (
         <div
-          className={`fixed bottom-4 left-3 right-3 sm:left-auto sm:right-6 sm:bottom-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-xl border text-xs font-bold transition-all animate-in fade-in slide-in-from-bottom-4 duration-300 ${
-            refreshToast.type === 'success'
-              ? 'bg-emerald-600 text-white border-emerald-500 shadow-emerald-600/20'
-              : 'bg-rose-600 text-white border-rose-500 shadow-rose-600/20'
-          }`}
+          className={`fixed bottom-4 left-3 right-3 sm:left-auto sm:right-6 sm:bottom-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-xl border text-xs font-bold transition-all animate-in fade-in slide-in-from-bottom-4 duration-300 ${refreshToast.type === 'success'
+            ? 'bg-emerald-600 text-white border-emerald-500 shadow-emerald-600/20'
+            : 'bg-rose-600 text-white border-rose-500 shadow-rose-600/20'
+            }`}
         >
           {refreshToast.type === 'success' ? (
             <CheckCircle2 className="w-4 h-4 text-white" />
@@ -1819,45 +1858,45 @@ export default function Overview() {
   );
 }
 
-/**
- * Component Tái sử dụng: Thẻ Thống Kê KPI với Icon chuyển động tinh tế khi Hover
- */
-const StatCard = ({ title, value, icon: Icon, color, onClick, active, desc, badge }: StatCardProps) => {
-  const colorMap: Record<string, { border: string; bg: string; text: string; iconBg: string; activeRing: string }> = {
-    sky: { border: 'border-sky-500', bg: 'bg-sky-50/80', text: 'text-sky-700', iconBg: 'bg-sky-100 text-sky-600', activeRing: 'ring-sky-200' },
-    emerald: { border: 'border-emerald-500', bg: 'bg-emerald-50/80', text: 'text-emerald-700', iconBg: 'bg-emerald-100 text-emerald-600', activeRing: 'ring-emerald-200' },
-    indigo: { border: 'border-indigo-500', bg: 'bg-indigo-50/80', text: 'text-indigo-700', iconBg: 'bg-indigo-100 text-indigo-600', activeRing: 'ring-indigo-200' },
-    amber: { border: 'border-amber-500', bg: 'bg-amber-50/80', text: 'text-amber-700', iconBg: 'bg-amber-100 text-amber-600', activeRing: 'ring-amber-200' },
+          /**
+           * Component Tái sử dụng: Thẻ Thống Kê KPI với Icon chuyển động tinh tế khi Hover
+           */
+          const StatCard = ({title, value, icon: Icon, color, onClick, active, desc, badge }: StatCardProps) => {
+  const colorMap: Record<string, {border: string; bg: string; text: string; iconBg: string; activeRing: string }> = {
+            sky: {border: 'border-sky-500', bg: 'bg-sky-50/80', text: 'text-sky-700', iconBg: 'bg-sky-100 text-sky-600', activeRing: 'ring-sky-200' },
+          emerald: {border: 'border-emerald-500', bg: 'bg-emerald-50/80', text: 'text-emerald-700', iconBg: 'bg-emerald-100 text-emerald-600', activeRing: 'ring-emerald-200' },
+          indigo: {border: 'border-indigo-500', bg: 'bg-indigo-50/80', text: 'text-indigo-700', iconBg: 'bg-indigo-100 text-indigo-600', activeRing: 'ring-indigo-200' },
+          amber: {border: 'border-amber-500', bg: 'bg-amber-50/80', text: 'text-amber-700', iconBg: 'bg-amber-100 text-amber-600', activeRing: 'ring-amber-200' },
   };
 
-  const scheme = colorMap[color] || colorMap.sky;
+          const scheme = colorMap[color] || colorMap.sky;
 
-  return (
-    <div
-      onClick={onClick}
-      className={`group p-3.5 sm:p-5 rounded-2xl border cursor-pointer transition-all duration-300 flex flex-col justify-between select-none relative overflow-hidden ${active
-        ? `${scheme.border} ${scheme.bg} shadow-md ring-2 ${scheme.activeRing} scale-[1.01] sm:scale-[1.02]`
-        : 'border-slate-200/80 bg-white hover:border-slate-300 hover:shadow-xs hover:-translate-y-0.5'
-        }`}
-    >
-      <div className="flex justify-between items-start gap-2 mb-2">
-        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">{title}</span>
-        <div className={`p-1.5 sm:p-2 rounded-xl transition-all duration-300 group-hover:scale-110 shrink-0 ${scheme.iconBg}`}>
-          <Icon className="w-4 h-4 transition-transform duration-300" />
-        </div>
-      </div>
+          return (
+          <div
+            onClick={onClick}
+            className={`group p-3.5 sm:p-5 rounded-2xl border cursor-pointer transition-all duration-300 flex flex-col justify-between select-none relative overflow-hidden ${active
+              ? `${scheme.border} ${scheme.bg} shadow-md ring-2 ${scheme.activeRing} scale-[1.01] sm:scale-[1.02]`
+              : 'border-slate-200/80 bg-white hover:border-slate-300 hover:shadow-xs hover:-translate-y-0.5'
+              }`}
+          >
+            <div className="flex justify-between items-start gap-2 mb-2">
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">{title}</span>
+              <div className={`p-1.5 sm:p-2 rounded-xl transition-all duration-300 group-hover:scale-110 shrink-0 ${scheme.iconBg}`}>
+                <Icon className="w-4 h-4 transition-transform duration-300" />
+              </div>
+            </div>
 
-      <div>
-        <div className="flex items-baseline justify-between gap-1.5 flex-wrap">
-          <h3 className="text-2xl sm:text-4xl font-black text-slate-800 tracking-tight leading-none">{value}</h3>
-          {badge && (
-            <span className="text-[10px] font-semibold text-slate-500 bg-slate-50 px-1.5 sm:px-2 py-0.5 rounded border border-slate-100 whitespace-nowrap">
-              {badge}
-            </span>
-          )}
-        </div>
-        <p className="text-[11px] font-medium text-slate-400 mt-1.5 leading-snug line-clamp-2">{desc}</p>
-      </div>
-    </div>
-  );
+            <div>
+              <div className="flex items-baseline justify-between gap-1.5 flex-wrap">
+                <h3 className="text-2xl sm:text-4xl font-black text-slate-800 tracking-tight leading-none">{value}</h3>
+                {badge && (
+                  <span className="text-[10px] font-semibold text-slate-500 bg-slate-50 px-1.5 sm:px-2 py-0.5 rounded border border-slate-100 whitespace-nowrap">
+                    {badge}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] font-medium text-slate-400 mt-1.5 leading-snug line-clamp-2">{desc}</p>
+            </div>
+          </div>
+          );
 };

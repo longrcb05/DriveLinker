@@ -473,16 +473,30 @@ export class RentalContractService {
         data: {
           status: ContractStatus.COMPLETED,
           actualReturnTime: now,
+          ...(contract.recallStatus && contract.recallStatus !== 'NONE'
+            ? { recallStatus: 'COMPLETED' }
+            : {}),
+          hasPendingPriceRequest: false,
         },
       });
       if (claimed.count === 0) {
         throw new ConflictError('Hợp đồng vừa được trả xe hoặc thay đổi bởi người khác.');
       }
 
-      // Giải phóng trạng thái xe nhưng bảo toàn tài xế phụ trách của phương tiện từ Fleet Management
+      // Giải phóng trạng thái xe và xóa tên/SĐT người thuê cũ để xe sẵn sàng nhận hợp đồng mới
       await tx.vehicle.update({
         where: { id: vehicle.id },
-        data: { status: 'AVAILABLE' },
+        data: {
+          status: 'AVAILABLE',
+          driverName: null,
+          driverPhone: null,
+        },
+      });
+
+      // Tự động hủy các yêu cầu đổi giá đang treo nếu hợp đồng đã trả xe kết thúc
+      await tx.priceChangeRequest.updateMany({
+        where: { contractId: contract.id, status: 'PENDING' },
+        data: { status: 'REJECTED', reviewedAt: now },
       });
 
       await tx.monitoringSession.updateMany({

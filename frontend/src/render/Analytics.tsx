@@ -438,6 +438,22 @@ export default function Analytics() {
         const reportCode = `RP-${Date.now().toString().slice(-6)}`;
         const exportDateStr = new Date().toLocaleDateString('vi-VN');
         const periodStr = dateRangeDisplay;
+        const escapeExcelHtml = (raw: unknown): string => {
+            const text = String(raw ?? '');
+            const safeFormula = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+            return safeFormula
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        };
+        const safeTenantName = escapeExcelHtml(tenantName);
+        const safeTenantId = escapeExcelHtml(tenantId);
+        const safeUserName = escapeExcelHtml(userName);
+        const safeReportCode = escapeExcelHtml(reportCode);
+        const safePeriodStr = escapeExcelHtml(periodStr);
+        const safeExportDateStr = escapeExcelHtml(exportDateStr);
 
         // Mẫu biểu Form Excel chuẩn doanh nghiệp với đầy đủ màu sắc, border, KPI và chi tiết dữ liệu (Bảo toàn 100% format gốc)
         const excelContent = `
@@ -491,11 +507,11 @@ export default function Analytics() {
     <!-- HÀNG TIÊU ĐỀ HỆ THỐNG & MÃ BÁO CÁO -->
     <tr>
       <td colspan="5" class="brand">DRIVELINKER TELEMATICS PLATFORM</td>
-      <td colspan="3" class="code">MÃ BÁO CÁO: <strong>${reportCode}</strong></td>
+      <td colspan="3" class="code">MÃ BÁO CÁO: <strong>${safeReportCode}</strong></td>
     </tr>
     <tr>
-      <td colspan="5" style="font-size: 10pt; font-weight: bold; color: #475569;">ĐƠN VỊ: ${tenantName}</td>
-      <td colspan="3" class="code">NGÀY XUẤT: ${exportDateStr}</td>
+      <td colspan="5" style="font-size: 10pt; font-weight: bold; color: #475569;">ĐƠN VỊ: ${safeTenantName}</td>
+      <td colspan="3" class="code">NGÀY XUẤT: ${safeExportDateStr}</td>
     </tr>
     <tr><td colspan="8" style="height: 12px;"></td></tr>
 
@@ -514,19 +530,19 @@ export default function Analytics() {
     </tr>
     <tr>
       <td colspan="2" class="meta-th">Đơn vị vận hành:</td>
-      <td colspan="2" class="meta-td"><strong>${tenantName}</strong></td>
+      <td colspan="2" class="meta-td"><strong>${safeTenantName}</strong></td>
       <td colspan="2" class="meta-th">Thời gian thống kê:</td>
-      <td colspan="2" class="meta-td"><strong>${periodStr}</strong></td>
+      <td colspan="2" class="meta-td"><strong>${safePeriodStr}</strong></td>
     </tr>
     <tr>
       <td colspan="2" class="meta-th">Mã doanh nghiệp:</td>
-      <td colspan="2" class="meta-td font-mono">${tenantId}</td>
+      <td colspan="2" class="meta-td font-mono">${safeTenantId}</td>
       <td colspan="2" class="meta-th">Tổng số sự cố phát hiện:</td>
       <td colspan="2" class="meta-td" style="color: #be123c; font-weight: bold;">${stats.total} sự cố</td>
     </tr>
     <tr>
       <td colspan="2" class="meta-th">Người lập báo cáo:</td>
-      <td colspan="2" class="meta-td"><strong>${userName}</strong></td>
+      <td colspan="2" class="meta-td"><strong>${safeUserName}</strong></td>
       <td colspan="2" class="meta-th">Tỷ lệ triệt tiêu rủi ro:</td>
       <td colspan="2" class="meta-td" style="color: #059669; font-weight: bold;">${stats.resolveRate}%</td>
     </tr>
@@ -583,17 +599,17 @@ export default function Analytics() {
     <tr>
       <td class="td-center">${idx + 1}</td>
       <td class="td-center" style="font-family: Consolas, monospace; font-weight: bold; color: #334155;">${incidentCode}</td>
-      <td class="td-center" style="font-family: Consolas, monospace;">${evt.date} ${evt.time}</td>
-      <td class="td-center" style="font-family: Consolas, monospace; font-weight: bold; color: #0f172a;">${evt.vehicle}</td>
-      <td class="td-cell" style="font-weight: 500;">${evt.driver}</td>
-      <td class="td-cell" style="font-weight: 600;">${evt.type}</td>
+      <td class="td-center" style="font-family: Consolas, monospace;">${escapeExcelHtml(evt.date)} ${escapeExcelHtml(evt.time)}</td>
+      <td class="td-center" style="font-family: Consolas, monospace; font-weight: bold; color: #0f172a;">${escapeExcelHtml(evt.vehicle)}</td>
+      <td class="td-cell" style="font-weight: 500;">${escapeExcelHtml(evt.driver)}</td>
+      <td class="td-cell" style="font-weight: 600;">${escapeExcelHtml(evt.type)}</td>
       <td class="td-center ${evt.severity === 'HIGH' ? 'sev-high' : evt.severity === 'MEDIUM' ? 'sev-med' : 'sev-low'}">
         ${evt.severity === 'HIGH' ? 'Cao' : evt.severity === 'MEDIUM' ? 'Trung bình' : 'Thấp'}
       </td>
       <td class="td-center ${evt.status === 'RESOLVED' ? 'stt-res' : 'stt-unres'}">
         ${evt.status === 'RESOLVED'
           ? (resolutionNotes[`${evt.date}:${evt.id}`]
-              ? `Đã xử lý (${resolutionNotes[`${evt.date}:${evt.id}`].actionLabel})`
+              ? `Đã xử lý (${escapeExcelHtml(resolutionNotes[`${evt.date}:${evt.id}`].actionLabel)})`
               : 'Đã xử lý')
           : 'Chưa xử lý'}
       </td>
@@ -624,8 +640,8 @@ export default function Analytics() {
       <td colspan="4" style="height: 50px;"></td>
     </tr>
     <tr>
-      <td colspan="4" class="sig-name">${userName}</td>
-      <td colspan="4" class="sig-name">${tenantName}</td>
+      <td colspan="4" class="sig-name">${safeUserName}</td>
+      <td colspan="4" class="sig-name">${safeTenantName}</td>
     </tr>
     <tr>
       <td colspan="4" class="sig-sub">Điều phối viên an toàn</td>
@@ -1295,7 +1311,7 @@ export default function Analytics() {
                       <strong className="text-amber-400 font-mono">{chartPoints[hoveredSlot].actual} {t('analytics.casesCount')}</strong>
                     </p>
                     <p className="text-[10px] text-emerald-400 pt-0.5">
-                      {t('analytics.resolvedShift', { count: chartPoints[hoveredSlot].count })}
+                      {t('analytics.resolvedShift', { count: chartPoints[hoveredSlot].resolvedInSlot })}
                     </p>
                   </div>
                 ) : (
@@ -1601,7 +1617,7 @@ export default function Analytics() {
                     const localizedActionLabel =
                       language === 'vi'
                         ? action.label
-                        : action.id === 'CONTACT_COMPANION'
+                        : action.id === 'CALL_COMPANION'
                           ? 'Contact co-driver / companion listed on contract to alert the driver'
                           : 'Other intervention measure';
                     return (

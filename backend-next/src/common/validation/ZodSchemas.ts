@@ -57,9 +57,9 @@ export const priceRequestPayloadSchema = z.object({
 });
 
 export const alertPayloadSchema = z.object({
-  eventId: z.string().trim().min(1, 'Thiếu eventId').max(80, 'eventId tối đa 80 ký tự'),
-  alertType: z.string().trim().min(1, 'Thiếu alertType').max(60, 'alertType tối đa 60 ký tự'),
-  severityLevel: z.string().trim().min(1, 'Thiếu severityLevel').max(30, 'severityLevel tối đa 30 ký tự'),
+  eventId: z.string().trim().min(1, 'Thiếu eventId').max(50, 'eventId tối đa 50 ký tự'),
+  alertType: z.string().trim().min(1, 'Thiếu alertType').max(50, 'alertType tối đa 50 ký tự'),
+  severityLevel: z.string().trim().min(1, 'Thiếu severityLevel').max(20, 'severityLevel tối đa 20 ký tự'),
   drowsinessScore: z.number().finite().min(0).max(100).optional().nullable(),
   latitude: z.number().finite().min(-90).max(90).optional().nullable(),
   longitude: z.number().finite().min(-180).max(180).optional().nullable(),

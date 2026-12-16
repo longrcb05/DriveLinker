@@ -358,7 +358,10 @@ export class VehicleService {
     const updated = await prisma.vehicle.update({
       where: { id: vehicleId },
       include: this.DEVICE_INCLUDE,
-      data: { status: passed ? 'AVAILABLE' : 'MAINTENANCE' },
+      data: {
+        status: passed ? 'AVAILABLE' : 'MAINTENANCE',
+        ...(passed ? { driverName: null, driverPhone: null } : {}),
+      },
     });
 
     return new VehicleResponse(updated);

@@ -66,12 +66,19 @@ export async function GET(request: NextRequest) {
 
 /**
  * PUT /api/tenant/settings
- * Cập nhật cấu hình dịch vụ lõi (Core Admin impersonation).
+ * Cập nhật cấu hình dịch vụ lõi (CHỈ cho phép Core Admin đang ở phiên xem hộ / impersonation).
  */
 export async function PUT(request: NextRequest) {
   try {
     const user = await RoleGuard.requireAuth(request);
-    RoleGuard.requireTenantAdmin(user);
+    const isCoreImpersonation =
+      user.role === 'SUPER_ADMIN_VIEW' && Boolean(user.isImpersonating) && user.organizationId > 0;
+    if (!isCoreImpersonation) {
+      return ApiResponse.error(
+        'Chỉ Quản trị viên hệ thống lõi (Core Admin) đang hỗ trợ doanh nghiệp mới có quyền bật/tắt dịch vụ lõi.',
+        403
+      );
+    }
 
     const body = await request.json();
     const nextServices = {

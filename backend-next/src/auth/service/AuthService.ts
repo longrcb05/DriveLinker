@@ -408,13 +408,20 @@ export class AuthService {
       },
     });
 
+    const sourceEmailNorm = (user.email || '').trim().toLowerCase();
     const accessibleTenants = accessibleUserRows
       .filter((u) => {
+        if (u.organizationId === org.id) return true;
         const codeUpper = String(u.organization.companyCode || '').toUpperCase();
         if (demoAccessRule && DEMO_TENANT_META[codeUpper]) {
           return demoAccessRule.codes.includes(codeUpper);
         }
-        return true;
+        const targetEmailNorm = (u.email || '').trim().toLowerCase();
+        return Boolean(
+          sourceEmailNorm &&
+          targetEmailNorm === sourceEmailNorm &&
+          u.passwordHash === user.passwordHash
+        );
       })
       .map((u) => ({
         id: u.organization.companyCode === 'CTA2026' ? 'COMPANY_A' : u.organization.companyCode === 'CTB2026' ? 'COMPANY_B' : u.organization.companyCode === 'CTC2026' ? 'COMPANY_C' : String(u.organization.id),
@@ -488,13 +495,20 @@ export class AuthService {
         : user.username.toLowerCase();
     const demoAccessRule = DEMO_USER_ACCESS[meCanonicalUsername];
 
+    const meEmailNorm = (user.email || '').trim().toLowerCase();
     const accessibleTenants = accessibleUserRows
       .filter((u) => {
+        if (u.organizationId === user.organizationId) return true;
         const codeUpper = String(u.organization.companyCode || '').toUpperCase();
         if (demoAccessRule && DEMO_TENANT_META[codeUpper]) {
           return demoAccessRule.codes.includes(codeUpper);
         }
-        return true;
+        const targetEmailNorm = (u.email || '').trim().toLowerCase();
+        return Boolean(
+          meEmailNorm &&
+          targetEmailNorm === meEmailNorm &&
+          u.passwordHash === user.passwordHash
+        );
       })
       .map((u) => ({
         id: u.organization.companyCode === 'CTA2026' ? 'COMPANY_A' : u.organization.companyCode === 'CTB2026' ? 'COMPANY_B' : u.organization.companyCode === 'CTC2026' ? 'COMPANY_C' : String(u.organization.id),
@@ -533,8 +547,21 @@ export class AuthService {
     },
     target: { companyCode?: string; organizationId?: number }
   ): Promise<AuthResponse> {
-    if (currentUser.role === 'SUPER_ADMIN_VIEW' || currentUser.isImpersonating) {
-      throw new Error('Phiên xem hộ (SUPER_ADMIN_VIEW) không thể chuyển công ty trực tiếp. Vui lòng quay về cổng Quản trị.');
+    if (
+      currentUser.role === 'SUPER_ADMIN_VIEW' ||
+      currentUser.isImpersonating ||
+      !currentUser.organizationId ||
+      currentUser.organizationId <= 0
+    ) {
+      throw new Error('Phiên hiện tại không hỗ trợ chuyển công ty trực tiếp. Vui lòng quay về cổng đăng nhập phù hợp.');
+    }
+
+    const sourceUser = await prisma.user.findUnique({
+      where: { id: currentUser.userId },
+      select: { id: true, organizationId: true, username: true, email: true, passwordHash: true, status: true },
+    });
+    if (!sourceUser || sourceUser.status !== 'ACTIVE' || sourceUser.organizationId !== currentUser.organizationId) {
+      throw new Error('Phiên người dùng hiện tại không hợp lệ hoặc đã bị khóa.');
     }
 
     const rawCode = String(target?.companyCode || '').trim().toUpperCase();
@@ -609,6 +636,23 @@ export class AuthService {
       throw new Error(`Tài khoản "${currentUser.username}" không có quyền truy cập vào doanh nghiệp "${targetOrg.name}".`);
     }
 
+    // Chặn chiếm quyền chéo giữa các tổ chức độc lập trùng username (vd: 'admin', 'staff')
+    if (targetUser.organizationId !== sourceUser.organizationId) {
+      const isExplicitDemoLinked = Boolean(
+        demoAccessRule && DEMO_TENANT_META[targetCodeUpper] && demoAccessRule.codes.includes(targetCodeUpper)
+      );
+      const srcEmail = (sourceUser.email || '').trim().toLowerCase();
+      const tgtEmail = (targetUser.email || '').trim().toLowerCase();
+      const isVerifiedSameIdentity = Boolean(
+        srcEmail && tgtEmail === srcEmail && targetUser.passwordHash === sourceUser.passwordHash
+      );
+      if (!isExplicitDemoLinked && !isVerifiedSameIdentity) {
+        throw new Error(
+          `Tài khoản "${currentUser.username}" chưa được liên kết xác thực với doanh nghiệp "${targetOrg.name}".`
+        );
+      }
+    }
+
     const jwtToken = await JwtService.generateToken({
       userId: targetUser.id,
       username: targetUser.username,
@@ -634,13 +678,20 @@ export class AuthService {
       },
     });
 
+    const tgtEmailNorm = (targetUser.email || '').trim().toLowerCase();
     const accessibleTenants = accessibleUserRows
       .filter((u) => {
+        if (u.organizationId === targetOrg.id) return true;
         const codeUpper = String(u.organization.companyCode || '').toUpperCase();
         if (demoAccessRule && DEMO_TENANT_META[codeUpper]) {
           return demoAccessRule.codes.includes(codeUpper);
         }
-        return true;
+        const uEmailNorm = (u.email || '').trim().toLowerCase();
+        return Boolean(
+          tgtEmailNorm &&
+          uEmailNorm === tgtEmailNorm &&
+          u.passwordHash === targetUser.passwordHash
+        );
       })
       .map((u) => ({
         id:

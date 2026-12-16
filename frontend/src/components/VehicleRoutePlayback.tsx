@@ -204,11 +204,17 @@ function createEndpointIcon(kind: 'START' | 'END', label: string) {
 }
 
 function createMovingVehicleIcon(plate: string, speed: number) {
+  const safePlate = String(plate ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
   return L.divIcon({
     className: 'dl-route-vehicle-icon',
     html: `<div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);pointer-events:auto;">
       <div style="background:#0284C7;color:#fff;font-family:ui-monospace,monospace;font-weight:800;font-size:11px;padding:3px 8px;border-radius:8px;border:2px solid #fff;box-shadow:0 4px 12px rgba(2,132,199,0.45);white-space:nowrap;">
-        ${plate} · ${Math.round(speed)} km/h
+        ${safePlate} · ${Math.round(speed)} km/h
       </div>
       <div style="width:14px;height:14px;margin-top:3px;border-radius:9999px;background:#0EA5E9;border:3px solid #fff;box-shadow:0 0 0 5px rgba(14,165,233,0.3);"></div>
     </div>`,
