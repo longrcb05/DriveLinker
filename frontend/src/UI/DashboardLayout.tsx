@@ -563,7 +563,7 @@ export default function DashboardLayout() {
                 {isCompanyDropdownOpen && (
                   <>
                     <div
-                      className="fixed inset-0 z-40 sm:hidden"
+                      className="fixed inset-0 z-40"
                       onClick={() => setIsCompanyDropdownOpen(false)}
                     />
                     <div className="fixed left-3 right-3 top-[60px] sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-64 rounded-xl bg-white p-1.5 shadow-xl border border-slate-200 z-50 animate-in fade-in zoom-in-95 duration-150">

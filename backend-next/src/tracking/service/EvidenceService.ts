@@ -962,9 +962,19 @@ export class EvidenceService {
         }
       }
 
+      // Chặn rò rỉ dữ liệu chéo doanh nghiệp: bắt buộc có organizationId dương hợp lệ
+      if (!options?.organizationId || options.organizationId <= 0) {
+        return {
+          recent: null,
+          items: [],
+          counts: { total: 0, yellow: 0, orange: 0, red: 0, unknown: 0 },
+          aiOnline: false,
+        };
+      }
+
       const rows = await prisma.aiEvidenceImage.findMany({
         where: {
-          ...(options?.organizationId ? { organizationId: options.organizationId } : {}),
+          organizationId: options.organizationId,
           ...(targetVehicleIdsFilter && targetVehicleIdsFilter.length === 1
             ? { vehicleId: targetVehicleIdsFilter[0] }
             : targetVehicleIdsFilter && targetVehicleIdsFilter.length > 1

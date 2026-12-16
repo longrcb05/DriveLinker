@@ -971,9 +971,8 @@ export default function LiveTracking() {
       try {
         if (!hasRealTenantToken()) return;
 
-        const [posRes, , alertRes] = await Promise.allSettled([
+        const [posRes, alertRes] = await Promise.allSettled([
           trackingService.getPositions(),
-          trackingService.getKpi(),
           alertService.getAlerts('OPEN')
         ]);
 
@@ -1885,7 +1884,10 @@ export default function LiveTracking() {
     };
 
     syncAiData();
-    const interval = setInterval(syncAiData, 500);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void syncAiData();
+    }, 1500);
     const handleSyncRefresh = () => {
       void syncAiData();
     };
@@ -3051,14 +3053,25 @@ export default function LiveTracking() {
                     </button>
 
                     <div className="flex gap-2">
-                      <a
-                        href={`tel:${activeVehicle.driverPhone}`}
-                        className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
-                      >
-                        <Phone className="w-3.5 h-3.5" />
-                        <span>{t('tracking.callDriver')} · {activeVehicle.driverPhone}</span>
-                      </a>
-                      {currentEvidence && (
+                      {activeVehicle.driverPhone && /\d{6,}/.test(activeVehicle.driverPhone) ? (
+                        <a
+                          href={`tel:${activeVehicle.driverPhone.replace(/[^\d+]/g, '')}`}
+                          className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                          <span>{t('tracking.callDriver')} · {activeVehicle.driverPhone}</span>
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled
+                          className="flex-1 py-2 px-3 bg-slate-100 text-slate-400 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-not-allowed"
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                          <span>{t('tracking.callDriver')} · ---</span>
+                        </button>
+                      )}
+                      {currentEvidence?.image && (
                         <a
                           href={resolveImageUrl(currentEvidence.image)}
                           download={`BangChung_${activeVehicle.plate}_${currentEvidence.time}.jpg`}

@@ -461,7 +461,7 @@ export default function ContractManagement() {
       console.warn('Backend contract sync fallback:', err);
     }
 
-    setContracts(allContracts.filter((c) => c.tenantId === tenantId).reverse());
+    setContracts(allContracts.filter((c) => c.tenantId === tenantId));
 
     const legacyDrafts: ContractDraftRecord[] = JSON.parse(localStorage.getItem(`sys_contract_drafts_${tenantId}`) || '[]');
     const standardDrafts: ContractDraftRecord[] = JSON.parse(localStorage.getItem('sys_contract_drafts') || '[]');
@@ -506,8 +506,7 @@ export default function ContractManagement() {
           driverName: matchedFleet ? matchedFleet.driver : null,
           driverPhone: matchedFleet ? matchedFleet.phone : null,
         };
-      })
-      .reverse();
+      });
 
     setDrafts(enrichedDrafts);
   }, [tenantId]);
@@ -1433,7 +1432,7 @@ export default function ContractManagement() {
                                     {t('contracts.viewPdf')}
                                   </button>
 
-                                  {!isLiquidatedOrClosed && (
+                                  {isManager && !isLiquidatedOrClosed && (
                                     <button
                                       onClick={() =>
                                         navigate('/create-contract', {

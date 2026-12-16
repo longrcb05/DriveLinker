@@ -417,35 +417,37 @@ export default function AdminLogin() {
             </button>
           </form>
 
-            <div className="mt-4 p-3 bg-slate-50 border border-slate-200/90 rounded-xl text-left text-xs text-slate-600 space-y-1.5">
-              <div className="font-bold text-slate-700 flex items-center justify-between">
-                <span>{language === 'vi' ? 'Tài khoản Quản trị mẫu:' : 'Demo Admin Accounts:'}</span>
-                <span className="text-[10px] text-slate-400 font-normal">Pass: 123456 / 123</span>
+            {import.meta.env.DEV && (
+              <div className="mt-4 p-3 bg-slate-50 border border-slate-200/90 rounded-xl text-left text-xs text-slate-600 space-y-1.5">
+                <div className="font-bold text-slate-700 flex items-center justify-between">
+                  <span>{language === 'vi' ? 'Tài khoản Quản trị mẫu (Dev):' : 'Demo Admin Accounts (Dev):'}</span>
+                  <span className="text-[10px] text-slate-400 font-normal">Local Dev Only</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => { setUsername('adminan'); setPassword('123456'); }}
+                    className="px-2 py-1 bg-white hover:bg-sky-50 hover:text-sky-700 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700 transition cursor-pointer"
+                  >
+                    adminan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setUsername('adminlong'); setPassword('123456'); }}
+                    className="px-2 py-1 bg-white hover:bg-sky-50 hover:text-sky-700 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700 transition cursor-pointer"
+                  >
+                    adminlong
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setUsername('superadmin'); setPassword('Password@123'); }}
+                    className="px-2 py-1 bg-white hover:bg-sky-50 hover:text-sky-700 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700 transition cursor-pointer"
+                  >
+                    superadmin
+                  </button>
+                </div>
               </div>
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => { setUsername('adminan'); setPassword('123456'); }}
-                  className="px-2 py-1 bg-white hover:bg-sky-50 hover:text-sky-700 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700 transition cursor-pointer"
-                >
-                  adminan
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setUsername('adminlong'); setPassword('123456'); }}
-                  className="px-2 py-1 bg-white hover:bg-sky-50 hover:text-sky-700 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700 transition cursor-pointer"
-                >
-                  adminlong
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setUsername('superadmin'); setPassword('Password@123'); }}
-                  className="px-2 py-1 bg-white hover:bg-sky-50 hover:text-sky-700 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700 transition cursor-pointer"
-                >
-                  superadmin
-                </button>
-              </div>
-            </div>
+            )}
 
             <div className="mt-4 pt-3 border-t border-slate-200/80 text-center">
             <Link

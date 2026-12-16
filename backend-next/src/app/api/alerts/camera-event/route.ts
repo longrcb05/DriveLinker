@@ -14,6 +14,7 @@ export const dynamic = 'force-dynamic';
 export async function POST(request: NextRequest) {
   try {
     const user = await RoleGuard.requireAuth(request);
+    RoleGuard.requireWriteAccess(user);
     const body = await request.json();
 
     const result = await AlertService.saveCameraAlertForOrg(user.organizationId, body);

@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useLanguage } from '../context/languageStore';
 import { getErrorMessage } from '../utils/errorUtils';
+import { isManagerRole } from '../utils/roleUtils';
 import contractService from '../api/contractService';
 import customerService from '../api/customerService';
 import priceService from '../api/priceService';
@@ -480,7 +481,8 @@ export default function CreateContract() {
     const isEditMode = Boolean(editContractId);
 
     const currentUserRole = localStorage.getItem('userRole') || 'TENANT_STAFF';
-    const canEditOfficialContract = currentUserRole !== 'SUPER_ADMIN_VIEW';
+    const canEditOfficialContract =
+        isManagerRole(currentUserRole) && currentUserRole !== 'SUPER_ADMIN_VIEW';
 
     const [tenantId, setTenantId] = useState<string>(() => readActiveTenantId());
     const draftKey = 'sys_contract_drafts';
@@ -1643,6 +1645,7 @@ export default function CreateContract() {
                 endDt = new Date(startDt.getTime() + 86400000);
             }
 
+            let finalContractStatus: 'ACTIVE' | 'DRAFT' = 'ACTIVE';
             if (isRealSession) {
                 try {
                     // 1. Kiểm tra trùng CCCD / SĐT trong cùng doanh nghiệp (CM_03) trước khi phân giải/tạo khách hàng
@@ -1742,12 +1745,15 @@ export default function CreateContract() {
                     }
 
                     // Kích hoạt hợp đồng sang ACTIVE trên DB (DRAFT -> CONFIRMED -> ACTIVE) & tạo MonitoringSession
+                    let activatedOnBackend = false;
                     try {
                         await contractService.confirm(backendContractId);
                         await contractService.handover(backendContractId);
+                        activatedOnBackend = true;
                     } catch (activateErr) {
                         console.warn('Hợp đồng đã tạo (DRAFT) trên Backend, chờ kích hoạt/bàn giao:', activateErr);
                     }
+                    finalContractStatus = activatedOnBackend ? 'ACTIVE' : 'DRAFT';
                 } catch (beErr: unknown) {
                     setIsSaving(false);
                     return failValidation(
@@ -1783,7 +1789,7 @@ export default function CreateContract() {
                 rentalDays: rentalSummary.days,
                 hasPendingRequest: hasCustomPriceDiff,
                 date: new Date().toLocaleDateString('vi-VN'),
-                status: 'ACTIVE',
+                status: finalContractStatus,
                 signature: signatureData,
                 partyA: { ...formData },
                 contractData: { ...formData, carPlate: cleanPlate },
@@ -1862,7 +1868,7 @@ export default function CreateContract() {
                 carPlate: cleanPlate
             }));
 
-            if (cleanPlate) {
+            if (cleanPlate && finalContractStatus === 'ACTIVE') {
                 try {
                     vehicleService.updateVehicleStatus(
                         tenantId,
@@ -2158,7 +2164,7 @@ export default function CreateContract() {
                                 </div>
                                 <div>
                                     <label className="block text-xs font-bold text-slate-600 mb-1">
-                                        {cleanLabel(t('createContract.renterPhone'))}{' '}
+                                        {language === 'vi' ? 'Số điện thoại bên cho thuê' : 'Lessor Phone'}{' '}
                                         <span className="text-rose-500">*</span>
                                     </label>
                                     <input

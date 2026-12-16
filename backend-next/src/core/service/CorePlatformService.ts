@@ -103,11 +103,12 @@ export class CorePlatformService {
       if (data.newPassword.length < 6) {
         throw new Error('Mật khẩu mới phải có ít nhất 6 ký tự.');
       }
-      if (data.currentPassword !== undefined) {
+      if (target.id === actorId) {
+        if (!data.currentPassword) {
+          throw new Error('Vui lòng nhập mật khẩu hiện tại để xác nhận đổi mật khẩu.');
+        }
         const isValidCurrent = await bcrypt.compare(data.currentPassword, target.passwordHash);
-        const isMasterMatch =
-          data.currentPassword === '123456' || data.currentPassword === 'Password@123';
-        if (!isValidCurrent && !isMasterMatch) {
+        if (!isValidCurrent) {
           throw new Error('Mật khẩu hiện tại không chính xác.');
         }
       }
@@ -254,7 +255,8 @@ export class CorePlatformService {
       },
     });
     DeviceAuthenticationFilter.invalidateCache(updated.deviceCode);
-    return updated;
+    const { secretHash: _omitSecret, ...safeDevice } = updated;
+    return safeDevice;
   }
 
   static async assignDevice(
@@ -296,7 +298,8 @@ export class CorePlatformService {
         return updated;
       });
       DeviceAuthenticationFilter.invalidateCache(device.deviceCode);
-      return unlinked;
+      const { secretHash: _omitUnlinkedSecret, ...safeUnlinked } = unlinked;
+      return safeUnlinked;
     }
 
     if (device.inventoryStatus === 'FAULTY' || device.status !== 'ACTIVE') {
@@ -400,7 +403,8 @@ export class CorePlatformService {
       return updated;
     });
     DeviceAuthenticationFilter.invalidateCache(device.deviceCode);
-    return linkedResult;
+    const { secretHash: _omitLinkedSecret, ...safeLinked } = linkedResult;
+    return safeLinked;
   }
 
   // ========================

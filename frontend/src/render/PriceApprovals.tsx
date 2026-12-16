@@ -320,7 +320,7 @@ export default function PriceApprovals() {
 
             setProcessingReq({
                 ...req,
-                currentPrice: contract?.price ?? 0
+                currentPrice: contract?.price ?? req.oldPrice ?? 0
             });
             setNewPrice(initialPrice);
             setManagerNote('');
@@ -517,7 +517,11 @@ export default function PriceApprovals() {
                             : 'bg-rose-50 border-rose-200 text-rose-800'
                     }`}
                 >
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    {toast.type === 'success' ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    )}
                     <span>{toast.message}</span>
                     <button
                         onClick={() => setToast(null)}
@@ -599,7 +603,7 @@ export default function PriceApprovals() {
                                     const contract = contractMap.get(req.contractId);
                                     const displayOldPrice =
                                         req.status === 'PENDING'
-                                            ? contract?.price ?? 0
+                                            ? contract?.price ?? req.oldPrice ?? 0
                                             : req.oldPrice ?? contract?.price ?? 0;
                                     const displayTargetPrice =
                                         req.status === 'APPROVED' && req.approvedPrice !== undefined

@@ -975,12 +975,18 @@ export default function FleetManagement() {
                     {/* Cột 4: Telematics IoT */}
                     <td className="p-4">
                       <div className="space-y-1">
-                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                          <span>{t('fleet.gpsOnline')}</span>
+                        <div className={`flex items-center gap-1.5 text-[11px] font-semibold ${v.gpsOnline ? 'text-emerald-600' : 'text-slate-400'}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${v.gpsOnline ? 'bg-emerald-500' : 'bg-slate-300'}`} />
+                          <span>
+                            {v.gpsOnline
+                              ? t('fleet.gpsOnline')
+                              : (language === 'vi' ? 'GPS Ngoại tuyến' : 'GPS Offline')}
+                          </span>
                         </div>
                         <div className="text-[10px] text-slate-400">
-                          {t('fleet.gpsCoords')} {v.lat?.toFixed(3)}, {v.lng?.toFixed(3)}
+                          {typeof v.lat === 'number' && typeof v.lng === 'number' && Number.isFinite(v.lat) && Number.isFinite(v.lng)
+                            ? `${t('fleet.gpsCoords')} ${v.lat.toFixed(4)}, ${v.lng.toFixed(4)}`
+                            : (language === 'vi' ? 'Chưa có tọa độ GPS' : 'No GPS coordinates')}
                         </div>
                         {(v.gpsSerial || v.cameraSerial) && (
                           <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-500 pt-0.5">
@@ -1704,7 +1710,14 @@ export default function FleetManagement() {
                 </div>
                 <div className="p-3 bg-white border border-slate-200/80 rounded-xl">
                   <span className="text-[10px] text-slate-400 block font-bold uppercase">{t('fleet.modalGps')}</span>
-                  <span className="font-mono text-slate-800 font-bold">{viewingVehicle.lat?.toFixed(3)}, {viewingVehicle.lng?.toFixed(3)}</span>
+                  <span className="font-mono text-slate-800 font-bold">
+                    {typeof viewingVehicle.lat === 'number' &&
+                    typeof viewingVehicle.lng === 'number' &&
+                    Number.isFinite(viewingVehicle.lat) &&
+                    Number.isFinite(viewingVehicle.lng)
+                      ? `${viewingVehicle.lat.toFixed(4)}, ${viewingVehicle.lng.toFixed(4)}`
+                      : '---'}
+                  </span>
                 </div>
               </div>
 

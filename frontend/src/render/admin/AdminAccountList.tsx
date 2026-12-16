@@ -160,6 +160,10 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
 // Kiểm tra thông tin và thêm tài khoản admin mới.
   const addAccount = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (sessionStorage.getItem('sys_core_role') !== 'SUPER_ADMIN') {
+      setError('Chỉ Super Admin mới có quyền thêm tài khoản Quản trị lõi.');
+      return;
+    }
     const username = form.username.trim().toLowerCase();
     if (!form.fullName.trim() || !username || !form.email.trim() || !form.phone.trim()) {
       setError('Vui lòng nhập đầy đủ thông tin tài khoản.');
@@ -349,7 +353,9 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
               <span>{language === 'vi' ? 'VI' : 'EN'}</span>
             </button>
           )}
-          <button type="button" onClick={() => { setShowAdd(!showAdd); setPasswordTarget(null); setError(''); setNotice(''); }} className="min-h-11 rounded-lg bg-rose-600 px-4 text-sm font-semibold text-white hover:bg-rose-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 cursor-pointer">{showAdd ? 'Đóng biểu mẫu' : 'Thêm tài khoản'}</button>
+          {sessionStorage.getItem('sys_core_role') === 'SUPER_ADMIN' && (
+            <button type="button" onClick={() => { setShowAdd(!showAdd); setPasswordTarget(null); setError(''); setNotice(''); }} className="min-h-11 rounded-lg bg-rose-600 px-4 text-sm font-semibold text-white hover:bg-rose-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 cursor-pointer">{showAdd ? 'Đóng biểu mẫu' : 'Thêm tài khoản'}</button>
+          )}
         </div>
       </div>
       {error && <p role="alert" className="mt-5 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
@@ -362,7 +368,7 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
           <label className="text-sm font-semibold">Email<input required type="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} className={`${controlClass} mt-1`} /></label>
           <label className="text-sm font-semibold">Số điện thoại<input required type="tel" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} className={`${controlClass} mt-1`} /></label>
           <label className="text-sm font-semibold">Vai trò<select value={form.role} onChange={e => setForm({ ...form, role: e.target.value as AdminRole })} className={`${controlClass} mt-1`}><option value="SUPER_ADMIN">Super Admin</option><option value="SUPPORT_ADMIN">Support Admin</option><option value="BILLING_ADMIN">Billing Admin</option></select></label>
-          <label className="text-sm font-semibold">Mật khẩu · Tối thiểu 6 ký tự<input required type="password" minLength={6} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} className={`${controlClass} mt-1`} autoComplete="new-password" /></label>
+          <label className="text-sm font-semibold">Mật khẩu · Tối thiểu 8 ký tự<input required type="password" minLength={8} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} className={`${controlClass} mt-1`} autoComplete="new-password" /></label>
         </div><div className="mt-5 flex gap-3"><button type="submit" className="min-h-11 rounded-lg bg-rose-600 px-4 text-sm font-semibold text-white hover:bg-rose-700">Lưu tài khoản</button><button type="button" onClick={() => { setShowAdd(false); setError(''); }} className="min-h-11 rounded-lg border border-slate-300 px-4 text-sm font-semibold">Hủy</button></div>
       </form>}
       {passwordTarget && <form onSubmit={changePassword} className="mt-6 rounded-xl border border-slate-200 bg-white p-5 sm:p-6">

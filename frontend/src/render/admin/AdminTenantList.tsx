@@ -1239,7 +1239,7 @@ export default function AdminTenantList() {
             phone: cleanPhone,
             email: formValues.email.trim(),
             address: cleanAddress || tr('admin.unassigned'),
-            status: 'ACTIVE' as TenantStatus,
+            status: t.status,
             paidAmount: rawPaidNum,
             remainingAmount,
             remainingDueDate: resolvedRemainingDue,

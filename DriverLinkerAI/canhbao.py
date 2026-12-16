@@ -27,19 +27,23 @@ def _anchor_path(file_path: str) -> str:
 class WarningLogger:
     """Quản lý việc ghi nhật ký bất đồng bộ và đọc dữ liệu từ file cảnh báo."""
 
-    def __init__(self, log_file="canh_bao_log.json", text_log_file="canh_bao_log.txt"):
+    def __init__(self, log_file="canh_bao_log.json", text_log_file="canh_bao_log.txt", disable_disk_io=False):
         self.log_file = _anchor_path(log_file)
         self.text_log_file = _anchor_path(text_log_file)
+        self.disable_disk_io = bool(disable_disk_io)
         self.last_yellow_reset_time = 0.0
         self._lock = threading.Lock()
-        self._history_cache = None
-        self._write_queue: "queue.Queue[tuple]" = queue.Queue(maxsize=256)
-        self._writer_thread = threading.Thread(
-            target=self._io_worker,
-            daemon=True,
-            name="WarningLogger-IO",
-        )
-        self._writer_thread.start()
+        self._history_cache = [] if self.disable_disk_io else None
+        self._stopped = False
+        self._write_queue: "queue.Queue[tuple | None]" = queue.Queue(maxsize=256)
+        self._writer_thread = None
+        if not self.disable_disk_io:
+            self._writer_thread = threading.Thread(
+                target=self._io_worker,
+                daemon=True,
+                name="WarningLogger-IO",
+            )
+            self._writer_thread.start()
 
     def _load_history_locked(self):
         if self._history_cache is not None:
@@ -56,6 +60,8 @@ class WarningLogger:
         return self._history_cache
 
     def _enqueue_write(self, task: tuple) -> None:
+        if self.disable_disk_io or self._stopped:
+            return
         try:
             self._write_queue.put_nowait(task)
         except queue.Full:
@@ -79,6 +85,9 @@ class WarningLogger:
     def _io_worker(self) -> None:
         while True:
             task = self._write_queue.get()
+            if task is None:
+                self._write_queue.task_done()
+                break
             try:
                 kind = task[0]
                 if kind == "json":
@@ -98,6 +107,22 @@ class WarningLogger:
                 print(f"[Cảnh Báo] Lỗi ghi nhật ký bất đồng bộ: {e}")
             finally:
                 self._write_queue.task_done()
+
+    def stop(self) -> None:
+        """Dừng thread ghi nhật ký an toàn để tránh rò rỉ luồng khi hủy session."""
+        if self._stopped:
+            return
+        self._stopped = True
+        if self._writer_thread is not None and self._writer_thread.is_alive():
+            try:
+                self._write_queue.put_nowait(None)
+            except queue.Full:
+                try:
+                    self._write_queue.get_nowait()
+                    self._write_queue.task_done()
+                    self._write_queue.put_nowait(None)
+                except queue.Empty:
+                    pass
 
     def flush(self, timeout: float = 2.0) -> None:
         """Chờ hoàn tất ghi nhật ký đang chờ trong hàng đợi (hữu ích cho test / shutdown)."""

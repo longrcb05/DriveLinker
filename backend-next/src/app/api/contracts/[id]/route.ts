@@ -32,7 +32,7 @@ export async function GET(
 
 /**
  * PUT /api/contracts/[id]
- * Cập nhật hợp đồng thuê xe (ADMIN/MANAGER/STAFF có quyền ghi).
+ * Cập nhật hợp đồng thuê xe (chỉ ADMIN/MANAGER thuộc doanh nghiệp mới có quyền chỉnh sửa hợp đồng chính thức).
  */
 export async function PUT(
   request: NextRequest,
@@ -44,7 +44,7 @@ export async function PUT(
 
   try {
     const user = await RoleGuard.requireAuth(request);
-    RoleGuard.requireWriteAccess(user);
+    RoleGuard.requireTenantAdmin(user);
 
     const body = await request.json();
     const updated = await RentalContractService.updateContract(contractId, user.organizationId, body);

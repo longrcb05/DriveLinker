@@ -693,7 +693,7 @@ export default function DriverCamera() {
   };
 
   /**
-   * Phát tiếng bíp còi áp điện (piezo buzzer) đặc trưng của thiết bị định vị hành trình TCTGPS (QCVN 31):
+   * Phát tiếng bíp còi áp điện (piezo buzzer)
    * - Sóng vuông qua bộ lọc bandpass ~2.95kHz tạo âm "Bíp" phần cứng sắc gọn, hoạt động 100% offline.
    * - OFFLINE (Mất mạng tạm thời): 3 tiếng bíp ngắn cảnh báo mất tín hiệu (Bíp · Bíp · Bíp).
    * - ONLINE (Có mạng trở lại): 2 tiếng bíp lên tông xác nhận có tín hiệu (Bíp · Bíiip).
@@ -1607,6 +1607,7 @@ export default function DriverCamera() {
   const startLocalOfflineAiLoop = async () => {
     if (!isRunningRef.current || manualStopRef.current || localAiActiveRef.current) return;
     localAiActiveRef.current = true;
+    localAiEngineRef.current.resetTransientTimers();
     setIsLocalAiActive(true);
     setIsConnecting(false);
     startGeolocation();
