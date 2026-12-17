@@ -37,9 +37,11 @@ const nowEpochMs = (): number => Date.now();
 
 const LAST_KNOWN_GPS_STORAGE_KEY = 'dl_last_known_gps_v3';
 const LEGACY_LAST_KNOWN_GPS_STORAGE_KEYS = ['dl_last_known_gps_v1', 'dl_last_known_gps_v2'];
-const MAX_ACCEPTABLE_GPS_ACCURACY_M = 100;  // Chỉ nhận GPS chuẩn <= 100m (loại bỏ định vị IP/trạm BTS sai số xa)
+const MOBILE_LOCKED_MAX_ACCURACY_M = 100;   // Điện thoại sau khi khóa GPS: giữ chuẩn <= 100m
+const MOBILE_INITIAL_MAX_ACCURACY_M = 500;  // Điện thoại cold-start / trong nhà: nhận tạm <= 500m rồi tự nâng cấp
+const DESKTOP_MAX_ACCURACY_M = 1500;        // Laptop/PC (Windows Location / Wi-Fi): nhận <= 1.500m (vẫn chặn IP lệch thành phố)
 const GOOD_GPS_ACCURACY_M = 35;             // Ngưỡng khóa vệ tinh GNSS chuẩn (1-2 số nhà)
-const STRICT_OVERWRITE_MAX_ACCURACY_M = 65; // Khi đã khóa GPS tốt (<= 35m), không cho tín hiệu > 65m ghi đè
+const STRICT_OVERWRITE_MAX_ACCURACY_M = 65; // Khi đã khóa vệ tinh tốt (<= 35m), không cho tín hiệu > 65m ghi đè trong 3 phút
 
 function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371000;
@@ -113,12 +115,14 @@ function saveLastKnownGps(fix: {
   accuracy?: number;
   address?: string;
   plate?: string;
+  maxAcceptableAccuracyM?: number;
 }): void {
   if (typeof window === 'undefined' || !isValidGpsCoords(fix.lat, fix.lng)) return;
+  const maxAcc = fix.maxAcceptableAccuracyM ?? DESKTOP_MAX_ACCURACY_M;
   if (
     typeof fix.accuracy === 'number' &&
     Number.isFinite(fix.accuracy) &&
-    fix.accuracy > MAX_ACCEPTABLE_GPS_ACCURACY_M
+    fix.accuracy > maxAcc
   ) {
     return;
   }
@@ -421,9 +425,16 @@ export default function DriverCamera() {
   const [currentCoords, setCurrentCoords] = useState<{ lat: number; lng: number } | null>(() =>
     initialCachedGps ? { lat: initialCachedGps.lat, lng: initialCachedGps.lng } : null
   );
-  const [gpsSourceMode, setGpsSourceMode] = useState<'SATELLITE' | 'CACHED' | 'NONE'>(() =>
+  const [gpsSourceMode, setGpsSourceMode] = useState<'SATELLITE' | 'WIFI_OS' | 'CACHED' | 'NONE'>(() =>
     initialCachedGps ? 'CACHED' : 'NONE'
   );
+  const [gpsAccuracyMeters, setGpsAccuracyMeters] = useState<number | null>(() =>
+    typeof initialCachedGps?.accuracy === 'number' ? initialCachedGps.accuracy : null
+  );
+  const [gpsDiagnostic, setGpsDiagnostic] = useState<{
+    kind: 'ERROR' | 'WEAK' | 'SEARCHING';
+    message: string;
+  } | null>(null);
   const [remoteAlarmBanner, setRemoteAlarmBanner] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(() => getOfflineSyncSnapshot().isOnline);
   const [pendingOfflineCounts, setPendingOfflineCounts] = useState<OfflineSyncCounts>(
@@ -450,9 +461,11 @@ export default function DriverCamera() {
       ? { lat: initialCachedGps.lat, lng: initialCachedGps.lng }
       : null
   );
-  const gpsSourceModeRef = useRef<'SATELLITE' | 'CACHED' | 'NONE'>(
+  const gpsSourceModeRef = useRef<'SATELLITE' | 'WIFI_OS' | 'CACHED' | 'NONE'>(
     initialCachedGps ? 'CACHED' : 'NONE'
   );
+  const sessionHasLiveGpsFixRef = useRef<boolean>(false);
+  const sessionLockedStrictGpsRef = useRef<boolean>(false);
   const geoHighAccuracyFallbackRef = useRef<boolean>(false);
   const geoHighAccRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAcceptedAccuracyRef = useRef<number | null>(
@@ -1206,181 +1219,272 @@ export default function DriverCamera() {
 
   const startGeolocation = (forceRestart = false) => {
     hydrateCachedGpsIfEmpty();
-    if (!('geolocation' in navigator)) return;
+    if (!('geolocation' in navigator)) {
+      setGpsDiagnostic({
+        kind: 'ERROR',
+        message: 'Trình duyệt không hỗ trợ định vị GPS (Geolocation API).',
+      });
+      return;
+    }
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      setGpsDiagnostic({
+        kind: 'ERROR',
+        message: 'Cần truy cập qua HTTPS (hoặc localhost) để trình duyệt cho phép định vị GPS.',
+      });
+      return;
+    }
     // Giữ nguyên luồng khóa vệ tinh GPS đang chạy khi chuyển qua lại giữa Cloud AI và Offline AI
     if (!forceRestart && geoWatchIdRef.current !== null) return;
     geoHighAccuracyFallbackRef.current = false;
+    setGpsDiagnostic((prev) =>
+      currentCoordsRef.current ? prev : { kind: 'SEARCHING', message: 'Đang dò tín hiệu định vị...' }
+    );
+
+    const isMobileDevice = mobileEnv.isMobile;
+    const sourcePlatform: 'MOBILE' | 'DESKTOP' = isMobileDevice ? 'MOBILE' : 'DESKTOP';
+
+    const handlePositionFix = (pos: GeolocationPosition) => {
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      if (!isValidGpsCoords(lat, lng)) return;
+
+      const now = Date.now();
+      const rawAccuracy =
+        typeof pos.coords.accuracy === 'number' && Number.isFinite(pos.coords.accuracy) && pos.coords.accuracy >= 0
+          ? Math.round(pos.coords.accuracy)
+          : undefined;
+
+      // 1. Bộ lọc sai số thích ứng 2 hệ (Điện thoại & Laptop/PC):
+      //    - Điện thoại: nhận tạm <= 500m lúc cold-start/trong nhà; sau khi khóa <= 100m thì chặn > 100m.
+      //    - Laptop/PC: nhận Windows Location/Wi-Fi <= 1.500m (vẫn chặn triệt để định vị IP lệch tỉnh/thành phố).
+      const maxAllowedAccuracy = isMobileDevice
+        ? sessionLockedStrictGpsRef.current
+          ? MOBILE_LOCKED_MAX_ACCURACY_M
+          : MOBILE_INITIAL_MAX_ACCURACY_M
+        : sessionLockedStrictGpsRef.current &&
+            lastGoodGpsAtRef.current > 0 &&
+            now - lastGoodGpsAtRef.current < 3 * 60 * 1000
+          ? MOBILE_LOCKED_MAX_ACCURACY_M
+          : DESKTOP_MAX_ACCURACY_M;
+
+      if (rawAccuracy !== undefined && rawAccuracy > maxAllowedAccuracy) {
+        if (!sessionHasLiveGpsFixRef.current) {
+          const accText =
+            rawAccuracy >= 1000 ? `${(rawAccuracy / 1000).toFixed(1)}km` : `${rawAccuracy}m`;
+          setGpsDiagnostic({
+            kind: 'WEAK',
+            message: `Tín hiệu định vị yếu (±${accText}) — Đang chờ khóa vị trí chính xác hơn...`,
+          });
+        }
+        return;
+      }
+
+      // 2. Nếu vừa khóa vệ tinh GNSS chuẩn (<= 35m trong 3 phút gần nhất), không cho tín hiệu > 65m ghi đè ngược
+      if (
+        rawAccuracy !== undefined &&
+        rawAccuracy > STRICT_OVERWRITE_MAX_ACCURACY_M &&
+        lastGoodGpsAtRef.current > 0 &&
+        now - lastGoodGpsAtRef.current < 3 * 60 * 1000
+      ) {
+        return;
+      }
+
+      // 3. Chặn xung nhảy GPS bất thường (> 250m trong < 10 giây khi độ chính xác > 35m và đã có tín hiệu khóa chặt)
+      const prevCoords = currentCoordsRef.current;
+      if (prevCoords && sessionLockedStrictGpsRef.current && lastAcceptedGpsAtRef.current > 0) {
+        const dtSec = (now - lastAcceptedGpsAtRef.current) / 1000;
+        if (dtSec > 0 && dtSec < 10) {
+          const jumpMeters = haversineMeters(prevCoords.lat, prevCoords.lng, lat, lng);
+          if (jumpMeters > 250 && (rawAccuracy === undefined || rawAccuracy > GOOD_GPS_ACCURACY_M)) {
+            return;
+          }
+        }
+      }
+
+      const isStrictPrecision = rawAccuracy === undefined || rawAccuracy <= MOBILE_LOCKED_MAX_ACCURACY_M;
+      sessionHasLiveGpsFixRef.current = true;
+      if (isStrictPrecision) {
+        sessionLockedStrictGpsRef.current = true;
+      }
+
+      currentCoordsRef.current = { lat, lng };
+      setCurrentCoords({ lat, lng });
+      setGpsDiagnostic(null);
+      lastAcceptedGpsAtRef.current = now;
+      if (rawAccuracy !== undefined) {
+        lastAcceptedAccuracyRef.current = rawAccuracy;
+        setGpsAccuracyMeters(rawAccuracy);
+        if (rawAccuracy <= GOOD_GPS_ACCURACY_M) {
+          lastGoodGpsAtRef.current = now;
+        }
+      }
+      const nextSourceMode: 'SATELLITE' | 'WIFI_OS' = isStrictPrecision ? 'SATELLITE' : 'WIFI_OS';
+      gpsSourceModeRef.current = nextSourceMode;
+      setGpsSourceMode(nextSourceMode);
+
+      const activePlate = (activePlateRef.current || currentPlateStateRef.current || '')
+        .trim()
+        .toUpperCase();
+      const isCurrentlyOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+      const cacheMaxAcc = isMobileDevice ? MOBILE_INITIAL_MAX_ACCURACY_M : DESKTOP_MAX_ACCURACY_M;
+
+      // Chuyển đổi tọa độ GPS sang địa chỉ thực tế tiếng Việt (ưu tiên cache cục bộ để hoạt động cả khi ngoại tuyến)
+      const cachedAddr = getCachedReverseAddress(lat, lng);
+      if (cachedAddr) {
+        resolvedAddressRef.current = cachedAddr;
+        lastResolvedAddrCoordsRef.current = { lat, lng };
+        setResolvedAddress(cachedAddr);
+        saveLastKnownGps({
+          lat,
+          lng,
+          accuracy: rawAccuracy,
+          address: cachedAddr,
+          plate: activePlate,
+          maxAcceptableAccuracyM: cacheMaxAcc,
+        });
+      } else if (isCurrentlyOnline) {
+        saveLastKnownGps({
+          lat,
+          lng,
+          accuracy: rawAccuracy,
+          address: resolvedAddressRef.current,
+          plate: activePlate,
+          maxAcceptableAccuracyM: cacheMaxAcc,
+        });
+        void reverseGeocodeVietnamese(lat, lng).then((addr) => {
+          if (addr) {
+            resolvedAddressRef.current = addr;
+            lastResolvedAddrCoordsRef.current = { lat, lng };
+            setResolvedAddress(addr);
+            saveLastKnownGps({
+              lat,
+              lng,
+              accuracy: rawAccuracy,
+              address: addr,
+              plate: activePlate,
+              maxAcceptableAccuracyM: cacheMaxAcc,
+            });
+            const openWs = wsRef.current;
+            if (openWs && openWs.readyState === WebSocket.OPEN) {
+              openWs.send(JSON.stringify({ type: 'gps', lat, lng, address: addr }));
+            }
+          }
+        });
+      } else {
+        // Khi đang ngoại tuyến và xe di chuyển xa vùng địa chỉ cũ (>150m), xóa tên đường cũ để hiển thị tọa độ vệ tinh thực
+        const prevAddrCoords = lastResolvedAddrCoordsRef.current;
+        if (
+          prevAddrCoords &&
+          haversineMeters(prevAddrCoords.lat, prevAddrCoords.lng, lat, lng) > 150
+        ) {
+          resolvedAddressRef.current = '';
+          lastResolvedAddrCoordsRef.current = null;
+          setResolvedAddress('');
+        }
+        saveLastKnownGps({
+          lat,
+          lng,
+          accuracy: rawAccuracy,
+          address: resolvedAddressRef.current,
+          plate: activePlate,
+          maxAcceptableAccuracyM: cacheMaxAcc,
+        });
+      }
+
+      const rawSpeedMs = pos.coords.speed;
+      const speedKmh =
+        typeof rawSpeedMs === 'number' && Number.isFinite(rawSpeedMs) && rawSpeedMs >= 0
+          ? Math.round(rawSpeedMs * 3.6 * 10) / 10
+          : undefined;
+      const movementStatus: 'MOVING' | 'STOPPED' =
+        speedKmh !== undefined && speedKmh < 2 ? 'STOPPED' : 'MOVING';
+
+      // Đẩy GPS lên Backend (/api/tracking/camera-gps) mỗi 4 giây hoặc ngay khi xe di chuyển >= 10m
+      // để định vị cuối cùng bám sát từng số nhà trên trục đường thực tế (tự xếp hàng IndexedDB khi ngoại tuyến).
+      const movedMetersSinceSync = lastBeSyncedCoordsRef.current
+        ? haversineMeters(
+            lastBeSyncedCoordsRef.current.lat,
+            lastBeSyncedCoordsRef.current.lng,
+            lat,
+            lng
+          )
+        : Infinity;
+      const gridKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+      if (
+        hasRealTenantToken() &&
+        activePlate &&
+        (movedMetersSinceSync >= 10 ||
+          (gridKey !== lastBeGpsGridRef.current && now - lastBeGpsSyncAtRef.current >= 2000) ||
+          now - lastBeGpsSyncAtRef.current >= 4000)
+      ) {
+        lastBeGpsGridRef.current = gridKey;
+        lastBeGpsSyncAtRef.current = now;
+        lastBeSyncedCoordsRef.current = { lat, lng };
+        void dispatchOrQueueOfflineGps({
+          gpsPayload: {
+            vehiclePlate: activePlate,
+            latitude: lat,
+            longitude: lng,
+            accuracy: rawAccuracy,
+            sourcePlatform,
+            speed: speedKmh,
+            movementStatus,
+            recordedAt: new Date(now).toISOString(),
+          },
+          clientTimestampMs: now,
+        });
+      }
+
+      if (now - lastGpsPushAtRef.current < 2000) return;
+      lastGpsPushAtRef.current = now;
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(
+          JSON.stringify({
+            type: 'gps',
+            lat,
+            lng,
+            address: resolvedAddressRef.current || undefined,
+          })
+        );
+      }
+    };
 
     const beginWatch = (useHighAccuracy: boolean) => {
       stopGeolocation();
       try {
         geoWatchIdRef.current = navigator.geolocation.watchPosition(
-          (pos) => {
-            const lat = pos.coords.latitude;
-            const lng = pos.coords.longitude;
-            if (!isValidGpsCoords(lat, lng)) return;
-
-            const now = Date.now();
-            const rawAccuracy =
-              typeof pos.coords.accuracy === 'number' && Number.isFinite(pos.coords.accuracy) && pos.coords.accuracy >= 0
-                ? Math.round(pos.coords.accuracy)
-                : undefined;
-
-            // 1. Chỉ chấp nhận tín hiệu GPS sai số <= 100m (chặn triệt để định vị IP/trạm BTS lệch xa)
-            if (rawAccuracy !== undefined && rawAccuracy > MAX_ACCEPTABLE_GPS_ACCURACY_M) {
-              return;
-            }
-
-            // 2. Nếu vừa khóa vệ tinh GPS tốt (<= 35m trong 3 phút gần nhất), không cho tín hiệu > 65m ghi đè
-            if (
-              rawAccuracy !== undefined &&
-              rawAccuracy > STRICT_OVERWRITE_MAX_ACCURACY_M &&
-              lastGoodGpsAtRef.current > 0 &&
-              now - lastGoodGpsAtRef.current < 3 * 60 * 1000
-            ) {
-              return;
-            }
-
-            // 3. Chặn xung nhảy GPS bất thường (> 100m trong < 10 giây khi độ chính xác > 35m)
-            const prevCoords = currentCoordsRef.current;
-            if (prevCoords && lastAcceptedGpsAtRef.current > 0) {
-              const dtSec = (now - lastAcceptedGpsAtRef.current) / 1000;
-              if (dtSec > 0 && dtSec < 10) {
-                const jumpMeters = haversineMeters(prevCoords.lat, prevCoords.lng, lat, lng);
-                if (jumpMeters > 100 && (rawAccuracy === undefined || rawAccuracy > GOOD_GPS_ACCURACY_M)) {
-                  return;
-                }
-              }
-            }
-
-            currentCoordsRef.current = { lat, lng };
-            setCurrentCoords({ lat, lng });
-            lastAcceptedGpsAtRef.current = now;
-            if (rawAccuracy !== undefined) {
-              lastAcceptedAccuracyRef.current = rawAccuracy;
-              if (rawAccuracy <= GOOD_GPS_ACCURACY_M) {
-                lastGoodGpsAtRef.current = now;
-              }
-            }
-            gpsSourceModeRef.current = 'SATELLITE';
-            setGpsSourceMode('SATELLITE');
-
-            const activePlate = (activePlateRef.current || currentPlateStateRef.current || '')
-              .trim()
-              .toUpperCase();
-            const isCurrentlyOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
-
-            // Chuyển đổi tọa độ GPS sang địa chỉ thực tế tiếng Việt (ưu tiên cache cục bộ để hoạt động cả khi ngoại tuyến)
-            const cachedAddr = getCachedReverseAddress(lat, lng);
-            if (cachedAddr) {
-              resolvedAddressRef.current = cachedAddr;
-              lastResolvedAddrCoordsRef.current = { lat, lng };
-              setResolvedAddress(cachedAddr);
-              saveLastKnownGps({ lat, lng, accuracy: rawAccuracy, address: cachedAddr, plate: activePlate });
-            } else if (isCurrentlyOnline) {
-              saveLastKnownGps({
-                lat,
-                lng,
-                accuracy: rawAccuracy,
-                address: resolvedAddressRef.current,
-                plate: activePlate,
-              });
-              void reverseGeocodeVietnamese(lat, lng).then((addr) => {
-                if (addr) {
-                  resolvedAddressRef.current = addr;
-                  lastResolvedAddrCoordsRef.current = { lat, lng };
-                  setResolvedAddress(addr);
-                  saveLastKnownGps({ lat, lng, accuracy: rawAccuracy, address: addr, plate: activePlate });
-                  const openWs = wsRef.current;
-                  if (openWs && openWs.readyState === WebSocket.OPEN) {
-                    openWs.send(JSON.stringify({ type: 'gps', lat, lng, address: addr }));
-                  }
-                }
-              });
-            } else {
-              // Khi đang ngoại tuyến và xe di chuyển xa vùng địa chỉ cũ (>150m), xóa tên đường cũ để hiển thị tọa độ vệ tinh thực
-              const prevAddrCoords = lastResolvedAddrCoordsRef.current;
-              if (
-                prevAddrCoords &&
-                haversineMeters(prevAddrCoords.lat, prevAddrCoords.lng, lat, lng) > 150
-              ) {
-                resolvedAddressRef.current = '';
-                lastResolvedAddrCoordsRef.current = null;
-                setResolvedAddress('');
-              }
-              saveLastKnownGps({
-                lat,
-                lng,
-                accuracy: rawAccuracy,
-                address: resolvedAddressRef.current,
-                plate: activePlate,
-              });
-            }
-
-            const rawSpeedMs = pos.coords.speed;
-            const speedKmh =
-              typeof rawSpeedMs === 'number' && Number.isFinite(rawSpeedMs) && rawSpeedMs >= 0
-                ? Math.round(rawSpeedMs * 3.6 * 10) / 10
-                : undefined;
-            const movementStatus: 'MOVING' | 'STOPPED' =
-              speedKmh !== undefined && speedKmh < 2 ? 'STOPPED' : 'MOVING';
-
-            // Đẩy GPS lên Backend (/api/tracking/camera-gps) mỗi 4 giây hoặc ngay khi xe di chuyển >= 10m
-            // để định vị cuối cùng bám sát từng số nhà trên trục đường thực tế (tự xếp hàng IndexedDB khi ngoại tuyến).
-            const movedMetersSinceSync = lastBeSyncedCoordsRef.current
-              ? haversineMeters(
-                  lastBeSyncedCoordsRef.current.lat,
-                  lastBeSyncedCoordsRef.current.lng,
-                  lat,
-                  lng
-                )
-              : Infinity;
-            const gridKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
-            if (
-              hasRealTenantToken() &&
-              activePlate &&
-              (movedMetersSinceSync >= 10 ||
-                (gridKey !== lastBeGpsGridRef.current && now - lastBeGpsSyncAtRef.current >= 2000) ||
-                now - lastBeGpsSyncAtRef.current >= 4000)
-            ) {
-              lastBeGpsGridRef.current = gridKey;
-              lastBeGpsSyncAtRef.current = now;
-              lastBeSyncedCoordsRef.current = { lat, lng };
-              void dispatchOrQueueOfflineGps({
-                gpsPayload: {
-                  vehiclePlate: activePlate,
-                  latitude: lat,
-                  longitude: lng,
-                  accuracy: rawAccuracy,
-                  speed: speedKmh,
-                  movementStatus,
-                  recordedAt: new Date(now).toISOString(),
-                },
-                clientTimestampMs: now,
-              });
-            }
-
-            if (now - lastGpsPushAtRef.current < 2000) return;
-            lastGpsPushAtRef.current = now;
-            const ws = wsRef.current;
-            if (ws && ws.readyState === WebSocket.OPEN) {
-              ws.send(
-                JSON.stringify({
-                  type: 'gps',
-                  lat,
-                  lng,
-                  address: resolvedAddressRef.current || undefined,
-                })
-              );
-            }
-          },
+          handlePositionFix,
           (err) => {
-            // Luôn giữ lại vị trí GPS gần nhất đã lưu cục bộ khi thiết bị tạm mất tín hiệu định vị (VD: máy tính tắt Wi-Fi)
+            // Luôn giữ lại vị trí GPS gần nhất đã lưu cục bộ khi thiết bị tạm mất tín hiệu định vị
             hydrateCachedGpsIfEmpty();
+
+            if (err.code === 1) {
+              setGpsDiagnostic({
+                kind: 'ERROR',
+                message: 'Chưa cấp quyền Vị trí — Hãy bật Quyền Vị trí (Location) cho trình duyệt rồi bấm Định vị lại.',
+              });
+              return;
+            }
+
+            if (err.code === 2 && !sessionHasLiveGpsFixRef.current) {
+              setGpsDiagnostic({
+                kind: 'ERROR',
+                message: isMobileDevice
+                  ? 'Không nhận được tín hiệu GPS — Hãy bật Định vị (Location/GPS) trên điện thoại.'
+                  : 'Thiết bị chưa bật Dịch vụ vị trí (Windows Location) hoặc chưa quét được Wi-Fi.',
+              });
+            } else if (err.code === 3 && !sessionHasLiveGpsFixRef.current) {
+              setGpsDiagnostic({
+                kind: 'SEARCHING',
+                message: 'Đang dò tín hiệu định vị (tự động chuyển chế độ dự phòng)...',
+              });
+            }
+
             const isCurrentlyOnline =
               typeof navigator === 'undefined' || navigator.onLine !== false;
-            // Nếu đang online trên máy tính không có chip GPS phần cứng và chế độ vệ tinh quá thời gian chờ,
-            // hạ tạm sang chế độ tiêu chuẩn nhưng tự thử nâng cấp lại lên GPS độ chính xác cao sau 45 giây.
+            // Nếu chế độ vệ tinh quá thời gian chờ hoặc không sẵn có trên Laptop/trong nhà,
+            // hạ tạm sang chế độ tiêu chuẩn (Wi-Fi/OS Location) nhưng tự thử nâng cấp lại lên độ chính xác cao sau 45 giây.
             if (
               useHighAccuracy &&
               isCurrentlyOnline &&
@@ -1398,16 +1502,32 @@ export default function DriverCamera() {
             }
           },
           {
-            // Bật enableHighAccuracy: true và maximumAge: 0 để luôn lấy tín hiệu vệ tinh GNSS mới nhất, không dùng cache cũ
             enableHighAccuracy: useHighAccuracy,
-            maximumAge: 0,
-            timeout: useHighAccuracy ? 20000 : 12000,
+            maximumAge: useHighAccuracy ? 0 : 10000,
+            timeout: useHighAccuracy ? (isMobileDevice ? 18000 : 10000) : 15000,
           }
         );
       } catch {
         hydrateCachedGpsIfEmpty();
       }
     };
+
+    // Gọi mồi getCurrentPosition ngay trong user gesture để bật popup xin quyền tức thì trên iOS/Android & lấy nhanh điểm đầu trên Laptop
+    try {
+      navigator.geolocation.getCurrentPosition(
+        handlePositionFix,
+        () => {
+          // watchPosition bên dưới sẽ xử lý fallback & thông báo lỗi chi tiết
+        },
+        {
+          enableHighAccuracy: isMobileDevice,
+          maximumAge: 15000,
+          timeout: 8000,
+        }
+      );
+    } catch {
+      // Bỏ qua lỗi gọi mồi
+    }
 
     beginWatch(true);
   };
@@ -1451,6 +1571,7 @@ export default function DriverCamera() {
           latitude: finalCoords.lat,
           longitude: finalCoords.lng,
           accuracy: lastAcceptedAccuracyRef.current ?? undefined,
+          sourcePlatform: mobileEnv.isMobile ? 'MOBILE' : 'DESKTOP',
           speed: 0,
           movementStatus: 'STOPPED',
           recordedAt: new Date(stopNow).toISOString(),
@@ -2026,6 +2147,12 @@ export default function DriverCamera() {
     stopCamera(true);
     localAiEngineRef.current.reset();
     manualStopRef.current = false;
+    sessionHasLiveGpsFixRef.current = false;
+    sessionLockedStrictGpsRef.current = false;
+    activePlateRef.current = cleanPlate;
+    activeDeviceRef.current = cleanDeviceCode || 'PI-001';
+    // Khởi động định vị GPS NGAY TRONG THAO TÁC BẤM NÚT (user gesture) để bật popup xin quyền tức thì trên iOS/Android & Laptop
+    startGeolocation(true);
     setErrorMsg(null);
     setReconnectingMsg(null);
     setEvidenceFeed([]);
@@ -2547,37 +2674,73 @@ export default function DriverCamera() {
                 <span className="truncate">{lastResult?.reason || 'Chưa hoạt động'}</span>
               </div>
               <div
-                className="mt-2 pt-2 border-t border-current/10 flex items-center gap-1.5 text-[11px] opacity-90"
+                className="mt-2 pt-2 border-t border-current/10 flex flex-col gap-1 text-[11px] opacity-90"
                 title={
                   currentCoords
                     ? `Tọa độ GPS lưu trữ: ${currentCoords.lat.toFixed(5)}, ${currentCoords.lng.toFixed(5)} (${
                         gpsSourceMode === 'SATELLITE'
-                          ? 'Tín hiệu vệ tinh trực tiếp'
-                          : 'Vị trí lưu cục bộ gần nhất'
+                          ? `Tín hiệu vệ tinh trực tiếp${gpsAccuracyMeters !== null ? ` ±${gpsAccuracyMeters}m` : ''}`
+                          : gpsSourceMode === 'WIFI_OS'
+                            ? `Định vị Wi-Fi / Hệ thống${gpsAccuracyMeters !== null ? ` ±${gpsAccuracyMeters}m` : ''}`
+                            : 'Vị trí lưu cục bộ gần nhất'
                       })`
                     : 'Chưa có tọa độ GPS'
                 }
               >
-                <MapPin className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">
-                  {resolvedAddress
-                    ? !isOnline
-                      ? `${resolvedAddress} (${
-                          gpsSourceMode === 'SATELLITE' ? 'GPS vệ tinh ngoại tuyến' : 'Vị trí gần nhất'
-                        })`
-                      : resolvedAddress
-                    : currentCoords
-                      ? !isOnline
-                        ? `${
-                            gpsSourceMode === 'SATELLITE'
-                              ? 'GPS vệ tinh ngoại tuyến'
-                              : 'Vị trí gần nhất'
-                          }: ${currentCoords.lat.toFixed(5)}, ${currentCoords.lng.toFixed(5)}`
-                        : `Đang xác định địa chỉ (${currentCoords.lat.toFixed(4)}, ${currentCoords.lng.toFixed(4)})`
-                      : !isOnline
-                        ? 'Ngoại tuyến — Đang dò tín hiệu GPS vệ tinh...'
-                        : 'Chưa xác định vị trí GPS'}
-                </span>
+                <div className="flex items-center justify-between gap-1.5 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <MapPin className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      {resolvedAddress
+                        ? !isOnline
+                          ? `${resolvedAddress} (${
+                              gpsSourceMode === 'SATELLITE'
+                                ? 'GPS vệ tinh ngoại tuyến'
+                                : gpsSourceMode === 'WIFI_OS'
+                                  ? 'Định vị thiết bị'
+                                  : 'Vị trí gần nhất'
+                            })`
+                          : `${resolvedAddress}${
+                              gpsAccuracyMeters !== null
+                                ? ` (${gpsSourceMode === 'SATELLITE' ? 'Vệ tinh' : 'Wi-Fi'} ±${gpsAccuracyMeters}m)`
+                                : ''
+                            }`
+                        : currentCoords
+                          ? !isOnline
+                            ? `${
+                                gpsSourceMode === 'SATELLITE'
+                                  ? 'GPS vệ tinh ngoại tuyến'
+                                  : 'Vị trí gần nhất'
+                              }: ${currentCoords.lat.toFixed(5)}, ${currentCoords.lng.toFixed(5)}`
+                            : `Đang xác định địa chỉ (${currentCoords.lat.toFixed(4)}, ${currentCoords.lng.toFixed(4)}${
+                                gpsAccuracyMeters !== null ? ` ±${gpsAccuracyMeters}m` : ''
+                              })`
+                          : gpsDiagnostic
+                            ? gpsDiagnostic.message
+                            : !isOnline
+                              ? 'Ngoại tuyến — Đang dò tín hiệu GPS vệ tinh...'
+                              : 'Chưa xác định vị trí GPS'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => startGeolocation(true)}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/70 hover:bg-white border border-current/20 text-[10px] font-semibold shrink-0 cursor-pointer transition-colors"
+                    title="Kích hoạt dò lại định vị GPS / Wi-Fi"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Định vị lại</span>
+                  </button>
+                </div>
+                {gpsDiagnostic && currentCoords && (
+                  <div
+                    className={`text-[10px] leading-snug ${
+                      gpsDiagnostic.kind === 'ERROR' ? 'text-red-700 font-semibold' : 'opacity-80'
+                    }`}
+                  >
+                    {gpsDiagnostic.message}
+                  </div>
+                )}
               </div>
             </div>
 

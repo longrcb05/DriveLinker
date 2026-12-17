@@ -80,10 +80,36 @@ def _format_vietnam_address(addr: dict, display_name: str = "") -> str:
     return ""
 
 
+def _format_arcgis_vietnam_address(addr: dict) -> str:
+    if not isinstance(addr, dict):
+        return ""
+    street = str(addr.get("Address") or addr.get("ShortLabel") or addr.get("PlaceName") or "").strip()
+    ward_or_city = str(addr.get("City") or addr.get("District") or addr.get("Neighborhood") or "").strip()
+    region = str(addr.get("Region") or addr.get("Subregion") or "").strip()
+
+    parts = []
+    for part in (street, ward_or_city, region):
+        if part and not any(p.lower() == part.lower() for p in parts):
+            parts.append(part)
+    if parts:
+        return ", ".join(parts)
+
+    match_addr = str(addr.get("Match_addr") or "").strip()
+    if match_addr:
+        tokens = [
+            t.strip()
+            for t in match_addr.split(",")
+            if t.strip() and not t.strip().isdigit() and t.strip().lower() not in ("vnm", "việt nam", "vietnam")
+        ]
+        if tokens:
+            return ", ".join(tokens[:4])
+    return ""
+
+
 def reverse_geocode_address(lat: float, lon: float) -> str:
     """
     Chuyển đổi tọa độ GPS (lat, lon) sang địa chỉ thực tế có dấu tiếng Việt,
-    kèm bộ nhớ đệm theo ô lưới ~11m và giới hạn tần suất gọi API Nominatim.
+    ưu tiên ArcGIS World ReverseGeocode (chính xác 1-2 số nhà tại VN) và fallback Nominatim zoom=17.
     Trả về chuỗi địa chỉ thực tế hoặc "" nếu không xác định được.
     """
     global _last_geocode_request_at
@@ -109,23 +135,46 @@ def reverse_geocode_address(lat: float, lon: float) -> str:
         _last_geocode_request_at = time.monotonic()
 
     resolved = ""
+    # 1. Ưu tiên ArcGIS World ReverseGeocode (khớp chuẩn FE & BE)
     try:
-        url = (
-            f"https://nominatim.openstreetmap.org/reverse?"
-            f"lat={lat_f:.6f}&lon={lon_f:.6f}&format=jsonv2&addressdetails=1&zoom=18&accept-language=vi"
+        arcgis_url = (
+            f"https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode"
+            f"?f=pjson&location={lon_f:.6f},{lat_f:.6f}"
+            f"&distance=100&langCode=VI&featureTypes=PointAddress,StreetAddress,StreetInt,StreetName,POI"
         )
-        req = urllib.request.Request(
-            url,
+        req_arc = urllib.request.Request(
+            arcgis_url,
             headers={
                 "User-Agent": "DriveLinker-DMS/2.0 (telematics-reverse-geocoder)",
-                "Accept-Language": "vi,en;q=0.8",
+                "Accept": "application/json",
             },
         )
-        with urllib.request.urlopen(req, timeout=5) as response:
+        with urllib.request.urlopen(req_arc, timeout=4) as response:
             data = json.loads(response.read().decode("utf-8"))
-            resolved = _format_vietnam_address(data.get("address", {}), data.get("display_name", ""))
+            if isinstance(data, dict) and not data.get("error") and data.get("address"):
+                resolved = _format_arcgis_vietnam_address(data.get("address"))
     except Exception:
         resolved = ""
+
+    # 2. Fallback sang Nominatim zoom=17 nếu ArcGIS tạm lỗi
+    if not resolved:
+        try:
+            url = (
+                f"https://nominatim.openstreetmap.org/reverse?"
+                f"lat={lat_f:.6f}&lon={lon_f:.6f}&format=jsonv2&addressdetails=1&zoom=17&accept-language=vi"
+            )
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "DriveLinker-DMS/2.0 (telematics-reverse-geocoder)",
+                    "Accept-Language": "vi,en;q=0.8",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=5) as response:
+                data = json.loads(response.read().decode("utf-8"))
+                resolved = _format_vietnam_address(data.get("address", {}), data.get("display_name", ""))
+        except Exception:
+            resolved = ""
 
     ttl = GEOCODE_CACHE_TTL_SECONDS if resolved else GEOCODE_FAIL_TTL_SECONDS
     with _geocode_lock:
