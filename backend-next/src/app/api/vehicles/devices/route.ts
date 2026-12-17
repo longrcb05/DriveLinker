@@ -4,6 +4,8 @@ import RoleGuard from '@/common/security/RoleGuard';
 import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import prisma from '@/lib/prisma';
 
+export const dynamic = 'force-dynamic';
+
 /**
  * GET /api/vehicles/devices
  * Trả về danh sách thiết bị phần cứng (Camera AI / GPS) thuộc đúng doanh nghiệp đang đăng nhập

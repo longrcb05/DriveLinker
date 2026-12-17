@@ -2,6 +2,7 @@ import prisma from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
 import { AppError, ConflictError } from '@/common/errors/ApiErrorHandler';
 import { DeviceAuthenticationFilter } from '@/common/security/DeviceAuthenticationFilter';
+import { uploadImageDataUrlToCloudinary } from '@/lib/cloudinaryStorage';
 
 const VALID_CORE_ROLES = ['SUPER_ADMIN', 'SUPPORT_ADMIN', 'BILLING_ADMIN'];
 const VALID_PLANS = ['TRIAL_14D', 'STARTER', 'PRO', 'ENTERPRISE'];
@@ -26,6 +27,33 @@ const stripParentheticalText = (value?: string | null): string =>
     .replace(/\s+/g, ' ')
     .trim();
 
+/**
+ * Nếu ảnh minh chứng (biên lai VietQR / hợp đồng gói cước) là chuỗi Base64 Data URL,
+ * tự động đẩy lên Cloudinary để lấy secure_url nhằm giảm tải cho PostgreSQL.
+ * Nếu đã là URL hoặc Cloudinary chưa cấu hình thì giữ nguyên giá trị làm fallback an toàn.
+ */
+async function resolveBillingProofImage(
+  rawProofImage: string | undefined,
+  organizationId: number,
+  invoiceCode: string
+): Promise<string | undefined> {
+  const trimmed = String(rawProofImage || '').trim();
+  if (!trimmed) return undefined;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^data:image\//i.test(trimmed)) {
+    const uploaded = await uploadImageDataUrlToCloudinary({
+      dataUrl: trimmed,
+      organizationId,
+      subFolder: 'BillingProofs',
+      fileName: `${invoiceCode}_proof`,
+    });
+    if (uploaded?.secureUrl) {
+      return uploaded.secureUrl;
+    }
+  }
+  return trimmed;
+}
+
 export class CorePlatformService {
   // ========================
   // 1. CORE ADMIN ACCOUNTS
@@ -46,15 +74,20 @@ export class CorePlatformService {
         )
       );
     }
-    return list.map((a) => ({
-      id: a.id,
-      username: a.username,
-      fullName: stripParentheticalText(a.fullName) || a.username,
-      email: a.email,
-      role: a.role,
-      status: a.status,
-      createdAt: a.createdAt.toISOString(),
-    }));
+    return list.map((a) => {
+      const lastLoginIso = a.lastLoginAt ? a.lastLoginAt.toISOString() : null;
+      return {
+        id: a.id,
+        username: a.username,
+        fullName: stripParentheticalText(a.fullName) || a.username,
+        email: a.email,
+        role: a.role,
+        status: a.status,
+        lastLoginAt: lastLoginIso,
+        lastLogin: lastLoginIso,
+        createdAt: a.createdAt.toISOString(),
+      };
+    });
   }
 
   static async createCoreAccount(data: {
@@ -102,6 +135,7 @@ export class CorePlatformService {
       email: created.email,
       role: created.role,
       status: created.status,
+      lastLoginAt: created.lastLoginAt ? created.lastLoginAt.toISOString() : null,
       createdAt: created.createdAt.toISOString(),
     };
   }
@@ -865,6 +899,12 @@ export class CorePlatformService {
       throw new AppError('Gói SaaS trên hóa đơn không hợp lệ.', 400);
     }
 
+    const resolvedProofImage = await resolveBillingProofImage(
+      data.proofImage,
+      org.id,
+      invoiceCode
+    );
+
     const created = await prisma.$transaction(async (tx) => {
       const inv = await tx.billingInvoice.create({
         data: {
@@ -897,7 +937,7 @@ export class CorePlatformService {
             endDate: data.endDate || undefined,
             remainingDueDate: isPartial ? data.remainingDueDate || undefined : undefined,
             paymentMethod: data.paymentMethod || 'BANK_TRANSFER',
-            proofImage: data.proofImage || undefined,
+            proofImage: resolvedProofImage,
             note: data.note || undefined,
           }),
         },
@@ -928,6 +968,7 @@ export class CorePlatformService {
       amount: created.amount,
       paidAmount: paidVal,
       remainingAmount,
+      proofImage: resolvedProofImage || null,
       paidAt: created.paidAt?.toISOString() || null,
     };
   }
@@ -956,6 +997,7 @@ export class CorePlatformService {
     amount?: number;
     remainingDueDate?: string;
     paymentNote?: string;
+    proofImage?: string;
   }) {
     if (!data?.invoiceId && !data?.invoiceCode) {
       throw new AppError('Vui lòng cung cấp invoiceId hoặc invoiceCode để thanh toán.', 400);
@@ -1010,6 +1052,9 @@ export class CorePlatformService {
     const nextRemaining = Math.max(0, invoice.amount - nextPaid);
     const nextStatus = nextRemaining === 0 ? 'PAID' : 'PARTIAL';
     const now = new Date();
+    const resolvedSettleProof = data.proofImage
+      ? await resolveBillingProofImage(data.proofImage, invoice.organizationId, `${invoice.invoiceCode}_settle`)
+      : (typeof prevMeta.proofImage === 'string' ? prevMeta.proofImage : undefined);
 
     await prisma.$transaction(async (tx) => {
       const res = await tx.billingInvoice.updateMany({
@@ -1036,6 +1081,7 @@ export class CorePlatformService {
             remainingDueDate: nextRemaining > 0 ? (data.remainingDueDate || prevMeta.remainingDueDate) : undefined,
             lastPaymentAmount: paymentAmount,
             lastPaymentAt: now.toISOString(),
+            proofImage: resolvedSettleProof,
             note: data.paymentNote || prevMeta.note,
           }),
         },
@@ -1056,7 +1102,68 @@ export class CorePlatformService {
       amount: invoice.amount,
       paidAmount: nextPaid,
       remainingAmount: nextRemaining,
+      proofImage: resolvedSettleProof || null,
       paidAt: nextStatus === 'PAID' ? now.toISOString() : null,
+    };
+  }
+
+  /**
+   * Tự động quét & cập nhật trạng thái quá hạn ở tầng DB:
+   * - Hóa đơn PENDING / PARTIAL đã quá dueDate -> OVERDUE.
+   * - Doanh nghiệp ACTIVE / TRIAL đã quá planExpiresAt -> SUSPENDED (kèm ghi AuditLog).
+   */
+  static async syncOverdueSubscriptionsAndInvoices() {
+    const now = new Date();
+
+    const overdueInvoicesResult = await prisma.billingInvoice.updateMany({
+      where: {
+        status: { in: ['PENDING', 'PARTIAL'] },
+        dueDate: { lt: now },
+      },
+      data: {
+        status: 'OVERDUE',
+      },
+    });
+
+    const expiredOrgs = await prisma.organization.findMany({
+      where: {
+        status: { in: ['ACTIVE', 'TRIAL'] },
+        planExpiresAt: { lt: now },
+      },
+      select: { id: true, companyCode: true, name: true, plan: true, planExpiresAt: true },
+    });
+
+    if (expiredOrgs.length > 0) {
+      const expiredIds = expiredOrgs.map((o) => o.id);
+      await prisma.$transaction(async (tx) => {
+        await tx.organization.updateMany({
+          where: { id: { in: expiredIds }, status: { in: ['ACTIVE', 'TRIAL'] } },
+          data: { status: 'SUSPENDED' },
+        });
+
+        for (const org of expiredOrgs) {
+          await tx.auditLog.create({
+            data: {
+              organizationId: org.id,
+              action: 'SUBSCRIPTION_EXPIRED_AUTO_SUSPEND',
+              entityType: 'ORGANIZATION',
+              entityId: org.companyCode,
+              metadata: JSON.stringify({
+                plan: org.plan,
+                planExpiresAt: org.planExpiresAt?.toISOString() || null,
+                suspendedAt: now.toISOString(),
+              }),
+            },
+          });
+        }
+      });
+    }
+
+    return {
+      checkedAt: now.toISOString(),
+      overdueInvoicesUpdated: overdueInvoicesResult.count,
+      suspendedOrganizationsUpdated: expiredOrgs.length,
+      suspendedOrganizationCodes: expiredOrgs.map((o) => o.companyCode),
     };
   }
 

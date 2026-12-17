@@ -108,7 +108,7 @@ export default function AdminAccountList({ embedded = false }: AdminAccountListP
               fullName: cleanAdminDisplayName(String(raw.fullName ?? '')) || String(raw.username ?? ''),
               email: String(raw.email ?? ''),
               role: roleVal,
-              lastLogin: String(raw.lastLogin ?? 'Chưa đăng nhập'),
+              lastLogin: String(raw.lastLogin ?? raw.lastLoginAt ?? 'Chưa đăng nhập'),
               password: String(raw.password ?? ''),
               phone: String(raw.phone ?? ''),
               status: statusVal === 'LOCKED' ? 'LOCKED' : 'ACTIVE',

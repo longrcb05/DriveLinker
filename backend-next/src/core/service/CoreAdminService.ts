@@ -120,6 +120,16 @@ export class CoreAdminService {
 
     LoginRateLimiter.reset(coreRateKey);
 
+    const loginAt = new Date();
+    try {
+      await prisma.coreAdmin.update({
+        where: { id: admin.id },
+        data: { lastLoginAt: loginAt },
+      });
+    } catch (err) {
+      console.warn('[CoreAdminService] Không thể cập nhật lastLoginAt:', err);
+    }
+
     // Sinh JWT với quyền Core Admin thực tế (SUPER_ADMIN / SUPPORT_ADMIN / BILLING_ADMIN)
     const adminRole = admin.role || 'SUPER_ADMIN';
     const token = await JwtService.generateToken({
@@ -142,6 +152,8 @@ export class CoreAdminService {
             .trim() || admin.username,
         email: admin.email,
         role: adminRole,
+        lastLoginAt: loginAt.toISOString(),
+        lastLogin: loginAt.toISOString(),
       },
     };
   }

@@ -4,6 +4,8 @@ import RoleGuard, { CORE_ADMIN_ROLES } from '@/common/security/RoleGuard';
 import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import CorePlatformService from '@/core/service/CorePlatformService';
 
+export const dynamic = 'force-dynamic';
+
 /**
  * GET /api/core/billing/invoices
  * Lấy danh sách hóa đơn cước phí của các doanh nghiệp.

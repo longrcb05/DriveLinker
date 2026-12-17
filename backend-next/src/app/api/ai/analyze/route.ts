@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
 import RoleGuard from '@/common/security/RoleGuard';
+import PlanGuard from '@/common/security/PlanGuard';
 import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import prisma from '@/lib/prisma';
 
@@ -20,6 +21,7 @@ export async function POST(request: NextRequest) {
   try {
     const user = await RoleGuard.requireAuth(request);
     RoleGuard.requireWriteAccess(user);
+    await PlanGuard.requireAiFeature(user.organizationId);
 
     if (!AI_SERVICE_URL) {
       return ApiResponse.error('Chưa cấu hình AI_SERVICE_URL trên Backend.', 503);
