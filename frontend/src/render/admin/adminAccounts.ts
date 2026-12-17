@@ -104,8 +104,15 @@ export const formatLastLogin = (value?: string | null): string => {
   return trimmed;
 };
 
+export const cleanAdminDisplayName = (name?: string): string =>
+  String(name || '')
+    .replace(/\s*\([^)]*\)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 const normalizeAccountRecord = (acc: AdminAccount & { status?: 'ACTIVE' | 'LOCKED' }): AdminAccount => ({
   ...acc,
+  fullName: cleanAdminDisplayName(acc.fullName) || acc.username,
   isLocked: typeof acc.isLocked === 'boolean' ? acc.isLocked : acc.status === 'LOCKED',
   lastLogin: formatLastLogin(acc.lastLogin)
 });

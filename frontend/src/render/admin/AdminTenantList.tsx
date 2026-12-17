@@ -3,9 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import {
   Building2,
   Car,
+  Truck,
   LogOut,
   ArrowRight,
-  UserCircle,
   Plus,
   X,
   History,
@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   Ban,
   AlertCircle,
+  AlertTriangle,
   Upload,
   Users,
   Video,
@@ -27,7 +28,9 @@ import {
   BarChart3,
   Globe,
   Info,
-  TrendingUp
+  TrendingUp,
+  Menu,
+  ChevronRight
 } from 'lucide-react';
 import coreAdminService from '../../api/coreAdminService';
 import { clearCoreAdminSession, clearTenantSession } from '../../api/authService';
@@ -39,25 +42,31 @@ import {
   auditDate
 } from './adminAudit';
 import type { AdminAuditLog } from './adminAudit';
-import { getAdminAccounts } from './adminAccounts';
+import { getAdminAccounts, cleanAdminDisplayName } from './adminAccounts';
 import type { AdminRole } from './adminAccounts';
 import AdminBillingManagement from './AdminBillingManagement';
 import LogoutConfirmModal from '../../components/LogoutConfirmModal';
 import {
   syncUnifiedPlatformData,
+  syncPlatformDataFromBackend,
   commitUnifiedPlatformData,
   computeUnifiedPlatformMetrics,
   settleTenantRemainingBalance,
   validatePartialDueDate,
+  formatLocalDateISO,
+  formatPackageDurationLabel,
+  getRentalPackageByDuration,
+  planKeyToDuration,
   getPackagePrice,
   readAdminLang,
   toggleAdminLang,
   translateFromViEn,
   ADMIN_LANG_CHANGE_EVENT,
   PLATFORM_SYNC_EVENT,
+  LEGACY_PLATFORM_SYNC_EVENT,
+  emitPlatformSyncEvents,
   EXPIRING_SOON_DAYS,
   MAX_PARTIAL_SETTLE_DAYS,
-  RENTAL_PACKAGES,
   SERVICE_TIERS,
   compressImageToDataURL
 } from './adminBillingShared';
@@ -193,29 +202,32 @@ const ROLE_LABELS_EN: Record<AdminRole, string> = {
   BILLING_ADMIN: 'Billing Admin'
 };
 
+const PKG_6M_OPT = getRentalPackageByDuration(6);
+const PKG_12M_OPT = getRentalPackageByDuration(12);
+
 const PACKAGE_CONFIGS: Record<SubscriptionPlan, PackageConfig> = {
   PKG_6M: {
     key: 'PKG_6M',
-    packageId: RENTAL_PACKAGES[0].id,
-    label: RENTAL_PACKAGES[0].name,
-    shortLabel: RENTAL_PACKAGES[0].name,
+    packageId: PKG_6M_OPT.id,
+    label: PKG_6M_OPT.name,
+    shortLabel: PKG_6M_OPT.name,
     durationMonths: 6,
-    price: RENTAL_PACKAGES[0].price,
-    description: RENTAL_PACKAGES[0].description
+    price: PKG_6M_OPT.price,
+    description: PKG_6M_OPT.description
   },
   PKG_12M: {
     key: 'PKG_12M',
-    packageId: RENTAL_PACKAGES[1].id,
-    label: RENTAL_PACKAGES[1].name,
-    shortLabel: RENTAL_PACKAGES[1].name,
+    packageId: PKG_12M_OPT.id,
+    label: PKG_12M_OPT.name,
+    shortLabel: PKG_12M_OPT.name,
     durationMonths: 12,
-    price: RENTAL_PACKAGES[1].price,
-    description: RENTAL_PACKAGES[1].description
+    price: PKG_12M_OPT.price,
+    description: PKG_12M_OPT.description
   }
 };
 
 const getTierPlanPrice = (tier: ServiceTier, plan: SubscriptionPlan): number =>
-  getPackagePrice(tier, plan === 'PKG_12M' ? 12 : 6);
+  getPackagePrice(tier, planKeyToDuration(plan));
 
 const PHONE_REGEX = /^0\d{9}$/;
 const CODE_REGEX = /^[A-Z0-9]{4,12}$/;
@@ -293,11 +305,7 @@ const isLogoutAction = (action?: string): boolean => {
 };
 
 const broadcastPlatformSync = () => {
-  try {
-    window.dispatchEvent(new CustomEvent(PLATFORM_SYNC_EVENT));
-  } catch {
-    // Bỏ qua nếu môi trường không hỗ trợ CustomEvent
-  }
+  emitPlatformSyncEvents();
 };
 
 export default function AdminTenantList() {
@@ -377,11 +385,11 @@ export default function AdminTenantList() {
     phone: '',
     email: '',
     address: '',
-    tier: 'PRO',
+    tier: 'ENTERPRISE',
     plan: 'PKG_6M',
     activatedAt: new Date().toISOString().split('T')[0],
     expiresAt: addMonthsISO(new Date().toISOString().split('T')[0], 6),
-    paidAmount: String(getTierPlanPrice('PRO', 'PKG_6M')),
+    paidAmount: String(getTierPlanPrice('ENTERPRISE', 'PKG_6M')),
     remainingDueDate: addDaysISO(new Date().toISOString().split('T')[0], 14),
     contractImage: '',
     notes: '',
@@ -391,8 +399,11 @@ export default function AdminTenantList() {
   });
 
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-  const adminName = sessionStorage.getItem('sys_core_admin_name') || 'Nguyễn Nhật Long';
+  const adminName =
+    cleanAdminDisplayName(sessionStorage.getItem('sys_core_admin_name') || '') ||
+    'Nguyễn Nhật Long';
   const adminUsername = sessionStorage.getItem('sys_core_username') || '';
   const rawSessionRole = sessionStorage.getItem('sys_core_role') as AdminRole | null;
   const roleMap = adminLang === 'en' ? ROLE_LABELS_EN : ROLE_LABELS_VI;
@@ -401,17 +412,15 @@ export default function AdminTenantList() {
       ? roleMap[rawSessionRole]
       : roleMap.SUPER_ADMIN;
 
-  const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
+  const todayStr = useMemo(() => formatLocalDateISO(new Date()), []);
   const currentMonthKey = useMemo(() => todayStr.slice(0, 7), [todayStr]);
+  const [overviewRevenueScope, setOverviewRevenueScope] = useState<'ALL' | 'MONTH'>('ALL');
 
-  const getTierDisplayName = (tier: ServiceTier) => {
-    if (tier === 'BASIC') return tr('admin.tierBasic');
-    if (tier === 'ENTERPRISE') return tr('admin.tierEnterprise');
-    return tr('admin.tierPro');
-  };
+  const getTierDisplayName = (tier: ServiceTier) =>
+    tier === 'BASIC' ? tr('admin.tierBasic') : tr('admin.tierEnterprise');
 
   const getPlanDisplayName = (plan: SubscriptionPlan) =>
-    plan === 'PKG_12M' ? tr('admin.pkg12m') : tr('admin.pkg6m');
+    formatPackageDurationLabel(planKeyToDuration(plan), adminLang);
 
   const logAction = (action: string, details: string) => {
     recordAdminAction(
@@ -479,147 +488,12 @@ export default function AdminTenantList() {
     const fetchBackendTenants = async () => {
       if (!hasRealCoreToken()) return;
       try {
-        const [res, billingRes] = await Promise.all([
-          coreAdminService.getTenants(),
-          coreAdminService.getBillingInvoices().catch(() => null),
-        ]);
-        const beInvoices = billingRes?.data || billingRes;
-        if (Array.isArray(beInvoices) && beInvoices.length > 0) {
-          localStorage.setItem('sys_platform_billing', JSON.stringify(beInvoices));
-        }
-        const list = res?.data || res;
-        if (Array.isArray(list)) {
-          const rawList = list as Array<Record<string, unknown>>;
-          const map: Record<string, { id: number; totalVehicles: number }> = {};
-          const byCode = new Map<string, Record<string, unknown>>();
-          rawList.forEach((item) => {
-            if (item?.companyCode && item?.id) {
-              const codeU = String(item.companyCode).toUpperCase();
-              map[codeU] = {
-                id: Number(item.id),
-                totalVehicles: Number(item.totalVehicles || 0),
-              };
-              byCode.set(codeU, item);
-            }
-          });
-          setBackendTenantMap(map);
-
-          const aliasMap: Record<string, string> = {
-            CTYA26: 'CTA2026',
-            COMPANY_A: 'CTA2026',
-            CTYB26: 'CTB2026',
-            COMPANY_B: 'CTB2026',
-            CTYC26: 'CTC2026',
-            COMPANY_C: 'CTC2026',
-          };
-
-          const synced = syncUnifiedPlatformData();
-          const currentTenants = [...synced.tenants];
-          const seenCodes = new Set(currentTenants.map((t) => String(t.code || '').toUpperCase()));
-          let changed = false;
-
-          // Đồng bộ ngược trạng thái/tên/mã/hạn gói từ Backend vào các bản ghi đã có
-          currentTenants.forEach((t, idx) => {
-            const cU = String(t.code || '').toUpperCase();
-            const canonicalCode = aliasMap[cU] || cU;
-            const matched = byCode.get(cU) || byCode.get(canonicalCode);
-            if (matched) {
-              const beTier: ServiceTier =
-                matched.plan === 'ENTERPRISE'
-                  ? 'ENTERPRISE'
-                  : matched.plan === 'PRO'
-                    ? 'PRO'
-                    : 'BASIC';
-              const beStatus: TenantStatus = matched.status === 'ACTIVE' ? 'ACTIVE' : 'SUSPENDED';
-              const beExpires = matched.planExpiresAt
-                ? String(matched.planExpiresAt).slice(0, 10)
-                : t.expiresAt;
-              const matchedName = String(matched.name ?? t.name);
-              const matchedCode = String(matched.companyCode ?? t.code).toUpperCase();
-              if (
-                t.name !== matchedName ||
-                t.code !== matchedCode ||
-                t.status !== beStatus ||
-                (beExpires && t.expiresAt !== beExpires)
-              ) {
-                currentTenants[idx] = {
-                  ...t,
-                  name: matchedName,
-                  code: matchedCode,
-                  email: String(matched.contactEmail || t.email || ''),
-                  phone: String(matched.contactPhone || t.phone || ''),
-                  address: String(matched.address || t.address || ''),
-                  status: beStatus,
-                  tier: beTier,
-                  expiresAt: beExpires || t.expiresAt,
-                };
-                changed = true;
-              }
-            }
-          });
-
-          rawList.forEach((item) => {
-            const codeU = String(item?.companyCode || '').toUpperCase();
-            if (!codeU || codeU === 'ORG_1') return;
-            const hasMatch =
-              seenCodes.has(codeU) ||
-              (codeU === 'CTA2026' && seenCodes.has('CTYA26')) ||
-              (codeU === 'CTB2026' && seenCodes.has('CTYB26')) ||
-              (codeU === 'CTC2026' && seenCodes.has('CTYC26'));
-            if (!hasMatch) {
-              const newId = `ORG_${String(item.id ?? '')}`;
-              const tierVal: ServiceTier =
-                item.plan === 'ENTERPRISE'
-                  ? 'ENTERPRISE'
-                  : item.plan === 'PRO'
-                    ? 'PRO'
-                    : 'BASIC';
-              const createdDate = item.createdAt
-                ? String(item.createdAt).slice(0, 10)
-                : todayStr;
-              const expiresDate = item.planExpiresAt
-                ? String(item.planExpiresAt).slice(0, 10)
-                : addMonthsISO(createdDate, 6);
-              const pkgPrice = getTierPlanPrice(tierVal, 'PKG_6M');
-              currentTenants.push({
-                id: newId,
-                name: String(item.name ?? ''),
-                code: codeU,
-                ownerName: Number(item.totalUsers || 0) === 0 ? 'Chưa khởi tạo' : 'Đã khởi tạo',
-                phone: String(item.contactPhone || ''),
-                email: String(item.contactEmail || ''),
-                address: String(item.address || tr('admin.unassigned')),
-                status: item.status === 'ACTIVE' ? 'ACTIVE' : 'SUSPENDED',
-                tier: tierVal,
-                plan: 'PKG_6M',
-                packagePrice: pkgPrice,
-                monthlyFee: Math.round(pkgPrice / 6),
-                paidAmount: pkgPrice,
-                remainingAmount: 0,
-                activatedAt: createdDate,
-                expiresAt: expiresDate,
-                evidenceHistory: [],
-                notes: 'Đồng bộ từ máy chủ Backend',
-                updatedAt: String(item.createdAt || new Date().toISOString()),
-              });
-              changed = true;
-            }
-          });
-
-          if (changed) {
-            commitUnifiedPlatformData(currentTenants, synced.invoices);
-            setTenants(currentTenants);
-          }
-
-          setVehicleCountMap((prev) => {
-            const next = { ...prev };
-            currentTenants.forEach((t) => {
-              const cU = String(t.code || '').toUpperCase();
-              const matched = byCode.get(cU) || byCode.get(aliasMap[cU] || '');
-              next[t.id] = matched ? Number(matched.totalVehicles || 0) : 0;
-            });
-            return next;
-          });
+        const snapshot = await syncPlatformDataFromBackend();
+        if (snapshot) {
+          setTenants(snapshot.tenants);
+          setInvoices(snapshot.invoices);
+          setBackendTenantMap(snapshot.backendTenantMap);
+          setVehicleCountMap(snapshot.vehicleCountMap);
         }
       } catch {
         // fallback giữ nguyên dữ liệu local
@@ -629,10 +503,12 @@ export default function AdminTenantList() {
 
     const handleSync = () => loadData();
     window.addEventListener(PLATFORM_SYNC_EVENT, handleSync);
+    window.addEventListener(LEGACY_PLATFORM_SYNC_EVENT, handleSync);
     window.addEventListener('storage', handleSync);
     return () => {
       window.clearTimeout(initialTimer);
       window.removeEventListener(PLATFORM_SYNC_EVENT, handleSync);
+      window.removeEventListener(LEGACY_PLATFORM_SYNC_EVENT, handleSync);
       window.removeEventListener('storage', handleSync);
     };
   }, [activeSection]);
@@ -775,17 +651,13 @@ export default function AdminTenantList() {
   }, [tenants, invoices, vehicleCountMap, devices]);
 
   const currentMonthRevenueDetails = useMemo(() => {
-    const monthInvoices = invoices.filter((inv) => {
-      const dateRef = inv.startDate || inv.updatedAt || '';
-      return dateRef.startsWith(currentMonthKey);
-    });
-
-    const sourceList =
-      monthInvoices.length > 0
-        ? monthInvoices
+    const allInvoiceItems =
+      invoices.length > 0
+        ? invoices
         : tenants.map((t) => {
+          const safeTier: ServiceTier = t.tier === 'BASIC' ? 'BASIC' : 'ENTERPRISE';
           const total =
-            t.packagePrice || getTierPlanPrice(t.tier || 'PRO', t.plan);
+            t.packagePrice || getTierPlanPrice(safeTier, t.plan);
           const paid =
             typeof t.paidAmount === 'number'
               ? t.paidAmount
@@ -798,13 +670,13 @@ export default function AdminTenantList() {
             tenantId: t.id,
             tenantName: t.name,
             tenantCode: t.code,
-            tier: t.tier || 'PRO',
-            tierName: SERVICE_TIERS[t.tier || 'PRO'].label,
+            tier: safeTier,
+            tierName: SERVICE_TIERS[safeTier].label,
             packageId: PACKAGE_CONFIGS[t.plan].packageId,
             packageName: PACKAGE_CONFIGS[t.plan].label,
             duration: PACKAGE_CONFIGS[t.plan].durationMonths,
             totalAmount: total,
-            paidAmount: paid,
+            paidAmount: Math.min(total, Math.max(0, paid)),
             startDate: t.activatedAt || todayStr,
             endDate: t.expiresAt || todayStr,
             dueDate: t.expiresAt || todayStr,
@@ -813,14 +685,23 @@ export default function AdminTenantList() {
           };
         });
 
+    const sourceList =
+      overviewRevenueScope === 'MONTH'
+        ? allInvoiceItems.filter((inv) => {
+            const dateRef = inv.startDate || inv.updatedAt || '';
+            return dateRef.startsWith(currentMonthKey);
+          })
+        : allInvoiceItems;
+
     const totalBooked = sourceList.reduce(
-      (sum, item) => sum + (item.totalAmount || 0),
+      (sum, item) => sum + Math.max(0, Number(item.totalAmount) || 0),
       0
     );
-    const totalCollected = sourceList.reduce(
-      (sum, item) => sum + Math.min(item.totalAmount || 0, item.paidAmount || 0),
-      0
-    );
+    const totalCollected = sourceList.reduce((sum, item) => {
+      const total = Math.max(0, Number(item.totalAmount) || 0);
+      const paid = Math.min(total, Math.max(0, Number(item.paidAmount) || 0));
+      return sum + paid;
+    }, 0);
     const totalPending = Math.max(0, totalBooked - totalCollected);
 
     return {
@@ -830,7 +711,7 @@ export default function AdminTenantList() {
       totalCollected,
       totalPending
     };
-  }, [invoices, tenants, currentMonthKey, todayStr]);
+  }, [invoices, tenants, currentMonthKey, todayStr, overviewRevenueScope]);
 
   const filteredTenants = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -884,16 +765,11 @@ export default function AdminTenantList() {
   }, [isHistoryModalOpen, adminAccountsVersion]);
 
   const formatAuditAdminLabel = (log: AdminAuditLog): string => {
-    const rawAdmin = (log.admin || adminName || '').trim();
+    const rawAdmin = cleanAdminDisplayName(log.admin || adminName || '');
     if (!rawAdmin) return adminName;
-    if (rawAdmin.includes('(') && rawAdmin.includes(')')) return rawAdmin;
-    const rawWithUsername = log as AdminAuditLog & { username?: string };
-    if (rawWithUsername.username) {
-      return `${rawAdmin} (${rawWithUsername.username})`;
-    }
     const matched = adminAccountsMap[rawAdmin.toLowerCase()];
     if (matched) {
-      return `${matched.fullName} (${matched.username})`;
+      return cleanAdminDisplayName(matched.fullName) || matched.username;
     }
     return rawAdmin;
   };
@@ -902,7 +778,8 @@ export default function AdminTenantList() {
     const set = new Set<string>();
     try {
       getAdminAccounts().forEach((acc) => {
-        set.add(`${acc.fullName} (${acc.username})`);
+        const clean = cleanAdminDisplayName(acc.fullName) || acc.username;
+        if (clean) set.add(clean);
       });
     } catch {
       // Giữ lại danh sách từ lịch sử nếu không đọc được tài khoản
@@ -953,11 +830,11 @@ export default function AdminTenantList() {
       phone: '',
       email: '',
       address: '',
-      tier: 'PRO',
+      tier: 'ENTERPRISE',
       plan: 'PKG_6M',
       activatedAt: todayStr,
       expiresAt: addMonthsISO(todayStr, 6),
-      paidAmount: String(getTierPlanPrice('PRO', 'PKG_6M')),
+      paidAmount: String(getTierPlanPrice('ENTERPRISE', 'PKG_6M')),
       remainingDueDate: addDaysISO(todayStr, 14),
       contractImage: '',
       notes: '',
@@ -969,7 +846,7 @@ export default function AdminTenantList() {
   };
 
   const openEditModal = (tenant: TenantRecord) => {
-    const currentTier = tenant.tier || 'PRO';
+    const currentTier: ServiceTier = tenant.tier === 'BASIC' ? 'BASIC' : 'ENTERPRISE';
     const currentPrice =
       tenant.packagePrice || getTierPlanPrice(currentTier, tenant.plan);
     const currentPaid =
@@ -1145,7 +1022,8 @@ export default function AdminTenantList() {
       const dueErr = validatePartialDueDate(
         formValues.remainingDueDate,
         formValues.expiresAt,
-        todayStr
+        todayStr,
+        adminLang
       );
       if (dueErr) {
         setFormError(dueErr);
@@ -1329,12 +1207,7 @@ export default function AdminTenantList() {
       let newId = `COMPANY_${generateTimestampToken()}`;
       if (hasRealCoreToken()) {
         try {
-          const bePlan =
-            formValues.tier === 'ENTERPRISE'
-              ? 'ENTERPRISE'
-              : formValues.tier === 'BASIC'
-                ? 'STARTER'
-                : 'PRO';
+          const bePlan = formValues.tier === 'BASIC' ? 'STARTER' : 'ENTERPRISE';
           const beCreated = await coreAdminService.createTenant({
             name: cleanName,
             companyCode: cleanCode,
@@ -1685,7 +1558,7 @@ export default function AdminTenantList() {
   };
 
   const inputClass =
-    'h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 focus:border-rose-500 focus:outline-none';
+    'h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/15 focus:outline-none transition-shadow';
 
   const currentPageTitle =
     activeSection === 'overview'
@@ -1700,222 +1573,395 @@ export default function AdminTenantList() {
               ? tr('admin.devicesMenu')
               : tr('admin.tabTenants');
 
+  const currentPageSubtitle =
+    activeSection === 'overview'
+      ? adminLang === 'en'
+        ? 'Monitor enterprises, fleet scale, billing health and platform revenue in real time.'
+        : 'Giám sát doanh nghiệp, quy mô đội xe, tình trạng gói thuê và doanh thu toàn hệ thống.'
+      : activeSection === 'billing'
+        ? adminLang === 'en'
+          ? 'Manage 6-month / 12-month rental subscriptions, payment status and overdue receivables.'
+          : 'Quản lý gói thuê 6 tháng / 12 tháng, đối soát công nợ và trạng thái thanh toán.'
+        : activeSection === 'dashboard'
+          ? adminLang === 'en'
+            ? 'Analyze platform revenue trends, subscription tier mix and enterprise growth.'
+            : 'Phân tích tăng trưởng doanh thu, cơ cấu gói dịch vụ và hiệu quả thu hồi công nợ.'
+          : activeSection === 'accounts'
+            ? adminLang === 'en'
+              ? 'Manage system administrator and enterprise access accounts across DriveLinker Core.'
+              : 'Quản trị tài khoản truy cập nền tảng và phân quyền người dùng doanh nghiệp.'
+            : activeSection === 'devices'
+              ? adminLang === 'en'
+                ? 'Track AI DMS cameras, GPS trackers, stock inventory and tenant vehicle links.'
+                : 'Theo dõi tồn kho thiết bị Camera AI, định vị GPS và liên kết phương tiện doanh nghiệp.'
+              : adminLang === 'en'
+                ? 'Manage registered transport enterprises, service plans and direct impersonation access.'
+                : 'Quản lý danh sách doanh nghiệp vận tải, hạng gói dịch vụ và truy cập điều hành.';
+
+  const adminNavItems = [
+    {
+      id: 'overview' as const,
+      label: tr('admin.overviewMenu'),
+      icon: LayoutGrid,
+      hoverAnim: 'group-hover:rotate-12 group-hover:scale-110 group-hover:text-sky-400'
+    },
+    {
+      id: 'tenants' as const,
+      label: tr('admin.tabTenants'),
+      icon: Building2,
+      hoverAnim: 'group-hover:translate-x-0.5 group-hover:scale-110 group-hover:text-cyan-400'
+    },
+    {
+      id: 'accounts' as const,
+      label: tr('admin.accountsMenu'),
+      icon: Users,
+      hoverAnim: 'group-hover:-translate-y-0.5 group-hover:scale-110 group-hover:text-indigo-400'
+    },
+    {
+      id: 'billing' as const,
+      label: tr('admin.tabBilling'),
+      icon: Receipt,
+      hoverAnim: 'group-hover:scale-110 group-hover:rotate-6 group-hover:text-emerald-400'
+    },
+    {
+      id: 'dashboard' as const,
+      label: tr('admin.tabDashboard'),
+      icon: BarChart3,
+      hoverAnim: 'group-hover:scale-110 group-hover:text-amber-400'
+    },
+    {
+      id: 'devices' as const,
+      label: tr('admin.devicesMenu'),
+      icon: Video,
+      hoverAnim: 'group-hover:scale-110 group-hover:-rotate-6 group-hover:text-sky-400'
+    }
+  ];
+
+  const adminInitials = adminName
+    .trim()
+    .split(/\s+/)
+    .slice(-1)[0]?.[0]
+    ?.toUpperCase() || 'A';
+
   return (
-    <div className="min-h-screen bg-[#F4F6F9] text-slate-800 flex flex-col font-sans">
-      <div className="flex-1 flex min-h-0">
-        <aside className="w-60 bg-white border-r border-slate-200/90 flex flex-col justify-between shrink-0">
-          <div className="p-4 space-y-6">
-            <div className="flex items-center gap-3 px-1">
-              <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shadow-2xs shrink-0">
-                <Car className="w-5 h-5" />
+    <div className="flex h-dvh bg-[#F1F5F9] text-slate-800 font-sans overflow-hidden relative">
+      {/* Mobile Sidebar Drawer (< 1024px) */}
+      {isMobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 lg:hidden bg-slate-900/60 backdrop-blur-[1px] flex"
+          onClick={() => setIsMobileMenuOpen(false)}
+        >
+          <aside
+            className="w-72 max-w-[85vw] h-full bg-[#0F172A] text-slate-300 flex flex-col justify-between shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex-1 overflow-y-auto">
+              <div className="h-16 flex items-center justify-between px-5 border-b border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSection('overview');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className="flex items-center gap-2.5 cursor-pointer text-left"
+                >
+                  <div className="w-9 h-9 bg-gradient-to-tr from-[#0284C7] to-[#0EA5E9] rounded-xl flex items-center justify-center shadow-md shadow-sky-500/20 shrink-0">
+                    <Truck className="w-5 h-5 text-white" />
+                  </div>
+                  <div>
+                    <div className="text-white font-bold text-base leading-tight tracking-wide">
+                      DriveLinker
+                    </div>
+                    <div className="text-[9px] text-slate-400 font-semibold tracking-widest uppercase">
+                      Drive Safe - Arrive Alive
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  aria-label="Đóng menu"
+                  className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-              <div className="min-w-0">
-                <div className="font-bold text-slate-900 text-base leading-tight truncate">
-                  DriveLinker
-                </div>
-                <div className="text-[11px] text-slate-500 leading-tight mt-0.5 truncate">
-                  {tr('admin.brandSub')}
-                </div>
+
+              <div className="py-5 px-3">
+                <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-3 px-3 flex items-center justify-between">
+                  <span>MENU</span>
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                </p>
+                <nav className="space-y-1.5">
+                  {adminNavItems.map((item) => {
+                    const Icon = item.icon;
+                    const active = activeSection === item.id;
+                    return (
+                      <button
+                        key={`mobile-nav-${item.id}`}
+                        type="button"
+                        onClick={() => {
+                          setActiveSection(item.id);
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium transition-all relative overflow-hidden cursor-pointer ${
+                          active
+                            ? 'bg-gradient-to-r from-sky-500/20 via-sky-500/10 to-transparent text-sky-400 font-bold'
+                            : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+                        }`}
+                      >
+                        {active && (
+                          <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1.5 h-6 bg-[#0EA5E9] rounded-r-full shadow-[0_0_10px_#0EA5E9]" />
+                        )}
+                        <span
+                          className={`p-1.5 rounded-lg ${
+                            active ? 'bg-sky-500/20 text-sky-400' : 'text-slate-400'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4 shrink-0" />
+                        </span>
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </nav>
               </div>
             </div>
 
-            <div className="space-y-1">
-              <div className="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                {tr('admin.systemGroup')}
-              </div>
-
+            <div className="p-4 border-t border-slate-800/80">
               <button
                 type="button"
-                onClick={() => setActiveSection('overview')}
-                className={`w-full px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 transition-colors cursor-pointer ${activeSection === 'overview'
-                  ? 'bg-rose-50/90 text-rose-600'
-                  : 'text-slate-700 hover:bg-slate-50'
-                  }`}
+                onClick={() => {
+                  setIsMobileMenuOpen(false);
+                  handleLogout();
+                }}
+                className="w-full flex items-center gap-3 px-4 py-3 text-slate-300 hover:text-rose-400 hover:bg-rose-500/10 rounded-xl transition-colors font-medium text-sm cursor-pointer"
               >
-                <LayoutGrid className="w-4 h-4 shrink-0" />
-                <span>{tr('admin.overviewMenu')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveSection('tenants')}
-                className={`w-full px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 transition-colors cursor-pointer ${activeSection === 'tenants'
-                  ? 'bg-rose-50/90 text-rose-600'
-                  : 'text-slate-700 hover:bg-slate-50'
-                  }`}
-              >
-                <Building2 className="w-4 h-4 shrink-0" />
-                <span>{tr('admin.tabTenants')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveSection('accounts')}
-                className={`w-full px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 transition-colors cursor-pointer ${activeSection === 'accounts'
-                  ? 'bg-rose-50/90 text-rose-600'
-                  : 'text-slate-700 hover:bg-slate-50'
-                  }`}
-              >
-                <Users className="w-4 h-4 shrink-0" />
-                <span>{tr('admin.accountsMenu')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveSection('billing')}
-                className={`w-full px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 transition-colors cursor-pointer ${activeSection === 'billing'
-                  ? 'bg-rose-50/90 text-rose-600'
-                  : 'text-slate-700 hover:bg-slate-50'
-                  }`}
-              >
-                <Receipt className="w-4 h-4 shrink-0" />
-                <span>{tr('admin.tabBilling')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveSection('dashboard')}
-                className={`w-full px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 transition-colors cursor-pointer ${activeSection === 'dashboard'
-                  ? 'bg-rose-50/90 text-rose-600'
-                  : 'text-slate-700 hover:bg-slate-50'
-                  }`}
-              >
-                <BarChart3 className="w-4 h-4 shrink-0" />
-                <span>{tr('admin.tabDashboard')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveSection('devices')}
-                className={`w-full px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 transition-colors cursor-pointer ${activeSection === 'devices'
-                  ? 'bg-rose-50/90 text-rose-600'
-                  : 'text-slate-700 hover:bg-slate-50'
-                  }`}
-              >
-                <Video className="w-4 h-4 shrink-0" />
-                <span>{tr('admin.devicesMenu')}</span>
+                <LogOut className="w-5 h-5 shrink-0" />
+                <span>{tr('nav.logout')}</span>
               </button>
             </div>
-          </div>
+          </aside>
+        </div>
+      )}
 
-          <div className="p-4 border-t border-slate-100">
+      {/* Desktop Dark Navy Sidebar — đồng bộ 100% với DashboardLayout */}
+      <aside className="hidden lg:flex w-[var(--dl-sidebar-width,16.25rem)] bg-[#0F172A] text-slate-300 flex-col justify-between shrink-0 z-40">
+        <div className="flex-1 overflow-auto overflow-x-hidden">
+          <div className="h-16 flex items-center px-6 border-b border-slate-800 shrink-0">
             <button
               type="button"
-              onClick={handleLogout}
-              className="w-full px-3 py-2 rounded-lg text-xs font-medium text-slate-700 hover:bg-rose-50 hover:text-rose-600 flex items-center gap-2.5 transition-colors cursor-pointer"
+              onClick={() => setActiveSection('overview')}
+              className="flex items-center gap-3 group cursor-pointer text-left"
             >
-              <LogOut className="w-4 h-4 text-slate-500 shrink-0" />
-              <span>{tr('nav.logout')}</span>
-            </button>
-          </div>
-        </aside>
-
-        <div className="flex-1 min-w-0 px-6 lg:px-8 py-6 space-y-5">
-          {activeSection !== 'accounts' && (
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-lg bg-rose-50 border border-rose-200/80 text-rose-600 flex items-center justify-center shrink-0 [&_svg]:w-5 [&_svg]:h-5">
-                  {activeSection === 'overview' ? (
-                    <LayoutGrid className="w-4 h-4" />
-                  ) : activeSection === 'devices' ? (
-                    <Video className="w-4 h-4" />
-                  ) : activeSection === 'billing' ? (
-                    <Receipt className="w-4 h-4" />
-                  ) : activeSection === 'dashboard' ? (
-                    <BarChart3 className="w-4 h-4" />
-                  ) : (
-                    <Building2 className="w-4 h-4" />
-                  )}
+              <div className="w-9 h-9 bg-gradient-to-tr from-[#0284C7] to-[#0EA5E9] rounded-xl flex items-center justify-center shadow-md shadow-sky-500/20 transition-all duration-300 group-hover:scale-105 group-hover:shadow-sky-500/40 shrink-0">
+                <Truck className="w-5 h-5 text-white transition-transform duration-300 group-hover:translate-x-0.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-white font-bold text-lg leading-tight tracking-wide truncate">
+                  DriveLinker
                 </div>
-                <div>
-                  <h1 className="text-xl font-bold text-slate-900 leading-tight">
-                    {currentPageTitle}
-                  </h1>
+                <div className="text-[10px] text-slate-400 font-semibold tracking-widest uppercase truncate">
+                  Drive Safe - Arrive Alive
                 </div>
               </div>
+            </button>
+          </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setAdminLang(toggleAdminLang())}
-                  className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
-                  title={adminLang === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
-                >
-                  <Globe className="w-3.5 h-3.5 text-rose-600" />
-                  <span>{adminLang === 'vi' ? 'VI' : 'EN'}</span>
-                </button>
+          <div className="py-6 px-3">
+            <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-4 px-3 flex items-center justify-between">
+              <span>MENU</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            </p>
 
-                <button
-                  type="button"
-                  onClick={openHistoryModal}
-                  className="h-9 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-2 transition-colors cursor-pointer shadow-2xs"
-                >
-                  <History className="w-3.5 h-3.5 text-slate-500" />
-                  <span>{tr('admin.historyBtn')}</span>
-                  <span className="px-1.5 py-0.2 rounded-full bg-slate-100 text-[11px] text-slate-600 tabular-nums">
-                    {sessionLogs.length}
-                  </span>
-                </button>
+            <nav className="space-y-1.5">
+              {adminNavItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeSection === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveSection(item.id)}
+                    className={`group w-full flex items-center justify-between px-3.5 py-3 font-medium transition-all duration-300 rounded-xl relative overflow-hidden select-none cursor-pointer ${
+                      active
+                        ? 'bg-gradient-to-r from-sky-500/20 via-sky-500/10 to-transparent text-sky-400 font-bold shadow-sm'
+                        : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+                    }`}
+                  >
+                    {active && (
+                      <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1.5 h-6 bg-[#0EA5E9] rounded-r-full shadow-[0_0_10px_#0EA5E9]" />
+                    )}
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`p-1.5 rounded-lg transition-all duration-300 shrink-0 ${
+                          active
+                            ? 'bg-sky-500/20 text-sky-400'
+                            : 'text-slate-400 group-hover:text-white group-hover:bg-slate-800'
+                        }`}
+                      >
+                        <Icon
+                          className={`w-5 h-5 transition-transform duration-300 ease-out ${item.hoverAnim}`}
+                        />
+                      </div>
+                      <span className="text-sm tracking-wide truncate">{item.label}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+        </div>
+
+        <div className="p-4 flex flex-col gap-3 shrink-0 border-t border-slate-800/80">
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="group w-full flex items-center gap-3 px-4 py-3 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-xl transition-all duration-300 font-medium text-sm border border-transparent hover:border-rose-500/20 cursor-pointer"
+          >
+            <div className="p-1 rounded-lg text-slate-400 group-hover:text-rose-400 transition-colors">
+              <LogOut className="w-5 h-5 transition-transform duration-300 group-hover:-translate-x-1 group-hover:scale-110" />
+            </div>
+            <span>{tr('nav.logout')}</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Column: White Top Header + Scrollable #F8FAFC Workspace */}
+      <div className="flex-1 flex flex-col h-dvh min-w-0 overflow-hidden relative">
+        <header className="h-14 sm:h-16 bg-white border-b border-slate-200 flex items-center justify-between lg:justify-end gap-2 px-3 sm:px-6 shrink-0 z-30 shadow-sm">
+          {/* Mobile menu button + compact brand */}
+          <div className="flex lg:hidden items-center gap-2 min-w-0 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsMobileMenuOpen(true)}
+              aria-label="Mở menu điều hướng"
+              className="w-9 h-9 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-transform"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSection('overview')}
+              className="flex items-center gap-2 cursor-pointer shrink-0"
+            >
+              <div className="w-8 h-8 bg-gradient-to-tr from-[#0284C7] to-[#0EA5E9] rounded-lg flex items-center justify-center shrink-0 shadow-xs">
+                <Truck className="w-4 h-4 text-white" />
+              </div>
+              <span className="hidden sm:inline font-bold text-sm text-slate-900 whitespace-nowrap">
+                DriveLinker
+              </span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+            {/* System Platform Context Pill */}
+            <div className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50/70 text-xs font-semibold text-sky-900 shadow-2xs shrink-0">
+              <Building2 className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+              <span className="truncate">{tr('admin.brandSub')}</span>
+            </div>
+
+            {/* Language Switcher */}
+            <button
+              type="button"
+              onClick={() => setAdminLang(toggleAdminLang())}
+              className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg border border-slate-200 hover:border-sky-300 hover:bg-sky-50/50 text-[11px] sm:text-xs font-bold text-slate-700 transition-all shadow-2xs shrink-0 cursor-pointer"
+              title={adminLang === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
+            >
+              <Globe className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+              <span>{adminLang === 'vi' ? 'VI' : 'EN'}</span>
+            </button>
+
+            {/* System Activity History */}
+            <button
+              type="button"
+              onClick={openHistoryModal}
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 hover:border-sky-300 hover:bg-sky-50/50 text-[11px] sm:text-xs font-semibold text-slate-700 transition-all shadow-2xs shrink-0 cursor-pointer"
+              title={tr('admin.historyBtn')}
+            >
+              <History className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+              <span className="hidden md:inline">{tr('admin.historyBtn')}</span>
+              <span className="px-1.5 py-0.2 rounded-full bg-sky-50 border border-sky-100 text-[10px] font-bold text-sky-700 tabular-nums">
+                {sessionLogs.length}
+              </span>
+            </button>
+
+            <div className="hidden sm:block w-px h-6 bg-slate-200 shrink-0" />
+
+            {/* Admin Profile */}
+            <div className="flex items-center gap-2.5 p-0.5 sm:p-1 rounded-lg shrink-0">
+              <div className="w-8 h-8 rounded-full bg-sky-100 text-sky-600 border border-sky-200 flex items-center justify-center font-bold text-xs shrink-0">
+                {adminInitials}
+              </div>
+              <div className="hidden md:block leading-none">
+                <p className="text-xs font-bold text-slate-800">{adminName}</p>
+                <p className="text-[10px] text-slate-500 mt-1 font-medium tracking-wide">
+                  {adminLang === 'en' ? 'Core Portal' : 'Cổng quản trị'} •{' '}
+                  <span className="text-sky-600 font-bold uppercase">{roleBadgeText}</span>
+                </p>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <div className="flex-1 overflow-auto bg-[#F8FAFC] p-3.5 sm:p-6 pb-6 min-w-0">
+          <div className="w-full max-w-[var(--dl-page-max-width,112rem)] mx-auto space-y-4 sm:space-y-5">
+            {/* Breadcrumb & Page Title Bar — đồng bộ 100% với Overview */}
+            <div className="flex flex-col sm:flex-row justify-between sm:items-end gap-3 sm:gap-4">
+              <div className="min-w-0">
+                <div className="flex items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5">
+                  <span>MENU</span>
+                  <ChevronRight className="w-3 h-3 mx-1.5 shrink-0" />
+                  <span className="text-sky-600 truncate">{currentPageTitle}</span>
+                </div>
+                <h2 className="text-xl sm:text-3xl font-extrabold text-slate-900 tracking-tight leading-tight">
+                  {currentPageTitle}
+                </h2>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  {currentPageSubtitle}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto shrink-0">
+                {activeSection === 'tenants' && (
+                  <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-xs">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('table')}
+                      className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
+                        viewMode === 'table'
+                          ? 'bg-[#0F172A] text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {tr('admin.viewTable')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('cards')}
+                      className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
+                        viewMode === 'cards'
+                          ? 'bg-[#0F172A] text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {tr('admin.viewCards')}
+                    </button>
+                  </div>
+                )}
 
                 {(activeSection === 'tenants' || activeSection === 'overview') && (
                   <button
                     type="button"
                     onClick={openCreateModal}
-                    className="h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+                    className="h-9 px-4 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-xs shadow-sky-500/20 active:scale-95"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>{tr('admin.addNewBtn')}</span>
                   </button>
                 )}
-
-                <div className="h-9 px-3 rounded-lg border border-slate-200 bg-white flex items-center gap-2">
-                  <UserCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                  <div className="leading-tight">
-                    <div className="text-xs font-bold text-slate-900">{adminName}</div>
-                    <div className="text-[10px] font-semibold text-slate-400">
-                      {roleBadgeText}
-                    </div>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  title={tr('nav.logout')}
-                  className="h-9 w-9 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-500 hover:text-rose-600 inline-flex items-center justify-center transition-colors cursor-pointer shadow-2xs"
-                >
-                  <LogOut className="w-4 h-4" />
-                </button>
               </div>
             </div>
-          )}
-
-          {activeSection === 'tenants' && (
-            <div className="flex items-center justify-end">
-              <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1 text-xs shadow-2xs">
-                <button
-                  type="button"
-                  onClick={() => setViewMode('table')}
-                  className={`px-3 py-1.5 rounded-md font-semibold cursor-pointer ${viewMode === 'table'
-                    ? 'bg-[#0B1324] text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                >
-                  {tr('admin.viewTable')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode('cards')}
-                  className={`px-3 py-1.5 rounded-md font-semibold cursor-pointer ${viewMode === 'cards'
-                    ? 'bg-[#0B1324] text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                >
-                  {tr('admin.viewCards')}
-                </button>
-              </div>
-            </div>
-          )}
 
           {activeSection === 'dashboard' ? (
             <AdminDashboard onNavigateSection={(sec) => setActiveSection(sec)} />
@@ -1926,164 +1972,264 @@ export default function AdminTenantList() {
           ) : activeSection === 'devices' ? (
             <AdminDevices embedded />
           ) : activeSection === 'overview' ? (
-            <main className="space-y-5">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <main className="space-y-4 sm:space-y-5">
+              {/* HÀNG 1: 5 THẺ KPI ĐỒNG BỘ 100% PHONG CÁCH OVERVIEW */}
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
                 <button
                   type="button"
                   onClick={() => setActiveSection('tenants')}
-                  className="bg-white rounded-xl border border-slate-200/90 p-5 text-left hover:border-rose-300 transition-colors cursor-pointer shadow-2xs flex flex-col justify-between min-h-[118px]"
+                  className="group bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 text-left hover:border-sky-300 hover:shadow-xs hover:-translate-y-0.5 transition-all duration-200 cursor-pointer flex flex-col justify-between min-h-[124px]"
                 >
-                  <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    <span>{tr('admin.cardTenants')}</span>
-                    <span className="w-7 h-7 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center">
-                      <Building2 className="w-3.5 h-3.5" />
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      {tr('admin.cardTotalTenants')}
+                    </span>
+                    <span className="p-2 rounded-xl bg-sky-50 text-sky-600 border border-sky-100/80 shrink-0 transition-transform duration-200 group-hover:scale-110">
+                      <Building2 className="w-4 h-4" />
                     </span>
                   </div>
-                  <div className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">
-                    {metrics.total}
-                  </div>
-                  <div className="text-xs text-slate-500 mt-1">
-                    {tr('admin.cardTenantsSub')}
+                  <div className="mt-2">
+                    <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums leading-none">
+                      {metrics.total}
+                    </div>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-500 truncate">
+                        {tr('admin.cardTenantsSub')}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[10px] font-bold text-slate-600 shrink-0">
+                        100%
+                      </span>
+                    </div>
                   </div>
                 </button>
 
                 <button
                   type="button"
-                  onClick={openHistoryModal}
-                  className="bg-white rounded-xl border border-slate-200/90 p-5 text-left hover:border-emerald-300 transition-colors cursor-pointer shadow-2xs flex flex-col justify-between min-h-[118px]"
+                  onClick={() => setActiveSection('tenants')}
+                  className="group bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 text-left hover:border-emerald-300 hover:shadow-xs hover:-translate-y-0.5 transition-all duration-200 cursor-pointer flex flex-col justify-between min-h-[124px]"
                 >
-                  <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    <span>{tr('admin.cardActivity')}</span>
-                    <span className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                      <Clock className="w-3.5 h-3.5" />
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      {tr('admin.statusActive')}
+                    </span>
+                    <span className="p-2 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100/80 shrink-0 transition-transform duration-200 group-hover:scale-110">
+                      <CheckCircle2 className="w-4 h-4" />
                     </span>
                   </div>
-                  <div className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">
-                    {sessionLogs.length}
+                  <div className="mt-2">
+                    <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums leading-none">
+                      {metrics.active}
+                    </div>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-500 truncate">
+                        {metrics.partialCount} {tr('admin.statusPartial').toLowerCase()} · {metrics.suspended} {tr('admin.statusSuspended').toLowerCase()}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-[10px] font-bold text-emerald-700 shrink-0">
+                        {tr('admin.statusActive')}
+                      </span>
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-500 mt-1">
-                    {tr('admin.cardActivitySub')}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('devices')}
+                  className="group bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 text-left hover:border-indigo-300 hover:shadow-xs hover:-translate-y-0.5 transition-all duration-200 cursor-pointer flex flex-col justify-between min-h-[124px]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      {tr('admin.cardFleetScale')}
+                    </span>
+                    <span className="p-2 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100/80 shrink-0 transition-transform duration-200 group-hover:scale-110">
+                      <Car className="w-4 h-4" />
+                    </span>
+                  </div>
+                  <div className="mt-2">
+                    <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums leading-none">
+                      {metrics.totalRegisteredVehicles}
+                    </div>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-500 truncate tabular-nums">
+                        {adminLang === 'en'
+                          ? `${metrics.linkedDevicesCount} linked (${metrics.activeLinkedDevicesCount} live)`
+                          : `${metrics.linkedDevicesCount} TB (${metrics.activeLinkedDevicesCount} hoạt động)`}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-[10px] font-bold text-indigo-700 shrink-0">
+                        {adminLang === 'en' ? 'Fleet' : 'Đội xe'}
+                      </span>
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('billing')}
+                  className="group bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 text-left hover:border-amber-300 hover:shadow-xs hover:-translate-y-0.5 transition-all duration-200 cursor-pointer flex flex-col justify-between min-h-[124px]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      {tr('admin.cardExpiryWarn')}
+                    </span>
+                    <span className="p-2 rounded-xl bg-amber-50 text-amber-600 border border-amber-100/80 shrink-0 transition-transform duration-200 group-hover:scale-110">
+                      <Clock className="w-4 h-4" />
+                    </span>
+                  </div>
+                  <div className="mt-2">
+                    <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums leading-none">
+                      {metrics.expiring15Days}
+                    </div>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-500 truncate">
+                        {tr('admin.cardExpiryWarnSub')}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-amber-50 text-[10px] font-bold text-amber-700 shrink-0">
+                        {adminLang === 'en' ? '15d' : 'Gia hạn'}
+                      </span>
+                    </div>
+                  </div>
+                </button>
+
+                {/* Thẻ Công nợ cần thu — đồng bộ style thẻ cảnh báo nổi bật bên phải của Overview */}
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('billing')}
+                  className="col-span-2 lg:col-span-1 group p-4 sm:p-5 rounded-2xl border border-rose-100 bg-white hover:border-rose-300 hover:shadow-xs hover:-translate-y-0.5 text-left cursor-pointer transition-all duration-200 relative overflow-hidden flex flex-col justify-between min-h-[124px]"
+                >
+                  <div className="absolute top-0 right-0 w-24 h-24 lg:w-20 lg:h-20 bg-rose-500/10 rounded-bl-full pointer-events-none transition-all group-hover:scale-110" />
+                  <div className="flex justify-between items-start relative z-10 gap-2">
+                    <span className="text-[10px] font-bold text-rose-600 uppercase tracking-wider">
+                      {adminLang === 'en' ? 'PENDING RECEIVABLES' : 'CÔNG NỢ CẦN THU'}
+                    </span>
+                    <div className="p-2 bg-rose-100/80 text-rose-600 rounded-xl transition-transform duration-200 group-hover:scale-110 shadow-xs shrink-0">
+                      <AlertTriangle className="w-4 h-4" />
+                    </div>
+                  </div>
+                  <div className="relative z-10 mt-2">
+                    <div className="text-xl sm:text-2xl font-black text-rose-600 tracking-tight leading-none tabular-nums">
+                      {currentMonthRevenueDetails.totalPending.toLocaleString('vi-VN')} ₫
+                    </div>
+                    <p className="text-[11px] font-semibold text-rose-600/90 mt-2 flex items-center gap-1.5">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          currentMonthRevenueDetails.totalPending > 0
+                            ? 'bg-rose-500 animate-pulse'
+                            : 'bg-emerald-500'
+                        }`}
+                      />
+                      <span className="truncate">
+                        {currentMonthRevenueDetails.totalPending > 0
+                          ? adminLang === 'en'
+                            ? 'Requires settlement check'
+                            : 'Cần đối soát công nợ'
+                          : adminLang === 'en'
+                            ? 'All invoices collected'
+                            : 'Đã thu đủ 100%'}
+                      </span>
+                    </p>
                   </div>
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="bg-white rounded-xl border border-slate-200/90 p-5 shadow-2xs flex flex-col justify-between min-h-[124px]">
-                  <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    <span>{tr('admin.cardTotalTenants')}</span>
-                    <span className="w-7 h-7 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center">
-                      <Building2 className="w-3.5 h-3.5" />
-                    </span>
-                  </div>
-                  <div className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">
-                    {metrics.total}
-                  </div>
-                  <div className="text-xs mt-1.5 flex items-center gap-2 flex-wrap">
-                    <span className="text-emerald-600 font-semibold">
-                      {metrics.active} {tr('admin.statusActive').toLowerCase()}
-                    </span>
-                    <span className="text-slate-300">·</span>
-                    <span className="text-amber-700 font-medium">
-                      {metrics.partialCount} {tr('admin.statusPartial').toLowerCase()}
-                    </span>
-                    <span className="text-slate-300">·</span>
-                    <span className="text-rose-600 font-medium">
-                      {metrics.suspended} {tr('admin.statusSuspended').toLowerCase()}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="bg-white rounded-xl border border-slate-200/90 p-5 shadow-2xs flex flex-col justify-between min-h-[124px]">
-                  <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    <span>{tr('admin.cardFleetScale')}</span>
-                    <span className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
-                      <Car className="w-3.5 h-3.5" />
-                    </span>
-                  </div>
-                  <div className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">
-                    {metrics.totalRegisteredVehicles}{' '}
-                    <span className="text-sm font-normal text-slate-400">
-                      / {Math.max(100, metrics.total * 20)}{' '}
-                      {adminLang === 'en' ? 'vehicles' : 'xe'}
-                    </span>
-                  </div>
-                  <div className="text-xs text-slate-500 mt-1.5 tabular-nums">
-                    {adminLang === 'en'
-                      ? `${metrics.linkedDevicesCount} linked device(s) (${metrics.activeLinkedDevicesCount} active)`
-                      : `${metrics.linkedDevicesCount} thiết bị liên kết (${metrics.activeLinkedDevicesCount} đang hoạt động)`}
-                  </div>
-                </div>
-
-                <div className="bg-white rounded-xl border border-slate-200/90 p-5 shadow-2xs flex flex-col justify-between min-h-[124px]">
-                  <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    <span>{tr('admin.cardExpiryWarn')}</span>
-                    <span className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
-                      <Clock className="w-3.5 h-3.5" />
-                    </span>
-                  </div>
-                  <div className="text-2xl font-bold text-amber-600 mt-2 tabular-nums">
-                    {metrics.expiring15Days}{' '}
-                    <span className="text-sm font-normal text-slate-500">
-                      {adminLang === 'en' ? 'enterprises' : 'đơn vị'}
-                    </span>
-                  </div>
-                  <div className="text-xs text-slate-500 mt-1.5">
-                    {tr('admin.cardExpiryWarnSub')}
-                  </div>
-                </div>
-              </div>
-
-              <section className="bg-white rounded-xl border border-slate-200/90 p-5 shadow-2xs space-y-4">
+              <section className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
                   <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                    <div className="w-8 h-8 rounded-xl bg-sky-50 text-sky-600 border border-sky-100/80 flex items-center justify-center shrink-0">
                       <TrendingUp className="w-4 h-4" />
                     </div>
                     <div>
-                      <h2 className="text-sm font-bold text-slate-900">
-                        {adminLang === 'en'
-                          ? `Monthly Revenue Details (${currentMonthRevenueDetails.monthLabel})`
-                          : `Theo dõi chi tiết doanh thu tháng này (${currentMonthRevenueDetails.monthLabel})`}
+                      <h2 className="text-sm font-extrabold text-slate-900">
+                        {overviewRevenueScope === 'ALL'
+                          ? adminLang === 'en'
+                            ? 'Platform Revenue & Billing Summary (All Cycles)'
+                            : 'Tổng hợp chi tiết doanh thu & công nợ gói thuê'
+                          : adminLang === 'en'
+                            ? `Monthly Revenue Details (${currentMonthRevenueDetails.monthLabel})`
+                            : `Theo dõi chi tiết doanh thu tháng này (${currentMonthRevenueDetails.monthLabel})`}
                       </h2>
                       <p className="text-xs text-slate-500">
-                        {adminLang === 'en'
-                          ? 'Breakdown of booked contracts, collected cash, and pending balances in the current month'
-                          : 'Chi tiết giá trị hợp đồng phát sinh, tiền đã thu và công nợ còn lại trong tháng hiện tại'}
+                        {overviewRevenueScope === 'ALL'
+                          ? adminLang === 'en'
+                            ? 'Synchronized 1:1 with Rental Plans & Billing and Revenue Analytics'
+                            : 'Đồng bộ khớp 100% số liệu với Quản lý gói thuê & thanh toán và Thống kê'
+                          : adminLang === 'en'
+                            ? 'Breakdown of booked contracts, collected cash, and pending balances in the current month'
+                            : 'Chi tiết giá trị hợp đồng phát sinh, tiền đã thu và công nợ còn lại trong tháng hiện tại'}
                       </p>
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setActiveSection('billing')}
-                    className="text-xs font-semibold text-rose-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <span>
-                      {adminLang === 'en' ? 'Billing & Debts' : 'Quản lý Công nợ & Thanh toán'}
-                    </span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200/80 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setOverviewRevenueScope('ALL')}
+                        className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${
+                          overviewRevenueScope === 'ALL'
+                            ? 'bg-white text-sky-600 shadow-2xs'
+                            : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        {adminLang === 'en' ? 'All Plans' : 'Toàn hệ thống'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOverviewRevenueScope('MONTH')}
+                        className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${
+                          overviewRevenueScope === 'MONTH'
+                            ? 'bg-white text-sky-600 shadow-2xs'
+                            : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        {adminLang === 'en'
+                          ? `Month ${currentMonthRevenueDetails.monthLabel}`
+                          : `Tháng ${currentMonthRevenueDetails.monthLabel}`}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('billing')}
+                      className="text-xs font-bold text-sky-600 hover:text-sky-700 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <span>
+                        {adminLang === 'en' ? 'Billing & Debts' : 'Quản lý Công nợ & Thanh toán'}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
                   <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/70">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      {adminLang === 'en' ? 'Total Monthly Value' : 'Tổng doanh thu gói tháng'}
+                      {overviewRevenueScope === 'ALL'
+                        ? adminLang === 'en'
+                          ? 'Total Plan Value'
+                          : 'Tổng giá trị các gói'
+                        : adminLang === 'en'
+                          ? 'Total Monthly Value'
+                          : 'Tổng giá trị gói tháng'}
                     </div>
-                    <div className="text-xl font-bold text-slate-900 mt-1.5 tabular-nums">
+                    <div className="text-xl font-extrabold text-slate-900 mt-1.5 tabular-nums">
                       {currentMonthRevenueDetails.totalBooked.toLocaleString('vi-VN')} ₫
                     </div>
                     <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
                       {currentMonthRevenueDetails.items.length}{' '}
-                      {adminLang === 'en' ? 'contract item(s)' : 'hợp đồng / gói dịch vụ'}
+                      {adminLang === 'en' ? 'invoice(s) / plan(s)' : 'phiếu / gói dịch vụ'}
                     </div>
                   </div>
 
                   <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200/70">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
-                      {adminLang === 'en' ? 'Collected This Month' : 'Đã thu thực tế tháng này'}
+                      {overviewRevenueScope === 'ALL'
+                        ? adminLang === 'en'
+                          ? 'Collected'
+                          : 'Đã thực thu'
+                        : adminLang === 'en'
+                          ? 'Collected This Month'
+                          : 'Đã thu thực tế tháng này'}
                     </div>
-                    <div className="text-xl font-bold text-emerald-700 mt-1.5 tabular-nums">
+                    <div className="text-xl font-extrabold text-emerald-700 mt-1.5 tabular-nums">
                       {currentMonthRevenueDetails.totalCollected.toLocaleString('vi-VN')} ₫
                     </div>
                     <div className="text-[11px] text-emerald-700/80 mt-1 tabular-nums">
@@ -2101,7 +2247,7 @@ export default function AdminTenantList() {
                     <div className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
                       {adminLang === 'en' ? 'Uncollected Balance' : 'Chưa thu / Còn lại'}
                     </div>
-                    <div className="text-xl font-bold text-amber-700 mt-1.5 tabular-nums">
+                    <div className="text-xl font-extrabold text-amber-700 mt-1.5 tabular-nums">
                       {currentMonthRevenueDetails.totalPending.toLocaleString('vi-VN')} ₫
                     </div>
                     <div className="text-[11px] text-amber-700/80 mt-1">
@@ -2155,7 +2301,8 @@ export default function AdminTenantList() {
                                 </span>
                               </td>
                               <td className="py-3 px-4 text-slate-700">
-                                {row.tierName} · {row.packageName}
+                                {getTierDisplayName(row.tier === 'BASIC' ? 'BASIC' : 'ENTERPRISE')} ·{' '}
+                                {formatPackageDurationLabel(row.duration, adminLang)}
                               </td>
                               <td className="py-3 px-4 text-right font-semibold text-slate-900 tabular-nums">
                                 {(row.totalAmount || 0).toLocaleString('vi-VN')} ₫
@@ -2182,8 +2329,8 @@ export default function AdminTenantList() {
               </section>
             </main>
           ) : (
-            <main className="space-y-5">
-              <div className="bg-white p-4 rounded-xl border border-slate-200/90 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+            <main className="space-y-4 sm:space-y-5">
+              <div className="bg-white p-4 rounded-2xl border border-slate-200/80 flex flex-wrap items-center justify-between gap-3 shadow-xs">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(
                     [
@@ -2200,10 +2347,11 @@ export default function AdminTenantList() {
                         key={tab.key}
                         type="button"
                         onClick={() => setStatusFilter(tab.key)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${active
-                          ? 'bg-[#0B1324] text-white'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
-                          }`}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#0F172A] text-white shadow-2xs'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+                        }`}
                       >
                         {tab.label} ({tab.count})
                       </button>
@@ -2215,7 +2363,7 @@ export default function AdminTenantList() {
                   <select
                     value={planFilter}
                     onChange={(e) => setPlanFilter(e.target.value as 'ALL' | SubscriptionPlan)}
-                    className="h-9 px-3 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-700 outline-none focus:border-rose-500"
+                    className="h-9 px-3 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-700 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/15"
                   >
                     <option value="ALL">{tr('admin.filterAllPlans')}</option>
                     <option value="PKG_6M">{tr('admin.pkg6m')}</option>
@@ -2229,7 +2377,7 @@ export default function AdminTenantList() {
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder={tr('admin.searchTenantPlaceholder')}
-                      className="h-9 w-full pl-9 pr-3 border border-slate-300 rounded-lg text-xs text-slate-800 outline-none focus:border-rose-500"
+                      className="h-9 w-full pl-9 pr-3 border border-slate-300 rounded-lg text-xs text-slate-800 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/15"
                     />
                   </div>
                 </div>
@@ -2246,7 +2394,7 @@ export default function AdminTenantList() {
                     return (
                       <div
                         key={`adm-card-${t.id}-${idx}`}
-                        className="bg-white rounded-xl border border-slate-200/90 overflow-hidden flex flex-col justify-between shadow-2xs"
+                        className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden flex flex-col justify-between shadow-xs hover:border-sky-200 transition-colors"
                       >
                         <div className="p-5 space-y-3">
                           <div className="flex items-start justify-between gap-3">
@@ -2266,7 +2414,7 @@ export default function AdminTenantList() {
                             <div>
                               <span className="text-slate-400 block">{tr('admin.colTierPlan')}</span>
                               <span className="font-semibold text-slate-800">
-                                {getTierDisplayName(t.tier || 'PRO')} · {getPlanDisplayName(t.plan)}
+                                {getTierDisplayName(t.tier === 'BASIC' ? 'BASIC' : 'ENTERPRISE')} · {getPlanDisplayName(t.plan)}
                               </span>
                             </div>
                             <div>
@@ -2287,8 +2435,9 @@ export default function AdminTenantList() {
                         </div>
 
                         <div
-                          className={`border-t border-slate-100 bg-slate-50 grid ${isPartial ? 'grid-cols-3' : 'grid-cols-2'
-                            } divide-x divide-slate-200 text-xs font-semibold`}
+                          className={`border-t border-slate-100 bg-slate-50 grid ${
+                            isPartial ? 'grid-cols-3' : 'grid-cols-2'
+                          } divide-x divide-slate-200 text-xs font-semibold`}
                         >
                           <button
                             type="button"
@@ -2309,7 +2458,7 @@ export default function AdminTenantList() {
                           <button
                             type="button"
                             onClick={() => handleImpersonate(t.id, t.name)}
-                            className="py-2.5 text-rose-600 hover:bg-rose-50 inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                            className="py-2.5 text-sky-600 hover:bg-sky-50 inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
                           >
                             <span>{tr('admin.accessBtn')}</span>
                             <ArrowRight className="w-3.5 h-3.5" />
@@ -2320,7 +2469,7 @@ export default function AdminTenantList() {
                   })}
                 </div>
               ) : (
-                <div className="bg-white rounded-xl border border-slate-200/90 overflow-hidden shadow-2xs">
+                <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-xs">
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[1060px] text-left text-sm border-collapse">
                       <thead>
@@ -2344,7 +2493,7 @@ export default function AdminTenantList() {
                           filteredTenants.map((tenant, idx) => {
                             const displayPrice =
                               tenant.packagePrice ||
-                              getTierPlanPrice(tenant.tier || 'PRO', tenant.plan);
+                              getTierPlanPrice(tenant.tier === 'BASIC' ? 'BASIC' : 'ENTERPRISE', tenant.plan);
                             const registeredCount = vehicleCountMap[tenant.id] || 0;
                             const linkedList = devicesByTenant[tenant.id] || [];
                             const evidenceList = tenant.evidenceHistory || [];
@@ -2381,8 +2530,8 @@ export default function AdminTenantList() {
 
                                 <td className="py-4 px-4 whitespace-nowrap">
                                   <div className="flex items-center gap-1.5 font-medium text-slate-900">
-                                    <span className="px-2 py-0.5 rounded bg-[#0B1324] text-white text-[11px] font-semibold">
-                                      {getTierDisplayName(tenant.tier || 'PRO')}
+                                    <span className="px-2 py-0.5 rounded bg-[#0F172A] text-white text-[11px] font-semibold">
+                                      {getTierDisplayName(tenant.tier === 'BASIC' ? 'BASIC' : 'ENTERPRISE')}
                                     </span>
                                     <span>{getPlanDisplayName(tenant.plan)}</span>
                                     <span className="text-xs font-normal text-slate-500 tabular-nums">
@@ -2416,7 +2565,7 @@ export default function AdminTenantList() {
                                   <button
                                     type="button"
                                     onClick={() => setSelectedTenant(tenant)}
-                                    className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                                    className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-sky-600 hover:underline cursor-pointer"
                                   >
                                     <ImageIcon className="w-3 h-3" />
                                     <span>
@@ -2446,7 +2595,7 @@ export default function AdminTenantList() {
                                     <button
                                       type="button"
                                       onClick={() => handleImpersonate(tenant.id, tenant.name)}
-                                      className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                      className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer shadow-2xs"
                                     >
                                       <span>{tr('admin.accessBtn')}</span>
                                       <ArrowRight className="w-3.5 h-3.5" />
@@ -2464,7 +2613,7 @@ export default function AdminTenantList() {
                                       type="button"
                                       onClick={() => openEditModal(tenant)}
                                       title={tr('common.edit')}
-                                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                                      className="p-1.5 rounded-lg text-slate-400 hover:text-sky-600 hover:bg-sky-50 transition-colors cursor-pointer"
                                     >
                                       <Edit3 className="w-4 h-4" />
                                     </button>
@@ -2514,6 +2663,7 @@ export default function AdminTenantList() {
               )}
             </main>
           )}
+          </div>
         </div>
       </div>
 
@@ -2566,7 +2716,7 @@ export default function AdminTenantList() {
                     setAuditAdminFilter(e.target.value);
                     setExpandedSessionId(null);
                   }}
-                  className="h-10 w-full px-3 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-700 outline-none focus:border-rose-500"
+                  className="h-10 w-full px-3 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-700 outline-none focus:border-sky-500"
                 >
                   <option value="ALL">
                     {adminLang === 'en' ? 'All admins' : 'Tất cả admin'}
@@ -2595,7 +2745,7 @@ export default function AdminTenantList() {
                       setAuditDateFilter(e.target.value);
                       setExpandedSessionId(null);
                     }}
-                    className="h-10 w-full px-3 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-700 outline-none focus:border-rose-500"
+                    className="h-10 w-full px-3 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-700 outline-none focus:border-sky-500"
                   />
                   <span aria-hidden="true" className={`pointer-events-none absolute inset-y-px left-px right-10 flex items-center rounded-l-xl bg-white pl-3 text-xs font-medium ${auditDateFilter ? 'text-slate-700' : 'text-slate-400'}`}>
                     {auditDateFilter ? auditDateFilter.split('-').reverse().join('/') : 'dd/mm/yyyy'}
@@ -2617,7 +2767,7 @@ export default function AdminTenantList() {
                     setAuditActionFilter(e.target.value);
                     setExpandedSessionId(null);
                   }}
-                  className="h-10 w-full px-3 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-700 outline-none focus:border-rose-500"
+                  className="h-10 w-full px-3 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-700 outline-none focus:border-sky-500"
                 >
                   <option value="ALL">
                     {adminLang === 'en' ? 'All activities' : 'Tất cả hoạt động'}
@@ -2680,7 +2830,7 @@ export default function AdminTenantList() {
                         setAuditActionFilter('ALL');
                         setExpandedSessionId(null);
                       }}
-                      className="text-rose-600 font-semibold hover:underline cursor-pointer"
+                      className="text-sky-600 font-semibold hover:underline cursor-pointer"
                     >
                       {adminLang === 'en' ? 'Clear filters' : 'Xóa bộ lọc'}
                     </button>
@@ -2740,18 +2890,18 @@ export default function AdminTenantList() {
                     {adminLang === 'en' ? 'Service Tier' : 'Hạng gói dịch vụ'}
                   </dt>
                   <dd className="mt-1 font-semibold text-slate-900">
-                    {getTierDisplayName(selectedTenant.tier || 'PRO')}
+                    {getTierDisplayName(selectedTenant.tier === 'BASIC' ? 'BASIC' : 'ENTERPRISE')}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500">
                     {adminLang === 'en' ? 'Rental Plan' : 'Gói thuê trọn gói'}
                   </dt>
-                  <dd className="mt-1 font-semibold text-rose-600 tabular-nums">
+                  <dd className="mt-1 font-semibold text-sky-600 tabular-nums">
                     {getPlanDisplayName(selectedTenant.plan)} —{' '}
                     {(
                       selectedTenant.packagePrice ||
-                      getTierPlanPrice(selectedTenant.tier || 'PRO', selectedTenant.plan)
+                      getTierPlanPrice(selectedTenant.tier === 'BASIC' ? 'BASIC' : 'ENTERPRISE', selectedTenant.plan)
                     ).toLocaleString('vi-VN')}{' '}
                     ₫
                   </dd>
@@ -2849,7 +2999,7 @@ export default function AdminTenantList() {
               <button
                 type="button"
                 onClick={() => handleImpersonate(selectedTenant.id, selectedTenant.name)}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2 bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
               >
                 <span>{tr('admin.accessBtn')}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -3031,7 +3181,7 @@ export default function AdminTenantList() {
                       </label>
                       <input
                         type="text"
-                        placeholder="vd: admin.cty"
+                        placeholder={adminLang === 'en' ? 'e.g. admin.company' : 'vd: admin.cty'}
                         value={formValues.adminUsername}
                         onChange={(e) => {
                           setFormValues((prev) => ({ ...prev, adminUsername: e.target.value }));
@@ -3076,7 +3226,7 @@ export default function AdminTenantList() {
                           type="button"
                           onClick={() => handleSelectPlanInForm(pkg.key)}
                           className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${isSelected
-                            ? 'border-rose-600 bg-rose-50/50 ring-1 ring-rose-600'
+                            ? 'border-sky-600 bg-sky-50/50 ring-1 ring-sky-600'
                             : 'border-slate-200 bg-white hover:border-slate-300'
                             }`}
                         >
@@ -3084,11 +3234,17 @@ export default function AdminTenantList() {
                             <span className="text-xs font-bold text-slate-900">
                               {getPlanDisplayName(pkg.key)}
                             </span>
-                            <span className="text-xs font-bold text-rose-600 tabular-nums">
+                            <span className="text-xs font-bold text-sky-600 tabular-nums">
                               {tierPkgPrice.toLocaleString('vi-VN')} ₫
                             </span>
                           </div>
-                          <p className="text-[11px] text-slate-500 mt-1">{pkg.description}</p>
+                          <p className="text-[11px] text-slate-500 mt-1">
+                            {adminLang === 'en'
+                              ? pkg.key === 'PKG_12M'
+                                ? 'Full platform management & monitoring for 12 months (10% off)'
+                                : 'Full platform management & monitoring for 6 months'
+                              : pkg.description}
+                          </p>
                         </button>
                       );
                     })}
@@ -3109,7 +3265,7 @@ export default function AdminTenantList() {
                     >
                       {Object.values(SERVICE_TIERS).map((tierOpt) => (
                         <option key={tierOpt.key} value={tierOpt.key}>
-                          {getTierDisplayName(tierOpt.key)} (
+                          {getTierDisplayName(tierOpt.key)} · {adminLang === 'en' ? tierOpt.quotaLabelEn : tierOpt.quotaLabel} (
                           {getTierPlanPrice(tierOpt.key, formValues.plan).toLocaleString('vi-VN')} ₫)
                         </option>
                       ))}
@@ -3255,7 +3411,7 @@ export default function AdminTenantList() {
                       </button>
                     </div>
                   ) : (
-                    <label className="flex flex-col items-center justify-center p-4 rounded-xl border-2 border-dashed border-slate-300 hover:border-rose-400 bg-white transition-colors cursor-pointer text-center">
+                    <label className="flex flex-col items-center justify-center p-4 rounded-xl border-2 border-dashed border-slate-300 hover:border-sky-400 bg-white transition-colors cursor-pointer text-center">
                       <Upload className="w-5 h-5 text-slate-400 mb-1" />
                       <span className="text-xs font-semibold text-slate-700">
                         {adminLang === 'en'
@@ -3283,7 +3439,7 @@ export default function AdminTenantList() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                  className="px-4 py-2 bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-semibold rounded-lg cursor-pointer shadow-2xs"
                 >
                   {tr('common.save')}
                 </button>
@@ -3305,7 +3461,7 @@ export default function AdminTenantList() {
           >
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <ImageIcon className="w-4 h-4 text-rose-600" />
+                <ImageIcon className="w-4 h-4 text-sky-600" />
                 <div>
                   <h4 className="text-sm font-bold text-slate-900">{lightboxImage.title}</h4>
                   <p className="text-xs text-slate-500">{lightboxImage.subtitle}</p>

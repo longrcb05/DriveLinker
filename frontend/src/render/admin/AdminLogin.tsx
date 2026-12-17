@@ -13,7 +13,8 @@ import { useLanguage } from '../../context/languageStore';
 import {
   getAdminAccounts,
   saveAdminAccounts,
-  formatLastLogin
+  formatLastLogin,
+  cleanAdminDisplayName
 } from './adminAccounts';
 import { recordAdminAction } from './adminAudit';
 import {
@@ -116,7 +117,10 @@ export default function AdminLogin() {
 
         sessionStorage.setItem('sys_core_token', token);
         sessionStorage.setItem('sys_core_role', admin.role || 'SUPER_ADMIN');
-        sessionStorage.setItem('sys_core_admin_name', admin.fullName || 'Root Administrator');
+        sessionStorage.setItem(
+          'sys_core_admin_name',
+          cleanAdminDisplayName(admin.fullName) || 'Root Administrator'
+        );
         sessionStorage.setItem('sys_core_username', admin.username || cleanUsername);
 
         try {

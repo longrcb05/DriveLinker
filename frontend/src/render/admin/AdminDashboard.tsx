@@ -10,56 +10,31 @@ import type { AdminRole } from './adminAccounts';
 import type { TenantRecord, SubscriptionPlan } from './AdminTenantList';
 import {
     syncUnifiedPlatformData,
+    syncPlatformDataFromBackend,
     computeUnifiedPlatformMetrics,
+    formatLocalDateISO,
+    formatPackageDurationLabel,
+    planKeyToDuration,
     getInvoicePaymentState,
     getReceivableAmountForInvoice,
     PLATFORM_SYNC_EVENT,
+    LEGACY_PLATFORM_SYNC_EVENT,
     EXPIRING_SOON_DAYS,
+    ADMIN_LANG_STORAGE_KEY,
+    ADMIN_LANG_CHANGE_EVENT,
+    readAdminLang,
+    translateFromViEn,
 } from './adminBillingShared';
 import type {
+    AdminLang,
     BillingInvoice,
     TenantLifecycleStatus,
 } from './adminBillingShared';
-import { vi } from '../../locales/vi';
-import { en } from '../../locales/en';
 import coreAdminService from '../../api/coreAdminService';
 import { hasRealCoreToken } from '../../api/axiosClient';
 
-export type AdminLang = 'vi' | 'en';
-export const ADMIN_LANG_STORAGE_KEY = 'sys_admin_lang_v1';
-export const ADMIN_LANG_CHANGE_EVENT = 'drivelinker:admin-lang-change';
-
-const readAdminLang = (): AdminLang => {
-    try {
-        return localStorage.getItem(ADMIN_LANG_STORAGE_KEY) === 'en' ? 'en' : 'vi';
-    } catch {
-        return 'vi';
-    }
-};
-
-const translateFromViEn = (
-    lang: AdminLang,
-    key: string,
-    params?: Record<string, string | number>
-): string => {
-    const dict: unknown = lang === 'en' ? en : vi;
-    const parts = key.split('.');
-    let cur: unknown = dict;
-    for (const p of parts) {
-        if (!cur || typeof cur !== 'object') {
-            cur = undefined;
-            break;
-        }
-        cur = (cur as Record<string, unknown>)[p];
-    }
-    let text = typeof cur === 'string' ? cur : key;
-    if (params) {
-        Object.entries(params).forEach(([k, v]) => {
-            text = text.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
-        });
-    }
-    return text;
-};
+export type { AdminLang };
+export { ADMIN_LANG_STORAGE_KEY, ADMIN_LANG_CHANGE_EVENT };
 
 export interface AdminDashboardProps {
     onNavigateSection?: (section: 'tenants' | 'billing' | 'accounts' | 'devices') => void;
@@ -189,12 +164,12 @@ const getDefaultVehicleCountForTenant = (tenantId: string): number => {
     return 0;
 };
 
-const formatCompactVND = (amount: number): string => {
+const formatCompactVND = (amount: number, lang: AdminLang = 'vi'): string => {
     if (amount >= 1_000_000_000) {
-        return `${(amount / 1_000_000_000).toFixed(1)} tỷ`;
+        return `${(amount / 1_000_000_000).toFixed(1)} ${lang === 'en' ? 'B' : 'tỷ'}`;
     }
     if (amount >= 1_000_000) {
-        return `${(amount / 1_000_000).toFixed(1)} tr`;
+        return `${(amount / 1_000_000).toFixed(1)} ${lang === 'en' ? 'M' : 'tr'}`;
     }
     if (amount >= 1_000) {
         return `${Math.round(amount / 1_000)}k`;
@@ -311,102 +286,13 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
 
             if (hasRealCoreToken()) {
                 Promise.allSettled([
-                    coreAdminService.getTenants(),
+                    syncPlatformDataFromBackend(),
                     coreAdminService.getDevices(),
-                    coreAdminService.getBillingInvoices(),
-                ]).then(([tenantsRes, devicesRes, billingRes]) => {
-                    let latestSynced = synced;
-                    if (billingRes.status === 'fulfilled') {
-                        const beInvoices = billingRes.value?.data || billingRes.value;
-                        if (Array.isArray(beInvoices) && beInvoices.length > 0) {
-                            localStorage.setItem('sys_platform_billing', JSON.stringify(beInvoices));
-                            latestSynced = syncUnifiedPlatformData();
-                            setInvoices(latestSynced.invoices);
-                        }
-                    }
-                    if (tenantsRes.status === 'fulfilled') {
-                        const beOrgs: Array<Record<string, unknown>> = Array.isArray(tenantsRes.value?.data)
-                            ? tenantsRes.value.data
-                            : [];
-                        const byCode = new Map<string, Record<string, unknown>>();
-                        beOrgs.forEach((o) => {
-                            if (o.companyCode) {
-                                byCode.set(String(o.companyCode).toUpperCase(), o);
-                            }
-                        });
-
-                        const aliasMap: Record<string, string> = {
-                            CTYA26: 'CTA2026',
-                            COMPANY_A: 'CTA2026',
-                            CTYB26: 'CTB2026',
-                            COMPANY_B: 'CTB2026',
-                            CTYC26: 'CTC2026',
-                            COMPANY_C: 'CTC2026',
-                        };
-
-                        const nextCounts: Record<string, number> = { ...counts };
-                        const nextTenantList = [...(latestSynced.tenants as unknown as TenantRecord[])];
-                        const seenCodes = new Set(
-                            nextTenantList.map((t) => String(t.code || '').toUpperCase())
-                        );
-
-                        nextTenantList.forEach((t) => {
-                            const codeU = String(t.code || '').toUpperCase();
-                            const match = byCode.get(codeU) || byCode.get(aliasMap[codeU] || '');
-                            if (match) {
-                                nextCounts[t.id] = Number(match.totalVehicles || 0);
-                            } else {
-                                nextCounts[t.id] = 0;
-                            }
-                        });
-
-                        beOrgs.forEach((o) => {
-                            const codeU = String(o.companyCode || '').toUpperCase();
-                            if (!codeU || codeU === 'ORG_1') return;
-                            const hasMatch =
-                                seenCodes.has(codeU) ||
-                                (codeU === 'CTA2026' && seenCodes.has('CTYA26')) ||
-                                (codeU === 'CTB2026' && seenCodes.has('CTYB26')) ||
-                                (codeU === 'CTC2026' && seenCodes.has('CTYC26'));
-                            if (!hasMatch) {
-                                const genId = `ORG_${String(o.id ?? '')}`;
-                                nextCounts[genId] = Number(o.totalVehicles || 0);
-                                const mappedTier: TenantRecord['tier'] =
-                                    o.plan === 'ENTERPRISE'
-                                        ? 'ENTERPRISE'
-                                        : o.plan === 'PRO'
-                                            ? 'PRO'
-                                            : 'BASIC';
-                                const createdDate = o.createdAt
-                                    ? String(o.createdAt).slice(0, 10)
-                                    : new Date().toISOString().slice(0, 10);
-                                const expDate = o.planExpiresAt
-                                    ? String(o.planExpiresAt).slice(0, 10)
-                                    : createdDate;
-                                nextTenantList.push({
-                                    id: genId,
-                                    name: String(o.name ?? ''),
-                                    code: codeU,
-                                    ownerName: 'Chưa khởi tạo',
-                                    phone: String(o.contactPhone || ''),
-                                    email: String(o.contactEmail || ''),
-                                    address: String(o.address || ''),
-                                    status: o.status === 'ACTIVE' ? 'ACTIVE' : 'SUSPENDED',
-                                    tier: mappedTier,
-                                    plan: 'PKG_6M',
-                                    packagePrice: 0,
-                                    monthlyFee: 0,
-                                    paidAmount: 0,
-                                    remainingAmount: 0,
-                                    activatedAt: createdDate,
-                                    expiresAt: expDate,
-                                    updatedAt: String(o.createdAt || new Date().toISOString()),
-                                } as TenantRecord);
-                            }
-                        });
-
-                        setTenants(nextTenantList);
-                        setVehicleCountMap(nextCounts);
+                ]).then(([snapshotRes, devicesRes]) => {
+                    if (snapshotRes.status === 'fulfilled' && snapshotRes.value) {
+                        setTenants(snapshotRes.value.tenants as unknown as TenantRecord[]);
+                        setInvoices(snapshotRes.value.invoices);
+                        setVehicleCountMap(snapshotRes.value.vehicleCountMap);
                     }
 
                     if (devicesRes.status === 'fulfilled') {
@@ -426,9 +312,13 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                                     status:
                                         d.inventoryStatus === 'IN_USE'
                                             ? 'Đang sử dụng'
-                                            : d.inventoryStatus === 'WARRANTY'
-                                                ? 'Bảo hành'
-                                                : 'Tồn kho',
+                                            : d.inventoryStatus === 'INSTALLING'
+                                                ? 'Đang lắp đặt'
+                                                : d.inventoryStatus === 'FAULTY'
+                                                    ? 'Lỗi'
+                                                    : d.inventoryStatus === 'WARRANTY'
+                                                        ? 'Bảo hành'
+                                                        : 'Tồn kho',
                                     tenantId: String(org?.companyCode || ''),
                                     vehicle: String(veh?.licensePlate || ''),
                                 };
@@ -448,26 +338,31 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
         }, 0);
         const onSync = () => loadDashboardData();
         window.addEventListener(PLATFORM_SYNC_EVENT, onSync);
+        window.addEventListener(LEGACY_PLATFORM_SYNC_EVENT, onSync);
         window.addEventListener('storage', onSync);
         return () => {
             window.clearTimeout(timer);
             window.removeEventListener(PLATFORM_SYNC_EVENT, onSync);
+            window.removeEventListener(LEGACY_PLATFORM_SYNC_EVENT, onSync);
             window.removeEventListener('storage', onSync);
         };
     }, []);
 
-    const committedPackageTotal = useMemo(
-        () => invoices.reduce((sum, inv) => sum + (inv.totalAmount || 0), 0),
-        [invoices]
-    );
-
-    const collectedByTenantId = useMemo(() => {
-        const map: Record<string, number> = {};
+    const collectedByTenantKey = useMemo(() => {
+        const byId: Record<string, number> = {};
+        const byCode: Record<string, number> = {};
         invoices.forEach((inv) => {
-            const key = inv.tenantId;
-            map[key] = (map[key] || 0) + Math.max(0, inv.paidAmount || 0);
+            const total = Math.max(0, Number(inv.totalAmount) || 0);
+            const paid = Math.min(total, Math.max(0, Number(inv.paidAmount) || 0));
+            if (inv.tenantId) {
+                byId[inv.tenantId] = (byId[inv.tenantId] || 0) + paid;
+            }
+            const codeU = String(inv.tenantCode || '').trim().toUpperCase();
+            if (codeU) {
+                byCode[codeU] = (byCode[codeU] || 0) + paid;
+            }
         });
-        return map;
+        return { byId, byCode };
     }, [invoices]);
 
     const stats = useMemo(() => {
@@ -488,24 +383,23 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
             },
             PKG_6M: {
                 label: tr('admin.pkg6m'),
-                dotClass: 'bg-rose-600',
-                segmentClass: 'bg-rose-600',
+                dotClass: 'bg-sky-500',
+                segmentClass: 'bg-sky-500',
             },
         };
 
+        const totalPlanCount = base.count12M + base.count6M;
         const planBreakdown = (['PKG_12M', 'PKG_6M'] as SubscriptionPlan[]).map(
             (planKey) => {
-                const matched = tenants.filter((t) => t.plan === planKey);
-                const planTotal = matched
-                    .filter((t) => t.status === 'ACTIVE')
-                    .reduce((s, t) => s + (t.packagePrice || 0), 0);
+                const count = planKey === 'PKG_12M' ? base.count12M : base.count6M;
+                const planTotal = planKey === 'PKG_12M' ? base.value12M : base.value6M;
                 return {
                     planKey,
                     meta: planMeta[planKey],
-                    count: matched.length,
+                    count,
                     percent:
-                        base.totalTenants > 0
-                            ? Math.round((matched.length / base.totalTenants) * 100)
+                        totalPlanCount > 0
+                            ? Math.round((count / totalPlanCount) * 100)
                             : 0,
                     totalValue: planTotal,
                 };
@@ -514,55 +408,60 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
 
         return {
             ...base,
-            committedPackageTotal,
+            committedPackageTotal: base.totalPackageValue,
             planBreakdown,
         };
-    }, [tenants, invoices, vehicleCountMap, devices, committedPackageTotal, adminLang]);
+    }, [tenants, invoices, vehicleCountMap, devices, adminLang]);
 
-    const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
+    const todayStr = useMemo(() => formatLocalDateISO(new Date()), []);
 
     const debtRows = useMemo(() => {
         const rows: {
             id: string;
+            invoiceCode: string;
             tenantName: string;
             tenantCode: string;
             statusLabel: string;
             planLabel: string;
+            daysLate: number;
             amount: number;
         }[] = [];
 
-        invoices.forEach((inv) => {
-            if (inv.isAdvanceForNextCycle) return;
+        stats.currentCycleDebtInvoices.forEach((inv) => {
             const state = getInvoicePaymentState(inv, todayStr);
             const amount = getReceivableAmountForInvoice(inv, todayStr);
-            const isDebtOrOverdue = state === 'OVERDUE' || state === 'PARTIAL' || amount > 0;
-            if (!isDebtOrOverdue) return;
+            if (amount <= 0) return;
 
             const tierName =
                 inv.tier === 'BASIC'
                     ? tr('admin.tierBasic')
-                    : inv.tier === 'ENTERPRISE'
-                        ? tr('admin.tierEnterprise')
-                        : tr('admin.tierPro');
-            const pkgLabel = inv.duration === 12 ? tr('admin.pkg12m') : tr('admin.pkg6m');
+                    : tr('admin.tierEnterprise');
+            const pkgLabel = formatPackageDurationLabel(inv.duration, adminLang);
+            const statusLabel =
+                state === 'OVERDUE'
+                    ? adminLang === 'en'
+                        ? 'Overdue'
+                        : 'Quá hạn'
+                    : state === 'PARTIAL'
+                        ? tr('admin.statusPartial')
+                        : adminLang === 'en'
+                            ? 'Pending'
+                            : 'Chờ thanh toán';
 
             rows.push({
                 id: inv.id,
+                invoiceCode: inv.invoiceCode,
                 tenantName: inv.tenantName,
                 tenantCode: inv.tenantCode,
-                statusLabel:
-                    state === 'OVERDUE'
-                        ? adminLang === 'en'
-                            ? 'Overdue'
-                            : 'Quá hạn'
-                        : tr('admin.statusPartial'),
+                statusLabel,
                 planLabel: `${tierName} · ${pkgLabel}`,
+                daysLate: getOverdueDays(inv.remainingDueDate || inv.dueDate),
                 amount,
             });
         });
 
         return rows;
-    }, [invoices, todayStr, adminLang]);
+    }, [stats.currentCycleDebtInvoices, todayStr, adminLang]);
 
     const totalReceivableForDebtModal = useMemo(
         () => debtRows.reduce((sum, r) => sum + r.amount, 0),
@@ -571,7 +470,7 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
 
     const monthlySeries = useMemo<MonthlyStatPoint[]>(() => {
         const now = new Date();
-        const baseCommitted = Math.max(committedPackageTotal, 15000000);
+        const baseCommitted = stats.totalPackageValue;
         const baseCollected = stats.totalCollected;
         const baseTenants = Math.max(1, stats.totalTenants);
         const baseVehicles = Math.max(1, stats.totalVehicles);
@@ -619,7 +518,7 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
             });
         }
         return points;
-    }, [chartRange, committedPackageTotal, stats, adminLang]);
+    }, [chartRange, stats, adminLang]);
 
     const maxRevenueValue = useMemo(() => {
         const rawMax = Math.max(
@@ -687,11 +586,8 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
         return Math.min(100, Math.round((activePoint.collected / activePoint.committed) * 100));
     }, [activePoint]);
 
-    const getTierName = (tier: string) => {
-        if (tier === 'BASIC') return tr('admin.tierBasic');
-        if (tier === 'ENTERPRISE') return tr('admin.tierEnterprise');
-        return tr('admin.tierPro');
-    };
+    const getTierName = (tier: string) =>
+        tier === 'BASIC' ? tr('admin.tierBasic') : tr('admin.tierEnterprise');
 
     const modalTenants = useMemo(() => {
         if (activeModal === 'NEW_TENANTS') {
@@ -706,31 +602,37 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
     const isDebtModal = activeModal === 'OVERDUE_DEBT';
 
     return (
-        <main className="flex-1 max-w-[var(--dl-page-max-width,112rem)] w-full mx-auto px-6 lg:px-8 py-6 space-y-6 font-sans">
+        <main
+            className={
+                onNavigateSection
+                    ? 'w-full space-y-5 font-sans'
+                    : 'flex-1 max-w-[var(--dl-page-max-width,112rem)] w-full mx-auto px-6 lg:px-8 py-6 space-y-6 font-sans'
+            }
+        >
             {!onNavigateSection && (
-                <div className="bg-white/95 rounded-xl border border-slate-200/90 px-5 py-3 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
-                    <span className="text-xs font-semibold text-[#0B1324]">
+                <div className="bg-white/95 rounded-2xl border border-slate-200/80 px-5 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+                    <span className="text-xs font-bold text-[#0F172A]">
                         {tr('admin.title')} · {currentRoleLabel}
                     </span>
                     <div className="flex flex-wrap items-center gap-2">
                         <button
                             type="button"
                             onClick={() => handleGoToSection('tenants')}
-                            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-medium transition-colors cursor-pointer"
+                            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-sky-50 hover:text-sky-700 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
                         >
                             {tr('admin.tabTenants')}
                         </button>
                         <button
                             type="button"
                             onClick={() => handleGoToSection('devices')}
-                            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-medium transition-colors cursor-pointer"
+                            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-sky-50 hover:text-sky-700 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
                         >
                             {tr('admin.devicesMenu')}
                         </button>
                         <button
                             type="button"
                             onClick={() => handleGoToSection('accounts')}
-                            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-medium transition-colors cursor-pointer"
+                            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-sky-50 hover:text-sky-700 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
                         >
                             {tr('admin.accountsMenu')}
                         </button>
@@ -738,43 +640,43 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                 </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-2">
-                    <button
-                        type="button"
-                        onClick={loadDashboardData}
-                        className="h-9 px-3.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
-                    >
-                        <RefreshCw className="w-3.5 h-3.5 text-slate-400" />
-                        <span>{tr('common.refresh')}</span>
-                    </button>
+            <div className="flex flex-wrap items-center justify-end gap-2.5">
+                <button
+                    type="button"
+                    onClick={loadDashboardData}
+                    className="h-9 px-3.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/80 text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-xs active:scale-95"
+                >
+                    <RefreshCw className="w-3.5 h-3.5 text-sky-500" />
+                    <span>{tr('common.refresh')}</span>
+                </button>
 
-                    <button
-                        type="button"
-                        onClick={() => handleGoToSection('billing')}
-                        className="h-9 px-4 rounded-lg bg-[#0B1324] hover:bg-slate-800 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
-                    >
-                        <span>{tr('admin.tabBilling')}</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                </div>
+                <button
+                    type="button"
+                    onClick={() => handleGoToSection('billing')}
+                    className="h-9 px-4 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-xs shadow-sky-500/20 active:scale-95"
+                >
+                    <span>{tr('admin.tabBilling')}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                </button>
             </div>
 
-            {/* ĐÃ XÓA MỤC DOANH THU GÓI / THÁNG (4 THẺ CHỈ SỐ CHÍNH) */}
+            {/* 4 THẺ CHỈ SỐ CHÍNH ĐỒNG BỘ PHONG CÁCH DRIVELINKER */}
             <section
                 aria-label={tr('admin.sectionOverview')}
-                className="bg-white rounded-xl border border-slate-200/90 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80 overflow-hidden shadow-2xs"
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
             >
                 <button
                     type="button"
                     onClick={() => setActiveModal('TOTAL_TENANTS')}
-                    className="p-5 text-left hover:bg-slate-50/70 transition-colors cursor-pointer group"
+                    className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 text-left hover:border-sky-300 hover:-translate-y-0.5 transition-all cursor-pointer group"
                 >
-                    <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                    <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
                         <span>{tr('admin.cardTotalTenants')}</span>
-                        <ArrowUpRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-slate-600 transition-colors" />
+                        <span className="p-1.5 rounded-lg bg-sky-50 text-sky-600">
+                            <ArrowUpRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                        </span>
                     </div>
-                    <div className="text-[26px] font-bold tracking-tight text-slate-900 mt-2 tabular-nums leading-none">
+                    <div className="text-3xl font-extrabold tracking-tight text-slate-900 mt-2 tabular-nums leading-none">
                         {stats.totalTenants}
                     </div>
                     <div className="text-xs text-slate-500 mt-2.5 flex items-center gap-1.5 flex-wrap">
@@ -812,18 +714,20 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                 <button
                     type="button"
                     onClick={() => setActiveModal('NEW_TENANTS')}
-                    className="p-5 text-left hover:bg-slate-50/70 transition-colors cursor-pointer group"
+                    className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 text-left hover:border-emerald-300 hover:-translate-y-0.5 transition-all cursor-pointer group"
                 >
-                    <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                    <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
                         <span>{adminLang === 'en' ? 'New Enterprises' : 'Doanh nghiệp mới'}</span>
-                        <ArrowUpRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-slate-600 transition-colors" />
+                        <span className="p-1.5 rounded-lg bg-emerald-50 text-emerald-600">
+                            <ArrowUpRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                        </span>
                     </div>
-                    <div className="text-[26px] font-bold tracking-tight text-slate-900 mt-2 tabular-nums leading-none">
+                    <div className="text-3xl font-extrabold tracking-tight text-slate-900 mt-2 tabular-nums leading-none">
                         +{stats.newTenantsCount}
                     </div>
                     <div className="text-xs text-slate-500 mt-2.5 tabular-nums">
                         {adminLang === 'en' ? 'Last 30 days' : 'Trong 30 ngày qua'} ·{' '}
-                        <span className="font-medium text-slate-700">
+                        <span className="font-semibold text-emerald-700">
                             {stats.totalTenants > 0
                                 ? Math.round((stats.newTenantsCount / stats.totalTenants) * 100)
                                 : 0}
@@ -835,15 +739,17 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                 <button
                     type="button"
                     onClick={() => setActiveModal('TOTAL_VEHICLES')}
-                    className="p-5 text-left hover:bg-slate-50/70 transition-colors cursor-pointer group"
+                    className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 text-left hover:border-indigo-300 hover:-translate-y-0.5 transition-all cursor-pointer group"
                 >
-                    <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                    <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
                         <span>{tr('fleet.kpiTotal')}</span>
-                        <ArrowUpRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-slate-600 transition-colors" />
+                        <span className="p-1.5 rounded-lg bg-indigo-50 text-indigo-600">
+                            <ArrowUpRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                        </span>
                     </div>
-                    <div className="text-[26px] font-bold tracking-tight text-slate-900 mt-2 tabular-nums leading-none">
+                    <div className="text-3xl font-extrabold tracking-tight text-slate-900 mt-2 tabular-nums leading-none">
                         {stats.totalVehicles}
-                        <span className="text-sm font-normal text-slate-400 ml-1">
+                        <span className="text-sm font-medium text-slate-400 ml-1">
                             {adminLang === 'en' ? 'veh' : 'xe'}
                         </span>
                     </div>
@@ -856,30 +762,34 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                 <button
                     type="button"
                     onClick={() => setActiveModal('OVERDUE_DEBT')}
-                    className="p-5 text-left hover:bg-slate-50/70 transition-colors cursor-pointer group"
+                    className="bg-white rounded-2xl border border-rose-100 shadow-xs p-5 text-left hover:border-rose-300 hover:-translate-y-0.5 transition-all cursor-pointer group relative overflow-hidden"
                 >
-                    <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                    <div className="absolute top-0 right-0 w-20 h-20 bg-rose-500/10 rounded-bl-full pointer-events-none" />
+                    <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-rose-600 relative z-10">
                         <span>
                             {adminLang === 'en' ? 'Active Plan Debt' : 'Nợ gói đang dùng'}
                         </span>
-                        <ArrowUpRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-slate-600 transition-colors" />
+                        <span className="p-1.5 rounded-lg bg-rose-100/80 text-rose-600">
+                            <ArrowUpRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                        </span>
                     </div>
                     <div
-                        className={`text-[26px] font-bold tracking-tight mt-2 tabular-nums leading-none ${totalReceivableForDebtModal > 0 ? 'text-rose-600' : 'text-slate-900'
-                            }`}
+                        className={`text-2xl sm:text-3xl font-black tracking-tight mt-2 tabular-nums leading-none relative z-10 ${
+                            totalReceivableForDebtModal > 0 ? 'text-rose-600' : 'text-slate-900'
+                        }`}
                     >
                         {totalReceivableForDebtModal.toLocaleString('vi-VN')} ₫
                     </div>
-                    <div className="text-xs text-slate-500 mt-2.5 space-y-0.5 tabular-nums">
+                    <div className="text-xs text-slate-500 mt-2.5 space-y-0.5 tabular-nums relative z-10">
                         {debtRows.length > 0 ? (
-                            <div className="text-rose-600 font-medium">
+                            <div className="text-rose-600 font-semibold">
                                 {debtRows.length}{' '}
                                 {adminLang === 'en'
                                     ? 'enterprise(s) with balance due'
                                     : 'doanh nghiệp có khoản cần thu'}
                             </div>
                         ) : (
-                            <div className="text-emerald-700 font-medium">
+                            <div className="text-emerald-700 font-semibold">
                                 {adminLang === 'en' ? 'No balance due' : 'Không có khoản cần thu'}
                             </div>
                         )}
@@ -887,7 +797,7 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                 </button>
             </section>
 
-            <section className="bg-white rounded-xl border border-slate-200/90 overflow-hidden shadow-2xs">
+            <section className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-xs">
                 <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-4">
                     <div>
                         <h2 className="text-sm font-semibold text-slate-900">
@@ -898,7 +808,7 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                         <p className="text-xs text-slate-500 mt-0.5">
                             {adminLang === 'en' ? 'Average per enterprise' : 'Trung bình'}:{' '}
                             <span className="font-medium text-slate-700 tabular-nums">
-                                {formatCompactVND(stats.arpu)}/{adminLang === 'en' ? 'unit' : 'đơn vị'}
+                                {formatCompactVND(stats.arpu, adminLang)}/{adminLang === 'en' ? 'unit' : 'đơn vị'}
                             </span>
                         </p>
                     </div>
@@ -937,7 +847,7 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                                     : 'border-slate-100 bg-slate-50 text-slate-400 opacity-55'
                                     }`}
                             >
-                                <span className="w-2 h-2 rounded-full border-2 border-rose-600 bg-white inline-block" />
+                                <span className="w-2 h-2 rounded-full border-2 border-emerald-500 bg-white inline-block" />
                                 <span>{adminLang === 'en' ? 'Enterprises' : 'Doanh nghiệp'}</span>
                             </button>
                         </div>
@@ -1008,8 +918,8 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                     >
                         <defs>
                             <linearGradient id="dlTenantAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="0%" stopColor="#E11D48" stopOpacity="0.11" />
-                                <stop offset="100%" stopColor="#E11D48" stopOpacity="0.0" />
+                                <stop offset="0%" stopColor="#10B981" stopOpacity="0.14" />
+                                <stop offset="100%" stopColor="#10B981" stopOpacity="0.0" />
                             </linearGradient>
                         </defs>
 
@@ -1035,7 +945,7 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                                         textAnchor="end"
                                         className="fill-slate-400 text-[11px] tabular-nums"
                                     >
-                                        {formatCompactVND(revVal)}
+                                        {formatCompactVND(revVal, adminLang)}
                                     </text>
                                     <text
                                         x={chartGeometry.plotRight + 10}
@@ -1147,7 +1057,7 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                                 <path
                                     d={chartGeometry.linePath}
                                     fill="none"
-                                    stroke="#E11D48"
+                                    stroke="#10B981"
                                     strokeWidth="2"
                                     strokeLinecap="round"
                                     strokeLinejoin="round"
@@ -1158,7 +1068,7 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                                         cx={coord.x}
                                         cy={coord.y}
                                         r={activePointIndex === idx ? 4.5 : 3}
-                                        fill="#E11D48"
+                                        fill="#10B981"
                                         stroke="#FFFFFF"
                                         strokeWidth="1.8"
                                     />
@@ -1186,8 +1096,8 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                 </div>
             </section>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <section className="bg-white rounded-xl border border-slate-200/90 p-6 flex flex-col justify-between space-y-5 shadow-2xs">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                <section className="bg-white rounded-2xl border border-slate-200/80 p-6 flex flex-col justify-between space-y-5 shadow-xs">
                     <div className="space-y-4">
                         <div>
                             <h3 className="text-sm font-semibold text-slate-900">
@@ -1218,63 +1128,72 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                         </div>
                     </div>
 
-                    <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-                        <span>{revenueLabel}</span>
-                        <strong className="font-semibold text-emerald-700 tabular-nums">
-                            {stats.totalCollected.toLocaleString('vi-VN')} ₫
-                        </strong>
+                    <div className="pt-3 border-t border-slate-100 space-y-1.5 text-xs text-slate-500">
+                        <div className="flex items-center justify-between">
+                            <span>{adminLang === 'en' ? 'Total Plan Value' : 'Tổng giá trị các gói'}</span>
+                            <strong className="font-semibold text-slate-900 tabular-nums">
+                                {stats.totalPackageValue.toLocaleString('vi-VN')} ₫
+                            </strong>
+                        </div>
+                        <div className="flex items-center justify-between">
+                            <span>{adminLang === 'en' ? 'Collected' : 'Đã thực thu'}</span>
+                            <strong className="font-semibold text-emerald-700 tabular-nums">
+                                {stats.totalCollected.toLocaleString('vi-VN')} ₫
+                            </strong>
+                        </div>
                     </div>
                 </section>
 
-                <section className="bg-white rounded-xl border border-slate-200/90 p-6 flex flex-col justify-between space-y-5 shadow-2xs">
+                <section className="bg-white rounded-2xl border border-slate-200/80 p-6 flex flex-col justify-between space-y-5 shadow-xs">
                     <div>
                         <div className="flex items-center justify-between mb-4">
                             <h3 className="text-sm font-semibold text-slate-900">
                                 {adminLang === 'en'
-                                    ? 'Active Debt & Next-Cycle Prepayment'
-                                    : 'Nợ gói đang dùng & Trả trước kỳ mới'}
+                                    ? 'Receivables & Balance Due'
+                                    : 'Công nợ cần thu'}
                             </h3>
                             <button
                                 type="button"
                                 onClick={() => setActiveModal('OVERDUE_DEBT')}
-                                className="text-xs font-medium text-[#0B1324] hover:text-rose-600 cursor-pointer"
+                                className="text-xs font-bold text-sky-600 hover:text-sky-700 hover:underline cursor-pointer"
                             >
                                 {tr('common.details')}
                             </button>
                         </div>
 
-                        {stats.currentCycleDebtInvoices.length === 0 &&
-                            stats.advanceNextCycleInvoices.length === 0 ? (
+                        {debtRows.length === 0 ? (
                             <div className="py-10 px-4 rounded-xl border border-dashed border-slate-200 text-center text-xs text-slate-500">
                                 {tr('common.noData')}
                             </div>
                         ) : (
                             <div className="divide-y divide-slate-100">
-                                {stats.currentCycleDebtInvoices.slice(0, 2).map((inv) => {
-                                    const debt = getReceivableAmountForInvoice(inv, todayStr);
-                                    const daysLate = getOverdueDays(inv.remainingDueDate || inv.dueDate);
-                                    return (
-                                        <div
-                                            key={inv.id}
-                                            className="py-3 first:pt-0 flex items-center justify-between gap-3 text-xs"
-                                        >
-                                            <div className="min-w-0">
-                                                <span className="font-semibold text-slate-900 truncate block">
-                                                    {inv.tenantName}
-                                                </span>
-                                                <span className="text-slate-500 tabular-nums">
-                                                    {inv.invoiceCode}
-                                                    {daysLate > 0
-                                                        ? ` · ${tr('admin.overdueDays', { days: daysLate })}`
-                                                        : ''}
-                                                </span>
-                                            </div>
-                                            <div className="text-right font-semibold text-rose-600 tabular-nums">
-                                                {debt.toLocaleString('vi-VN')} ₫
-                                            </div>
+                                {debtRows.slice(0, 3).map((row) => (
+                                    <div
+                                        key={row.id}
+                                        className="py-3 first:pt-0 flex items-center justify-between gap-3 text-xs"
+                                    >
+                                        <div className="min-w-0">
+                                            <span className="font-semibold text-slate-900 truncate block">
+                                                {row.tenantName}
+                                            </span>
+                                            <span className="text-slate-500 tabular-nums">
+                                                {row.invoiceCode} · {row.statusLabel}
+                                                {row.daysLate > 0
+                                                    ? ` · ${tr('admin.overdueDays', { days: row.daysLate })}`
+                                                    : ''}
+                                            </span>
                                         </div>
-                                    );
-                                })}
+                                        <div className="text-right font-semibold text-rose-600 tabular-nums shrink-0">
+                                            {row.amount.toLocaleString('vi-VN')} ₫
+                                        </div>
+                                    </div>
+                                ))}
+                                {debtRows.length > 3 && (
+                                    <div className="pt-2 text-[11px] text-slate-400">
+                                        +{debtRows.length - 3}{' '}
+                                        {adminLang === 'en' ? 'more invoice(s)' : 'phiếu khác'}
+                                    </div>
+                                )}
                             </div>
                         )}
                     </div>
@@ -1289,7 +1208,7 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                     </div>
                 </section>
 
-                <section className="bg-white rounded-xl border border-slate-200/90 p-6 flex flex-col justify-between space-y-5 shadow-2xs">
+                <section className="bg-white rounded-2xl border border-slate-200/80 p-6 flex flex-col justify-between space-y-5 shadow-xs">
                     <div className="space-y-4">
                         <div className="flex items-center justify-between">
                             <h3 className="text-sm font-semibold text-slate-900">
@@ -1299,14 +1218,14 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                                 <button
                                     type="button"
                                     onClick={() => handleGoToSection('devices')}
-                                    className="text-xs font-medium text-[#0B1324] hover:text-rose-600 cursor-pointer"
+                                    className="text-xs font-bold text-sky-600 hover:text-sky-700 hover:underline cursor-pointer"
                                 >
                                     {tr('common.details')}
                                 </button>
                             ) : (
                                 <Link
                                     to="/overview/admin/devices"
-                                    className="text-xs font-medium text-[#0B1324] hover:text-rose-600"
+                                    className="text-xs font-bold text-sky-600 hover:text-sky-700 hover:underline"
                                 >
                                     {tr('common.details')}
                                 </Link>
@@ -1441,8 +1360,11 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                                     </thead>
                                     <tbody className="divide-y divide-slate-100">
                                         {modalTenants.map((t) => {
+                                            const codeU = String(t.code || '').trim().toUpperCase();
                                             const collectedForTenant =
-                                                collectedByTenantId[t.id] ?? (t.paidAmount || 0);
+                                                collectedByTenantKey.byId[t.id] ??
+                                                collectedByTenantKey.byCode[codeU] ??
+                                                (t.paidAmount || 0);
                                             const lifecycle = getTenantLifecycle(t);
                                             const vehicleCount = vehicleCountMap[t.id] || 0;
 
@@ -1470,10 +1392,8 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                                                                             : tr('admin.statusActive')}
                                                             </td>
                                                             <td className="py-3 px-3 text-slate-700">
-                                                                {getTierName(t.tier || 'PRO')} ·{' '}
-                                                                {t.plan === 'PKG_12M'
-                                                                    ? tr('admin.pkg12m')
-                                                                    : tr('admin.pkg6m')}
+                                                                {getTierName(t.tier || 'ENTERPRISE')} ·{' '}
+                                                                {formatPackageDurationLabel(planKeyToDuration(t.plan), adminLang)}
                                                             </td>
                                                             {!isTenantsOnlyModal && (
                                                                 <td className="py-3 px-3 text-right font-semibold text-slate-900 tabular-nums">
