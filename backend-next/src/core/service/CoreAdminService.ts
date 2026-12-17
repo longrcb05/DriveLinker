@@ -135,7 +135,11 @@ export class CoreAdminService {
       admin: {
         id: admin.id,
         username: admin.username,
-        fullName: admin.fullName,
+        fullName:
+          String(admin.fullName || '')
+            .replace(/\s*\([^)]*\)/g, '')
+            .replace(/\s+/g, ' ')
+            .trim() || admin.username,
         email: admin.email,
         role: adminRole,
       },

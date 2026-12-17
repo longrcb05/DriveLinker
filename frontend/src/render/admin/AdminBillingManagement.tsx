@@ -35,7 +35,9 @@ import {
   SERVICE_TIERS,
   getPackagePrice,
   RENTAL_PACKAGES,
-  BILLING_STORAGE_KEY,
+  getRentalPackageByDuration,
+  formatPackageDurationLabel,
+  durationToPlanKey,
   PLATFORM_SYNC_EVENT,
   LEGACY_PLATFORM_SYNC_EVENT,
   MAX_PARTIAL_SETTLE_DAYS,
@@ -53,6 +55,7 @@ import {
   evaluateTenantLifecycle,
   pickLatestInvoice,
   syncUnifiedPlatformData,
+  syncPlatformDataFromBackend,
   computeUnifiedPlatformMetrics,
   commitUnifiedPlatformData,
   applyRenewalCycleShared,
@@ -71,6 +74,19 @@ import type {
 // ==========================================
 // 3. SHARED RENEWAL MODAL
 // ==========================================
+
+const VIETQR_BANK_ID = 'MB';
+const VIETQR_BANK_NAME = 'MBBank';
+const VIETQR_ACCOUNT_NO = '9777887777';
+const VIETQR_ACCOUNT_NAME = 'NGUYEN NHAT LONG';
+const QR_SESSION_TTL_SECONDS = 15 * 60;
+
+const formatCountdownMMSS = (totalSeconds: number): string => {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+};
 
 export interface SharedRenewalModalProps {
   isOpen: boolean;
@@ -96,7 +112,7 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
   tenantName,
   tenantCode,
   currentExpiresAt,
-  initialTier = 'PRO',
+  initialTier = 'ENTERPRISE',
   initialDuration = 6,
   sourceInvoiceCode,
   onCompleted,
@@ -155,7 +171,11 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
   const [proofImage, setProofImage] = useState<string>('');
   const [note, setNote] = useState<string>('');
   const [formError, setFormError] = useState<string>('');
-  const [copiedField, setCopiedField] = useState<'CODE' | 'CONTENT' | null>(null);
+  const [copiedField, setCopiedField] = useState<
+    'CODE' | 'CONTENT' | 'ACCOUNT' | 'AMOUNT' | null
+  >(null);
+  const [qrLoadFailed, setQrLoadFailed] = useState<boolean>(false);
+  const [qrSecondsLeft, setQrSecondsLeft] = useState<number>(QR_SESSION_TTL_SECONDS);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -182,6 +202,8 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
       setNote(sourceInvoiceCode ? `Gia hạn kỳ mới (${sourceInvoiceCode})` : '');
       setFormError('');
       setCopiedField(null);
+      setQrLoadFailed(false);
+      setQrSecondsLeft(QR_SESSION_TTL_SECONDS);
     }, 0);
     return () => window.clearTimeout(timer);
   }, [
@@ -194,10 +216,16 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
     todayStr,
   ]);
 
+  useEffect(() => {
+    if (!isOpen || step !== 'PORTAL' || channel !== 'QR_TRANSFER') return;
+    const interval = window.setInterval(() => {
+      setQrSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [isOpen, step, channel]);
+
   const activePackage = useMemo(() => {
-    const basePkg =
-      RENTAL_PACKAGES.find((pkg) => pkg.duration === selectedDuration) ||
-      RENTAL_PACKAGES[0];
+    const basePkg = getRentalPackageByDuration(selectedDuration);
     return {
       ...basePkg,
       price: getPackagePrice(selectedTier, selectedDuration),
@@ -236,8 +264,21 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
   if (!isOpen) return null;
 
   const transferContent = `GIAHAN ${tenantCode} ${selectedDuration}T ${portalRefCode}`;
+  const qrTransferAmount =
+    paymentMode === 'UNPAID' ? financialSummary.totalAmount : financialSummary.paidAmount;
+  const vietQrUrl = `https://img.vietqr.io/image/${VIETQR_BANK_ID}-${VIETQR_ACCOUNT_NO}-compact2.png?amount=${qrTransferAmount}&addInfo=${encodeURIComponent(transferContent)}&accountName=${encodeURIComponent(VIETQR_ACCOUNT_NAME)}`;
 
-  const handleCopyText = (text: string, field: 'CODE' | 'CONTENT') => {
+  const handleRefreshQrSession = () => {
+    const stamp = Date.now().toString().slice(-6);
+    setPortalRefCode(`DLQR${stamp}`);
+    setQrLoadFailed(false);
+    setQrSecondsLeft(QR_SESSION_TTL_SECONDS);
+  };
+
+  const handleCopyText = (
+    text: string,
+    field: 'CODE' | 'CONTENT' | 'ACCOUNT' | 'AMOUNT'
+  ) => {
     navigator.clipboard?.writeText(text);
     setCopiedField(field);
     setTimeout(() => setCopiedField(null), 1800);
@@ -267,7 +308,8 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
       const dueErr = validatePartialDueDate(
         remainingDueDateInput,
         computedEndDate,
-        todayStr
+        todayStr,
+        adminLang
       );
       if (dueErr) {
         setFormError(dueErr);
@@ -280,6 +322,8 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
 
   const handleGoToPortal = () => {
     if (!validateSelectionStep()) return;
+    setQrLoadFailed(false);
+    setQrSecondsLeft(QR_SESSION_TTL_SECONDS);
     setStep('PORTAL');
   };
 
@@ -347,12 +391,7 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
     const generatedCode = `INV-${tenantCode.trim().toUpperCase()}-${Date.now().toString().slice(-6)}`;
     if (hasRealCoreToken()) {
       try {
-        const bePlan =
-          selectedTier === 'ENTERPRISE'
-            ? 'ENTERPRISE'
-            : selectedTier === 'BASIC'
-              ? 'STARTER'
-              : 'PRO';
+        const bePlan = selectedTier === 'BASIC' ? 'STARTER' : 'ENTERPRISE';
         const orgMatch = /^ORG_(\d+)$/.exec(tenantId);
         const beInvRes = await coreAdminService.createBillingInvoice({
           organizationId: orgMatch ? Number(orgMatch[1]) : undefined,
@@ -413,18 +452,19 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
     onClose();
   };
 
-  const getTierTitle = (tier: ServiceTier) => {
-    if (tier === 'BASIC') return tr('admin.tierBasic');
-    if (tier === 'ENTERPRISE') return tr('admin.tierEnterprise');
-    return tr('admin.tierPro');
-  };
+  const getTierTitle = (tier: ServiceTier) =>
+    tier === 'BASIC' ? tr('admin.tierBasic') : tr('admin.tierEnterprise');
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-      <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden shadow-xl">
+      <div
+        className={`bg-white rounded-2xl border border-slate-200 w-full ${
+          step === 'PORTAL' ? 'max-w-xl' : 'max-w-lg'
+        } max-h-[92vh] flex flex-col overflow-hidden shadow-xl transition-all`}
+      >
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 shrink-0">
           <div className="flex items-center gap-2">
-            <FileText className="w-4 h-4 text-rose-600" />
+            <FileText className="w-4 h-4 text-sky-600" />
             <div>
               <h3 className="text-base font-bold text-slate-900">
                 {step === 'SELECT'
@@ -467,7 +507,7 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   {adminLang === 'en' ? 'Service Tier' : 'Hạng gói dịch vụ'}
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-3">
                   {Object.values(SERVICE_TIERS).map((tierOpt) => {
                     const isSelected = selectedTier === tierOpt.key;
                     return (
@@ -475,20 +515,22 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
                         key={tierOpt.key}
                         type="button"
                         onClick={() => setSelectedTier(tierOpt.key)}
-                        className={`py-2 px-3 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${isSelected
-                          ? 'bg-[#0B1324] text-white border-[#0B1324]'
-                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                        className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${isSelected
+                          ? 'bg-[#0F172A] text-white border-[#0F172A] shadow-xs'
+                          : 'bg-white text-slate-800 border-slate-200 hover:border-slate-300 hover:bg-slate-50/70'
                           }`}
                       >
-                        <div>{getTierTitle(tierOpt.key)}</div>
-                        <div
-                          className={`text-[10px] font-normal mt-0.5 tabular-nums ${isSelected ? 'text-slate-300' : 'text-slate-500'
-                            }`}
-                        >
-                          {formatVND(tierOpt.prices[selectedDuration])}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-bold">{getTierTitle(tierOpt.key)}</span>
+                          <span
+                            className={`text-xs font-bold tabular-nums ${isSelected ? 'text-sky-300' : 'text-sky-600'
+                              }`}
+                          >
+                            {formatVND(tierOpt.prices[selectedDuration])}
+                          </span>
                         </div>
                         <div
-                          className={`text-[9px] font-medium mt-1 leading-tight ${isSelected ? 'text-sky-200' : 'text-slate-400'
+                          className={`text-xs font-medium mt-1.5 ${isSelected ? 'text-slate-200' : 'text-slate-500'
                             }`}
                         >
                           {adminLang === 'en' ? tierOpt.quotaLabelEn : tierOpt.quotaLabel}
@@ -496,12 +538,6 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
                       </button>
                     );
                   })}
-                </div>
-                <div className="mt-2 px-3 py-1.5 rounded-lg bg-sky-50 border border-sky-200/80 text-[11px] font-semibold text-sky-800">
-                  {adminLang === 'en' ? 'Package Quota: ' : 'Hạn mức gói đã chọn: '}
-                  {adminLang === 'en'
-                    ? SERVICE_TIERS[selectedTier].quotaLabelEn
-                    : SERVICE_TIERS[selectedTier].quotaLabel}
                 </div>
               </div>
 
@@ -519,14 +555,14 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
                         type="button"
                         onClick={() => setSelectedDuration(pkg.duration)}
                         className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${isSelected
-                          ? 'border-rose-600 bg-rose-50/40 ring-1 ring-rose-600'
+                          ? 'border-sky-600 bg-sky-50/50 ring-1 ring-sky-600'
                           : 'border-slate-200 bg-white hover:border-slate-300'
                           }`}
                       >
                         <div className="text-sm font-bold text-slate-900">
-                          {pkg.duration === 12 ? tr('admin.pkg12m') : tr('admin.pkg6m')}
+                          {formatPackageDurationLabel(pkg.duration, adminLang)}
                         </div>
-                        <div className="text-sm font-bold text-rose-600 mt-1 tabular-nums">
+                        <div className="text-sm font-bold text-sky-600 mt-1 tabular-nums">
                           {formatVND(tierPkgPrice)}
                         </div>
                       </button>
@@ -544,7 +580,7 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
                     type="date"
                     value={startDate}
                     onChange={(e) => setStartDate(e.target.value)}
-                    className="h-10 w-full px-3 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-rose-500"
+                    className="h-10 w-full px-3 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-sky-500"
                   />
                   <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
                     {adminLang === 'en' ? 'End date' : 'Kết thúc kỳ'}:{' '}
@@ -672,7 +708,7 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
                 <button
                   type="button"
                   onClick={handleGoToPortal}
-                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 inline-flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0284C7] text-white hover:bg-[#0369A1] inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
                 >
                   <span>{tr('common.confirm')}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -681,44 +717,194 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
             </>
           ) : (
             <>
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => {
                     setFormError('');
                     setStep('SELECT');
                   }}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-rose-600 cursor-pointer"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-sky-600 cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>{adminLang === 'en' ? 'Back' : 'Quay lại'}</span>
                 </button>
+
+                {channel === 'QR_TRANSFER' && (
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold ${
+                        proofImage
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                          : qrSecondsLeft > 0
+                            ? 'bg-amber-50 border-amber-200 text-amber-800'
+                            : 'bg-rose-50 border-rose-200 text-rose-700'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          proofImage
+                            ? 'bg-emerald-500'
+                            : qrSecondsLeft > 0
+                              ? 'bg-amber-500 animate-pulse'
+                              : 'bg-rose-500'
+                        }`}
+                      />
+                      <span>
+                        {proofImage
+                          ? adminLang === 'en'
+                            ? 'Receipt attached'
+                            : 'Đã đính kèm biên lai'
+                          : qrSecondsLeft > 0
+                            ? adminLang === 'en'
+                              ? 'Awaiting receipt verification'
+                              : 'Đang chờ đối soát biên lai'
+                            : adminLang === 'en'
+                              ? 'QR expired'
+                              : 'Mã QR đã hết hạn'}
+                      </span>
+                    </span>
+
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold tabular-nums ${
+                        qrSecondsLeft <= 120
+                          ? 'bg-rose-50 border-rose-200 text-rose-600'
+                          : 'bg-sky-50 border-sky-200 text-sky-700'
+                      }`}
+                    >
+                      <Clock className="w-3 h-3" />
+                      <span>{formatCountdownMMSS(qrSecondsLeft)}</span>
+                    </span>
+                  </div>
+                )}
               </div>
 
               {channel === 'QR_TRANSFER' ? (
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-16 h-16 rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0">
-                      <QrCode className="w-8 h-8 text-slate-800" />
-                    </div>
-                    <div className="flex-1 min-w-0 text-xs space-y-1">
-                      <div className="flex items-center gap-1.5">
-                        <code className="px-2 py-0.5 rounded bg-white border border-slate-300 font-bold text-slate-900">
-                          {portalRefCode}
-                        </code>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyText(portalRefCode, 'CODE')}
-                          className="p-1 rounded border border-slate-200 bg-white text-slate-600 cursor-pointer"
-                        >
-                          {copiedField === 'CODE' ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-600" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                        </button>
+                <div className="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/90 space-y-3">
+                  <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4">
+                    <div className="flex flex-col items-center gap-1.5 shrink-0">
+                      <div className="w-44 h-44 sm:w-40 sm:h-40 rounded-xl bg-white border border-slate-200 p-1.5 shadow-2xs flex items-center justify-center overflow-hidden relative">
+                        {!qrLoadFailed ? (
+                          <img
+                            src={vietQrUrl}
+                            alt={`VietQR ${VIETQR_BANK_NAME} ${VIETQR_ACCOUNT_NO}`}
+                            onError={() => setQrLoadFailed(true)}
+                            className={`w-full h-full object-contain transition-opacity ${
+                              qrSecondsLeft === 0 ? 'opacity-30 grayscale' : ''
+                            }`}
+                          />
+                        ) : (
+                          <div className="flex flex-col items-center justify-center text-center p-2">
+                            <QrCode className="w-16 h-16 text-slate-800" />
+                            <span className="text-[10px] text-slate-500 mt-1">
+                              {adminLang === 'en' ? 'Offline QR fallback' : 'Chế độ QR dự phòng'}
+                            </span>
+                          </div>
+                        )}
+                        {qrSecondsLeft === 0 && (
+                          <button
+                            type="button"
+                            onClick={handleRefreshQrSession}
+                            className="absolute inset-0 flex flex-col items-center justify-center bg-white/80 text-xs font-bold text-sky-700 hover:text-sky-800 cursor-pointer gap-1"
+                          >
+                            <RefreshCw className="w-5 h-5" />
+                            <span>{adminLang === 'en' ? 'Generate New QR' : 'Tạo mã QR mới'}</span>
+                          </button>
+                        )}
                       </div>
-                      <div className="text-slate-600 truncate">{transferContent}</div>
+                      <button
+                        type="button"
+                        onClick={handleRefreshQrSession}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-600 hover:text-sky-700 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>{adminLang === 'en' ? 'Refresh QR' : 'Làm mới mã QR'}</span>
+                      </button>
+                    </div>
+
+                    <div className="flex-1 min-w-0 w-full space-y-2 text-xs">
+                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200/80">
+                        <span className="text-slate-500">
+                          {adminLang === 'en' ? 'Bank' : 'Ngân hàng'}
+                        </span>
+                        <span className="font-bold text-slate-900">{VIETQR_BANK_NAME}</span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200/80">
+                        <span className="text-slate-500">
+                          {adminLang === 'en' ? 'Account No.' : 'Số tài khoản'}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <code className="font-bold text-slate-900 tabular-nums">
+                            {VIETQR_ACCOUNT_NO}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyText(VIETQR_ACCOUNT_NO, 'ACCOUNT')}
+                            className="p-1 rounded border border-slate-200 bg-white hover:border-sky-300 text-slate-600 cursor-pointer"
+                            title={adminLang === 'en' ? 'Copy account number' : 'Sao chép số tài khoản'}
+                          >
+                            {copiedField === 'ACCOUNT' ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200/80">
+                        <span className="text-slate-500">
+                          {adminLang === 'en' ? 'Beneficiary' : 'Chủ tài khoản'}
+                        </span>
+                        <span className="font-bold text-slate-900">{VIETQR_ACCOUNT_NAME}</span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200/80">
+                        <span className="text-slate-500">
+                          {adminLang === 'en' ? 'Amount' : 'Số tiền chuyển'}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-extrabold text-sky-600 tabular-nums">
+                            {formatVND(qrTransferAmount)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyText(String(qrTransferAmount), 'AMOUNT')}
+                            className="p-1 rounded border border-slate-200 bg-white hover:border-sky-300 text-slate-600 cursor-pointer"
+                            title={adminLang === 'en' ? 'Copy amount' : 'Sao chép số tiền'}
+                          >
+                            {copiedField === 'AMOUNT' ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1 pt-0.5">
+                        <span className="text-slate-500 block">
+                          {adminLang === 'en' ? 'Transfer Content' : 'Nội dung chuyển khoản'}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <code className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 font-bold text-[11px] text-slate-900 truncate">
+                            {transferContent}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyText(transferContent, 'CONTENT')}
+                            className="p-1.5 rounded-lg border border-slate-200 bg-white hover:border-sky-300 text-slate-600 cursor-pointer shrink-0"
+                            title={adminLang === 'en' ? 'Copy transfer content' : 'Sao chép nội dung CK'}
+                          >
+                            {copiedField === 'CONTENT' ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -771,7 +957,7 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
                     </button>
                   </div>
                 ) : (
-                  <label className="flex flex-col items-center justify-center p-4 rounded-xl border-2 border-dashed border-slate-300 hover:border-rose-400 bg-slate-50/70 transition-colors cursor-pointer text-center">
+                  <label className="flex flex-col items-center justify-center p-4 rounded-xl border-2 border-dashed border-slate-300 hover:border-sky-400 bg-slate-50/70 transition-colors cursor-pointer text-center">
                     <Upload className="w-5 h-5 text-slate-400 mb-1.5" />
                     <span className="text-xs font-semibold text-slate-700">
                       {adminLang === 'en'
@@ -798,7 +984,7 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0284C7] text-white hover:bg-[#0369A1] cursor-pointer shadow-2xs"
                 >
                   {tr('common.save')}
                 </button>
@@ -857,7 +1043,7 @@ export const AdminBillingManagement: React.FC = () => {
   const [selectedTenantId, setSelectedTenantId] = useState<string>('CUSTOM');
   const [tenantName, setTenantName] = useState('');
   const [tenantCode, setTenantCode] = useState('');
-  const [selectedTier, setSelectedTier] = useState<ServiceTier>('PRO');
+  const [selectedTier, setSelectedTier] = useState<ServiceTier>('ENTERPRISE');
   const [selectedDuration, setSelectedDuration] = useState<PackageDuration>(6);
   const [startDate, setStartDate] = useState<string>(() => formatLocalDateISO(new Date()));
   const [dueDate, setDueDate] = useState<string>(() =>
@@ -895,16 +1081,13 @@ export const AdminBillingManagement: React.FC = () => {
 
     const loadRemoteInvoices = async () => {
       try {
-        const res = await coreAdminService.getBillingInvoices();
-        const fetched = res?.data || res;
-        if (Array.isArray(fetched) && fetched.length > 0) {
-          localStorage.setItem(BILLING_STORAGE_KEY, JSON.stringify(fetched));
-          const synced = syncUnifiedPlatformData();
-          setInvoices(synced.invoices);
-          setTenantList(synced.tenants);
+        const snapshot = await syncPlatformDataFromBackend();
+        if (snapshot) {
+          setInvoices(snapshot.invoices);
+          setTenantList(snapshot.tenants);
         }
       } catch {
-        // fallback
+        // fallback giữ nguyên dữ liệu local
       }
     };
 
@@ -929,9 +1112,7 @@ export const AdminBillingManagement: React.FC = () => {
   const todayStr = useMemo(() => formatLocalDateISO(new Date()), []);
 
   const activePackage = useMemo(() => {
-    const basePkg =
-      RENTAL_PACKAGES.find((pkg) => pkg.duration === selectedDuration) ||
-      RENTAL_PACKAGES[0];
+    const basePkg = getRentalPackageByDuration(selectedDuration);
     return {
       ...basePkg,
       price: getPackagePrice(selectedTier, selectedDuration),
@@ -955,6 +1136,19 @@ export const AdminBillingManagement: React.FC = () => {
     () => computeUnifiedPlatformMetrics(tenantList, invoices),
     [tenantList, invoices]
   );
+
+  const tierCounts = useMemo(() => {
+    let basic = 0;
+    let enterprise = 0;
+    invoices.forEach((inv) => {
+      if (inv.tier === 'BASIC') {
+        basic += 1;
+      } else {
+        enterprise += 1;
+      }
+    });
+    return { basic, enterprise };
+  }, [invoices]);
 
   const filteredInvoices = useMemo(() => {
     return invoices.filter((item) => {
@@ -985,14 +1179,14 @@ export const AdminBillingManagement: React.FC = () => {
       setSelectedTenantId(first.id);
       setTenantName(first.name);
       setTenantCode(first.code);
-      setSelectedTier(first.tier || 'PRO');
+      setSelectedTier(first.tier === 'BASIC' ? 'BASIC' : 'ENTERPRISE');
       setStartDate(nextStart);
       setDueDate(addDays(nextStart, 7));
     } else {
       setSelectedTenantId('CUSTOM');
       setTenantName('');
       setTenantCode('');
-      setSelectedTier('PRO');
+      setSelectedTier('ENTERPRISE');
       setStartDate(today);
       setDueDate(addDays(today, 7));
     }
@@ -1013,7 +1207,7 @@ export const AdminBillingManagement: React.FC = () => {
     if (value === 'CUSTOM') {
       setTenantName('');
       setTenantCode('');
-      setSelectedTier('PRO');
+      setSelectedTier('ENTERPRISE');
       setStartDate(todayStr);
       setDueDate(addDays(todayStr, 7));
       return;
@@ -1030,7 +1224,7 @@ export const AdminBillingManagement: React.FC = () => {
       });
       setTenantName(found.name);
       setTenantCode(found.code);
-      setSelectedTier(found.tier || 'PRO');
+      setSelectedTier(found.tier === 'BASIC' ? 'BASIC' : 'ENTERPRISE');
       setStartDate(nextStart);
       setDueDate(addDays(nextStart, 7));
     }
@@ -1083,7 +1277,8 @@ export const AdminBillingManagement: React.FC = () => {
     const dueErr = validatePartialDueDate(
       remainingDueDateInput,
       computedEndDate,
-      todayStr
+      todayStr,
+      adminLang
     );
     if (dueErr) {
       return { paidAmount: 0, error: dueErr };
@@ -1143,12 +1338,7 @@ export const AdminBillingManagement: React.FC = () => {
 
     if (hasRealCoreToken()) {
       try {
-        const bePlan =
-          selectedTier === 'ENTERPRISE'
-            ? 'ENTERPRISE'
-            : selectedTier === 'BASIC'
-              ? 'STARTER'
-              : 'PRO';
+        const bePlan = selectedTier === 'BASIC' ? 'STARTER' : 'ENTERPRISE';
         const orgMatch = /^ORG_(\d+)$/.exec(resolvedTenantId);
         const createdRes = await coreAdminService.createBillingInvoice({
           organizationId: orgMatch ? Number(orgMatch[1]) : undefined,
@@ -1356,7 +1546,8 @@ export const AdminBillingManagement: React.FC = () => {
       const dueErr = validatePartialDueDate(
         nextRemainingDueDate || '',
         exactEnd,
-        todayStr
+        todayStr,
+        adminLang
       );
       if (dueErr) {
         setTopUpError(dueErr);
@@ -1367,7 +1558,7 @@ export const AdminBillingManagement: React.FC = () => {
     const nowIso = new Date().toISOString();
     const pkgPrice =
       partialTopUpInv.totalAmount ||
-      getPackagePrice(partialTopUpInv.tier || 'PRO', partialTopUpInv.duration);
+      getPackagePrice(partialTopUpInv.tier === 'BASIC' ? 'BASIC' : 'ENTERPRISE', partialTopUpInv.duration);
 
     const nextInvoices = invoices.map((item) =>
       item.id === partialTopUpInv.id
@@ -1483,8 +1674,7 @@ export const AdminBillingManagement: React.FC = () => {
         latestRemaining.startDate,
         latestRemaining.duration
       );
-      const revertedPlan: 'PKG_6M' | 'PKG_12M' =
-        latestRemaining.duration === 12 ? 'PKG_12M' : 'PKG_6M';
+      const revertedPlan = durationToPlanKey(latestRemaining.duration);
       const revertedLifecycle = evaluateTenantLifecycle({
         rawStatus: 'ACTIVE',
         expiresAt: revertedEnd,
@@ -1576,23 +1766,19 @@ export const AdminBillingManagement: React.FC = () => {
   };
 
   return (
-    <main className="flex-1 max-w-[var(--dl-page-max-width,112rem)] w-full mx-auto px-6 lg:px-8 py-6 space-y-5 text-slate-800">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-bold text-slate-900">
-            {adminLang === 'en'
-              ? 'Rental Plans & Billing Management'
-              : 'Quản lý gói thuê & thanh toán'}
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-            {adminLang === 'en' ? 'Total Plan Value' : 'Tổng giá trị các gói'}:{' '}
+    <main className="w-full space-y-4 sm:space-y-5 text-slate-800">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-slate-200/80 shadow-xs text-xs text-slate-600 tabular-nums">
+          <Wallet className="w-4 h-4 text-sky-600 shrink-0" />
+          <span>{adminLang === 'en' ? 'Total Plan Value' : 'Tổng giá trị các gói'}:</span>
+          <strong className="font-bold text-slate-900">
             {formatVND(unifiedMetrics.totalPackageValue)}
-          </p>
+          </strong>
         </div>
         <button
           type="button"
           onClick={handleOpenCreateModal}
-          className="h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          className="h-9 px-4 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-xs shadow-sky-500/20 active:scale-95"
         >
           <Plus className="w-4 h-4" />
           <span>
@@ -1601,52 +1787,71 @@ export const AdminBillingManagement: React.FC = () => {
         </button>
       </div>
 
-      {/* 3 THẺ THỐNG KÊ ĐỀU NHAU (ĐÃ XÓA MỤC DOANH THU GÓI / THÁNG) */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-        <div className="bg-white px-5 py-4 rounded-xl border border-slate-200">
-          <span className="text-xs font-medium text-slate-500">
-            {adminLang === 'en' ? 'Collected' : 'Đã thực thu'}
-          </span>
-          <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
+      {/* 3 THẺ THỐNG KÊ KPI ĐỒNG BỘ PHONG CÁCH DRIVELINKER */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
+          <div className="flex items-start justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              {adminLang === 'en' ? 'COLLECTED' : 'ĐÃ THỰC THU'}
+            </span>
+            <span className="p-2 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100/80 shrink-0">
+              <CheckCircle2 className="w-4 h-4" />
+            </span>
+          </div>
+          <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2 tabular-nums leading-none">
             {formatVND(unifiedMetrics.totalCollected)}
           </p>
-          <span className="text-xs text-slate-500 mt-1 block tabular-nums">
+          <span className="text-xs text-slate-500 mt-2 block tabular-nums">
             {adminLang === 'en' ? 'Remaining' : 'Còn phải thu'}:{' '}
-            {formatVND(unifiedMetrics.totalRemainingAll)}
+            <strong className="text-slate-700">{formatVND(unifiedMetrics.totalRemainingAll)}</strong>
           </span>
         </div>
 
-        <div className="bg-white px-5 py-4 rounded-xl border border-slate-200">
-          <span className="text-xs font-medium text-slate-500">
-            {adminLang === 'en' ? 'Total Plan Value' : 'Tổng giá trị các gói'}
-          </span>
-          <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
+          <div className="flex items-start justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              {adminLang === 'en' ? 'TOTAL PLAN VALUE' : 'TỔNG GIÁ TRỊ CÁC GÓI'}
+            </span>
+            <span className="p-2 rounded-xl bg-sky-50 text-sky-600 border border-sky-100/80 shrink-0">
+              <Wallet className="w-4 h-4" />
+            </span>
+          </div>
+          <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2 tabular-nums leading-none">
             {formatVND(unifiedMetrics.totalPackageValue)}
           </p>
-          <span className="text-xs text-slate-500 mt-1 block tabular-nums">
-            {invoices.length} {adminLang === 'en' ? 'plan(s) total' : 'gói trên hệ thống'} ·{' '}
-            {unifiedMetrics.count6M} × 6M · {unifiedMetrics.count12M} × 12M
+          <span className="text-xs text-slate-500 mt-2 block tabular-nums">
+            {invoices.length}{' '}
+            {adminLang === 'en' ? 'registered plans' : 'gói đã đăng ký'} ·{' '}
+            {tierCounts.basic} {tr('admin.tierBasic')} ·{' '}
+            {tierCounts.enterprise} {tr('admin.tierEnterprise')}
           </span>
         </div>
 
-        <div className="bg-white px-5 py-4 rounded-xl border border-slate-200">
-          <span className="text-xs font-medium text-slate-500">
-            {adminLang === 'en' ? 'Overdue Debt' : 'Công nợ quá hạn'}
-          </span>
+        <div className="bg-white p-5 rounded-2xl border border-rose-100 shadow-xs relative overflow-hidden flex flex-col justify-between">
+          <div className="absolute top-0 right-0 w-20 h-20 bg-rose-500/10 rounded-bl-full pointer-events-none" />
+          <div className="flex items-start justify-between gap-2 relative z-10">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600">
+              {adminLang === 'en' ? 'OVERDUE DEBT' : 'CÔNG NỢ QUÁ HẠN'}
+            </span>
+            <span className="p-2 rounded-xl bg-rose-100/80 text-rose-600 shrink-0">
+              <AlertCircle className="w-4 h-4" />
+            </span>
+          </div>
           <p
-            className={`text-2xl font-bold mt-1 tabular-nums ${unifiedMetrics.totalOverdueDebt > 0 ? 'text-rose-600' : 'text-slate-900'
-              }`}
+            className={`text-2xl sm:text-3xl font-black mt-2 tabular-nums leading-none relative z-10 ${
+              unifiedMetrics.totalOverdueDebt > 0 ? 'text-rose-600' : 'text-slate-900'
+            }`}
           >
             {formatVND(unifiedMetrics.totalOverdueDebt)}
           </p>
-          <span className="text-xs text-slate-500 mt-1 block tabular-nums">
+          <span className="text-xs text-slate-500 mt-2 block tabular-nums relative z-10">
             {unifiedMetrics.overdueInvoices.length}{' '}
             {adminLang === 'en' ? 'overdue invoice(s)' : 'phiếu quá hạn'}
           </span>
         </div>
       </div>
 
-      <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+      <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
         <div className="relative flex-1 max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
@@ -1654,7 +1859,7 @@ export const AdminBillingManagement: React.FC = () => {
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder={tr('common.search')}
-            className="h-9 w-full pl-9 pr-3 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-rose-500"
+            className="h-9 w-full pl-9 pr-3 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/15"
           />
         </div>
 
@@ -1668,7 +1873,7 @@ export const AdminBillingManagement: React.FC = () => {
                   : (Number(e.target.value) as PackageDuration)
               )
             }
-            className="h-9 px-3 text-xs font-medium border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-none focus:border-rose-500"
+            className="h-9 px-3 text-xs font-medium border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/15"
           >
             <option value="ALL">{tr('admin.filterAllPlans')}</option>
             <option value={6}>{tr('admin.pkg6m')}</option>
@@ -1678,7 +1883,7 @@ export const AdminBillingManagement: React.FC = () => {
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as 'ALL' | InvoicePaymentState)}
-            className="h-9 px-3 text-xs font-medium border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-none focus:border-rose-500"
+            className="h-9 px-3 text-xs font-medium border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/15"
           >
             <option value="ALL">{tr('fleet.filterAllStatus')}</option>
             <option value="PAID">{adminLang === 'en' ? 'Paid' : 'Đã thanh toán'}</option>
@@ -1690,7 +1895,7 @@ export const AdminBillingManagement: React.FC = () => {
         </div>
       </div>
 
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1000px] text-left border-collapse text-sm">
             <thead>
@@ -1724,9 +1929,7 @@ export const AdminBillingManagement: React.FC = () => {
                   const tierLabel =
                     inv.tier === 'BASIC'
                       ? tr('admin.tierBasic')
-                      : inv.tier === 'ENTERPRISE'
-                        ? tr('admin.tierEnterprise')
-                        : tr('admin.tierPro');
+                      : tr('admin.tierEnterprise');
                   const displayEndDate =
                     calculateExactEndDate(inv.startDate, inv.duration) || inv.endDate;
 
@@ -1741,11 +1944,11 @@ export const AdminBillingManagement: React.FC = () => {
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-[#0B1324] text-white">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-[#0F172A] text-white">
                             {tierLabel}
                           </span>
                           <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                            {inv.duration === 12 ? tr('admin.pkg12m') : tr('admin.pkg6m')}
+                            {formatPackageDurationLabel(inv.duration, adminLang)}
                           </span>
                         </div>
                       </td>
@@ -1779,13 +1982,13 @@ export const AdminBillingManagement: React.FC = () => {
                             onClick={() =>
                               setPreviewProofImage({
                                 title: `${inv.tenantName} · ${inv.invoiceCode}`,
-                                subtitle: `${tierLabel} · ${inv.duration === 12 ? tr('admin.pkg12m') : tr('admin.pkg6m')}`,
+                                subtitle: `${tierLabel} · ${formatPackageDurationLabel(inv.duration, adminLang)}`,
                                 imageUrl: inv.proofImage || '',
                               })
                             }
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"
                           >
-                            <Eye className="w-3.5 h-3.5 text-rose-600" />
+                            <Eye className="w-3.5 h-3.5 text-sky-600" />
                             <span>{adminLang === 'en' ? 'View' : 'Xem ảnh'}</span>
                           </button>
                         ) : (
@@ -1855,7 +2058,7 @@ export const AdminBillingManagement: React.FC = () => {
             ) || renewalTargetInv.endDate
             : undefined
         }
-        initialTier={renewalTargetInv?.tier || 'PRO'}
+        initialTier={renewalTargetInv?.tier === 'BASIC' ? 'BASIC' : 'ENTERPRISE'}
         initialDuration={renewalTargetInv?.duration || 6}
         sourceInvoiceCode={renewalTargetInv?.invoiceCode}
         onCompleted={({ tenants: nextTenants, invoices: nextInvoices, newInvoice }) => {
@@ -1874,7 +2077,7 @@ export const AdminBillingManagement: React.FC = () => {
           <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden shadow-xl">
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 shrink-0">
               <div className="flex items-center gap-2">
-                <FileText className="w-4 h-4 text-rose-600" />
+                <FileText className="w-4 h-4 text-sky-600" />
                 <h3 className="text-base font-bold text-slate-900">
                   {adminLang === 'en' ? 'Register New Plan' : 'Đăng ký gói thuê dịch vụ'}
                 </h3>
@@ -1950,34 +2153,34 @@ export const AdminBillingManagement: React.FC = () => {
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   {adminLang === 'en' ? 'Service Tier' : 'Hạng gói dịch vụ'}
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-3">
                   {Object.values(SERVICE_TIERS).map((tierOpt) => {
                     const isSelected = selectedTier === tierOpt.key;
                     const label =
                       tierOpt.key === 'BASIC'
                         ? tr('admin.tierBasic')
-                        : tierOpt.key === 'ENTERPRISE'
-                          ? tr('admin.tierEnterprise')
-                          : tr('admin.tierPro');
+                        : tr('admin.tierEnterprise');
                     return (
                       <button
                         key={tierOpt.key}
                         type="button"
                         onClick={() => setSelectedTier(tierOpt.key)}
-                        className={`py-2 px-3 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${isSelected
-                          ? 'bg-[#0B1324] text-white border-[#0B1324]'
-                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                        className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${isSelected
+                          ? 'bg-[#0F172A] text-white border-[#0F172A] shadow-xs'
+                          : 'bg-white text-slate-800 border-slate-200 hover:border-slate-300 hover:bg-slate-50/70'
                           }`}
                       >
-                        <div>{label}</div>
-                        <div
-                          className={`text-[10px] font-normal mt-0.5 tabular-nums ${isSelected ? 'text-slate-300' : 'text-slate-500'
-                            }`}
-                        >
-                          {formatVND(tierOpt.prices[selectedDuration])}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-bold">{label}</span>
+                          <span
+                            className={`text-xs font-bold tabular-nums ${isSelected ? 'text-sky-300' : 'text-sky-600'
+                              }`}
+                          >
+                            {formatVND(tierOpt.prices[selectedDuration])}
+                          </span>
                         </div>
                         <div
-                          className={`text-[9px] font-medium mt-1 leading-tight ${isSelected ? 'text-sky-200' : 'text-slate-400'
+                          className={`text-xs font-medium mt-1.5 ${isSelected ? 'text-slate-200' : 'text-slate-500'
                             }`}
                         >
                           {adminLang === 'en' ? tierOpt.quotaLabelEn : tierOpt.quotaLabel}
@@ -1985,12 +2188,6 @@ export const AdminBillingManagement: React.FC = () => {
                       </button>
                     );
                   })}
-                </div>
-                <div className="mt-2 px-3 py-1.5 rounded-lg bg-sky-50 border border-sky-200/80 text-[11px] font-semibold text-sky-800">
-                  {adminLang === 'en' ? 'Package Quota: ' : 'Hạn mức gói đã chọn: '}
-                  {adminLang === 'en'
-                    ? SERVICE_TIERS[selectedTier].quotaLabelEn
-                    : SERVICE_TIERS[selectedTier].quotaLabel}
                 </div>
               </div>
 
@@ -2008,14 +2205,14 @@ export const AdminBillingManagement: React.FC = () => {
                         type="button"
                         onClick={() => setSelectedDuration(pkg.duration)}
                         className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${isSelected
-                          ? 'border-rose-600 bg-rose-50/40 ring-1 ring-rose-600'
+                          ? 'border-sky-600 bg-sky-50/50 ring-1 ring-sky-600'
                           : 'border-slate-200 bg-white hover:border-slate-300'
                           }`}
                       >
                         <div className="text-sm font-bold text-slate-900">
-                          {pkg.duration === 12 ? tr('admin.pkg12m') : tr('admin.pkg6m')}
+                          {formatPackageDurationLabel(pkg.duration, adminLang)}
                         </div>
-                        <div className="text-sm font-bold text-rose-600 mt-1 tabular-nums">
+                        <div className="text-sm font-bold text-sky-600 mt-1 tabular-nums">
                           {formatVND(tierPkgPrice)}
                         </div>
                       </button>
@@ -2160,7 +2357,7 @@ export const AdminBillingManagement: React.FC = () => {
                     </button>
                   </div>
                 ) : (
-                  <label className="flex flex-col items-center justify-center p-4 rounded-xl border-2 border-dashed border-slate-300 hover:border-rose-400 bg-slate-50/70 transition-colors cursor-pointer text-center">
+                  <label className="flex flex-col items-center justify-center p-4 rounded-xl border-2 border-dashed border-slate-300 hover:border-sky-400 bg-slate-50/70 transition-colors cursor-pointer text-center">
                     <Upload className="w-5 h-5 text-slate-400 mb-1.5" />
                     <span className="text-xs font-semibold text-slate-700">
                       {adminLang === 'en'
@@ -2187,7 +2384,7 @@ export const AdminBillingManagement: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0284C7] text-white hover:bg-[#0369A1] cursor-pointer shadow-2xs"
                 >
                   {tr('common.save')}
                 </button>
@@ -2291,7 +2488,7 @@ export const AdminBillingManagement: React.FC = () => {
           >
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <ImageIcon className="w-4 h-4 text-rose-600" />
+                <ImageIcon className="w-4 h-4 text-sky-600" />
                 <div>
                   <h4 className="text-sm font-bold text-slate-900">
                     {previewProofImage.title}

@@ -9,6 +9,23 @@ const VALID_INVENTORY_STATUSES = ['IN_STOCK', 'INSTALLING', 'IN_USE', 'FAULTY', 
 const VALID_DEVICE_STATUSES = ['ACTIVE', 'LOCKED', 'INACTIVE', 'MAINTENANCE'];
 const VALID_TENANT_STATUSES = ['ACTIVE', 'LOCKED', 'SUSPENDED', 'TRIAL'];
 
+const OFFICIAL_PACKAGE_PRICES: Record<'BASIC' | 'ENTERPRISE', Record<6 | 12, number>> = {
+  BASIC: { 6: 9_000_000, 12: 16_200_000 },
+  ENTERPRISE: { 6: 24_000_000, 12: 43_200_000 },
+};
+
+const normalizeTierFromPlan = (plan?: string): 'BASIC' | 'ENTERPRISE' => {
+  const upper = String(plan || '').trim().toUpperCase();
+  if (upper === 'BASIC' || upper === 'STARTER' || upper === 'TRIAL_14D') return 'BASIC';
+  return 'ENTERPRISE';
+};
+
+const stripParentheticalText = (value?: string | null): string =>
+  String(value || '')
+    .replace(/\s*\([^)]*\)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 export class CorePlatformService {
   // ========================
   // 1. CORE ADMIN ACCOUNTS
@@ -18,10 +35,21 @@ export class CorePlatformService {
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
+    const toClean = list.filter((a) => /\([^)]*\)/.test(a.fullName || ''));
+    if (toClean.length > 0) {
+      await Promise.allSettled(
+        toClean.map((a) =>
+          prisma.coreAdmin.update({
+            where: { id: a.id },
+            data: { fullName: stripParentheticalText(a.fullName) || a.username },
+          })
+        )
+      );
+    }
     return list.map((a) => ({
       id: a.id,
       username: a.username,
-      fullName: a.fullName,
+      fullName: stripParentheticalText(a.fullName) || a.username,
       email: a.email,
       role: a.role,
       status: a.status,
@@ -556,7 +584,123 @@ export class CorePlatformService {
     });
   }
 
+  /**
+   * Tự động chuẩn hóa 1 lần duy nhất 9 hóa đơn seed cũ (theo tháng <= 4tr hoặc hạng PRO cũ 15tr/27tr)
+   * sang đúng 2 hạng gói chính thức: Cơ bản (Chỉ có định vị: 9tr/16.2tr) & Cao cấp (Định vị + Camera AI: 24tr/43.2tr).
+   */
+  private static async migrateLegacyMonthlySeedInvoices() {
+    const legacyRows = await prisma.billingInvoice.findMany({
+      where: {
+        invoiceCode: { startsWith: 'INV-CT' },
+        OR: [
+          { amount: { lte: 4_000_000 } },
+          { plan: 'PRO' },
+          { amount: { in: [15_000_000, 27_000_000] } },
+        ],
+      },
+      include: { organization: { select: { id: true, companyCode: true, plan: true, createdAt: true } } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+
+    if (legacyRows.length === 0) return;
+
+    // Phân bổ đều 2 hạng (Cơ bản: Chỉ có định vị / Cao cấp: Định vị + Camera AI) x 2 kỳ hạn (6 tháng / 12 tháng)
+    const presetByOrgAndRank: Record<string, Array<{ tier: 'BASIC' | 'ENTERPRISE'; duration: 6 | 12 }>> = {
+      CTA2026: [
+        { tier: 'ENTERPRISE', duration: 12 }, // 43.200.000 đ (hạn 12/2027)
+        { tier: 'BASIC', duration: 12 },      // 16.200.000 đ (hạn 11/2027)
+        { tier: 'ENTERPRISE', duration: 6 },  // 24.000.000 đ (hạn 04/2027)
+      ],
+      CTB2026: [
+        { tier: 'BASIC', duration: 6 },       // 9.000.000 đ (PENDING, hạn 06/2027)
+        { tier: 'ENTERPRISE', duration: 6 },  // 24.000.000 đ (hạn 05/2027)
+        { tier: 'BASIC', duration: 6 },       // 9.000.000 đ (hạn 04/2027)
+      ],
+      CTC2026: [
+        { tier: 'ENTERPRISE', duration: 12 }, // 43.200.000 đ (hạn 12/2027)
+        { tier: 'ENTERPRISE', duration: 6 },  // 24.000.000 đ (hạn 05/2027)
+        { tier: 'BASIC', duration: 6 },       // 9.000.000 đ (hạn 04/2027)
+      ],
+    };
+
+    const byOrg = new Map<number, typeof legacyRows>();
+    for (const row of legacyRows) {
+      const arr = byOrg.get(row.organizationId) || [];
+      arr.push(row);
+      byOrg.set(row.organizationId, arr);
+    }
+
+    await prisma.$transaction(async (tx) => {
+      for (const [, rows] of byOrg.entries()) {
+        for (let rank = 0; rank < rows.length; rank++) {
+          const row = rows[rank];
+          const companyCode = String(row.organization.companyCode || '').toUpperCase();
+          const presets = presetByOrgAndRank[companyCode];
+          const fallbackTier = normalizeTierFromPlan(row.plan || row.organization.plan);
+          const chosen = presets?.[rank % presets.length] || {
+            tier: fallbackTier,
+            duration: rank === 0 ? (12 as const) : (6 as const),
+          };
+
+          const targetDuration = chosen.duration;
+          const targetTier = chosen.tier;
+          const targetDbPlan = targetTier === 'ENTERPRISE' ? 'ENTERPRISE' : 'STARTER';
+          const targetAmount = OFFICIAL_PACKAGE_PRICES[targetTier][targetDuration];
+          const isPaid = row.status === 'PAID';
+          const paidVal = isPaid ? targetAmount : 0;
+          const remainingVal = Math.max(0, targetAmount - paidVal);
+
+          const startDateStr = row.createdAt.toISOString().slice(0, 10);
+          const endDateObj = new Date(`${startDateStr}T00:00:00Z`);
+          endDateObj.setUTCMonth(endDateObj.getUTCMonth() + targetDuration);
+          const endDateStr = endDateObj.toISOString().slice(0, 10);
+          const newBillingPeriod = `${String(row.billingPeriod).slice(0, 7)}-${targetDuration}M`;
+
+          await tx.billingInvoice.update({
+            where: { id: row.id },
+            data: {
+              plan: targetDbPlan,
+              amount: targetAmount,
+              billingPeriod: newBillingPeriod,
+            },
+          });
+
+          if (rank === 0) {
+            await tx.organization.update({
+              where: { id: row.organizationId },
+              data: {
+                plan: targetDbPlan,
+                planExpiresAt: endDateObj,
+              },
+            });
+          }
+
+          await tx.auditLog.create({
+            data: {
+              organizationId: row.organizationId,
+              action: 'BILLING_INVOICE_META',
+              entityType: 'BILLING_INVOICE',
+              entityId: row.invoiceCode,
+              metadata: JSON.stringify({
+                paidAmount: paidVal,
+                remainingAmount: remainingVal,
+                tier: targetTier,
+                duration: targetDuration,
+                startDate: startDateStr,
+                endDate: endDateStr,
+                paymentMethod: 'BANK_TRANSFER',
+                note: `Gói ${targetDuration} tháng (${targetTier === 'BASIC' ? 'Cơ bản · Chỉ có định vị' : 'Cao cấp · Định vị + Camera AI'})`,
+              }),
+            },
+          });
+        }
+      }
+    });
+  }
+
   static async getBillingInvoices() {
+    await this.migrateLegacyMonthlySeedInvoices();
+
     const list = await prisma.billingInvoice.findMany({
       include: { organization: { select: { id: true, name: true, companyCode: true, planExpiresAt: true } } },
       orderBy: { createdAt: 'desc' },
@@ -607,6 +751,24 @@ export class CorePlatformService {
             ? 'PARTIAL'
             : inv.status;
 
+      const bpStr = String(inv.billingPeriod || '').trim();
+      const inferredDuration: 6 | 12 =
+        meta.duration === 12 || /(?:^|[-_\s])12M$/i.test(bpStr) ? 12 : 6;
+      const startDateStr =
+        typeof meta.startDate === 'string'
+          ? meta.startDate
+          : inv.createdAt.toISOString().slice(0, 10);
+      const computeEndByMonths = (iso: string, months: 6 | 12): string => {
+        const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+        if (Number.isNaN(d.getTime())) return iso;
+        d.setUTCMonth(d.getUTCMonth() + months);
+        return d.toISOString().slice(0, 10);
+      };
+      const resolvedEndDate =
+        typeof meta.endDate === 'string'
+          ? meta.endDate
+          : computeEndByMonths(startDateStr, inferredDuration);
+
       return {
         id: Number(inv.id),
         invoiceCode: inv.invoiceCode,
@@ -615,7 +777,7 @@ export class CorePlatformService {
         companyCode: inv.organization.companyCode,
         plan: inv.plan,
         tier: typeof meta.tier === 'string' ? meta.tier : undefined,
-        duration: typeof meta.duration === 'number' ? meta.duration : undefined,
+        duration: inferredDuration,
         vehicleCount: inv.vehicleCount,
         amount: inv.amount,
         totalAmount: inv.amount,
@@ -623,13 +785,8 @@ export class CorePlatformService {
         remainingAmount,
         status: effectiveStatus,
         billingPeriod: inv.billingPeriod,
-        startDate: typeof meta.startDate === 'string' ? meta.startDate : inv.createdAt.toISOString().slice(0, 10),
-        endDate:
-          typeof meta.endDate === 'string'
-            ? meta.endDate
-            : inv.organization.planExpiresAt
-              ? inv.organization.planExpiresAt.toISOString().slice(0, 10)
-              : undefined,
+        startDate: startDateStr,
+        endDate: resolvedEndDate,
         remainingDueDate: typeof meta.remainingDueDate === 'string' ? meta.remainingDueDate : undefined,
         paymentMethod: typeof meta.paymentMethod === 'string' ? meta.paymentMethod : 'BANK_TRANSFER',
         proofImage: typeof meta.proofImage === 'string' ? meta.proofImage : undefined,
@@ -734,7 +891,7 @@ export class CorePlatformService {
           metadata: JSON.stringify({
             paidAmount: paidVal,
             remainingAmount,
-            tier: data.tier || (normalizedPlan === 'STARTER' ? 'BASIC' : normalizedPlan),
+            tier: data.tier || (normalizedPlan === 'STARTER' ? 'BASIC' : 'ENTERPRISE'),
             duration: data.duration === 12 ? 12 : 6,
             startDate: data.startDate || new Date().toISOString().slice(0, 10),
             endDate: data.endDate || undefined,

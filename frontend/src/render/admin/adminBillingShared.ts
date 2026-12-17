@@ -58,7 +58,8 @@ export const translateFromViEn = (
 };
 
 export type PackageDuration = 6 | 12;
-export type ServiceTier = 'BASIC' | 'PRO' | 'ENTERPRISE';
+export type SubscriptionPlanKey = 'PKG_6M' | 'PKG_12M';
+export type ServiceTier = 'BASIC' | 'ENTERPRISE';
 export type TenantLifecycleStatus =
   | 'ACTIVE'
   | 'EXPIRING_SOON'
@@ -80,7 +81,7 @@ export interface ServiceTierOption {
 
 export interface RentalPackageOption {
   id: 'pkg-6m' | 'pkg-12m';
-  planKey: 'PKG_6M' | 'PKG_12M';
+  planKey: SubscriptionPlanKey;
   duration: PackageDuration;
   name: string;
   price: number;
@@ -143,7 +144,7 @@ export interface UnifiedTenantRecord {
   advanceNextCycleDueDate?: string;
   daysUntilExpiry?: number;
   tier: ServiceTier;
-  plan: 'PKG_6M' | 'PKG_12M';
+  plan: SubscriptionPlanKey;
   packagePrice: number;
   monthlyFee: number;
   activatedAt: string;
@@ -195,6 +196,8 @@ export interface UnifiedPlatformMetrics {
   totalCollected: number;
   count6M: number;
   count12M: number;
+  value6M: number;
+  value12M: number;
   totalDevices: number;
   inUseDevices: number;
   inStockDevices: number;
@@ -207,37 +210,24 @@ export const SERVICE_TIERS: Record<ServiceTier, ServiceTierOption> = {
   BASIC: {
     key: 'BASIC',
     label: 'Cơ bản',
-    description: 'Giám sát GPS, lộ trình & quản lý đội xe tiêu chuẩn',
+    description: 'Chỉ có định vị',
     maxVehicles: 20,
     maxUsers: 5,
-    quotaLabel: 'Tối đa 20 xe · 5 tài khoản · GPS Tracking',
-    quotaLabelEn: 'Up to 20 vehicles · 5 accounts · GPS Tracking',
+    quotaLabel: 'Chỉ có định vị',
+    quotaLabelEn: 'GPS Tracking Only',
     prices: {
       6: 9000000,
       12: 16200000,
     },
   },
-  PRO: {
-    key: 'PRO',
-    label: 'Chuyên nghiệp',
-    description: 'Đầy đủ giám sát AI Camera, cảnh báo & báo cáo nâng cao',
-    maxVehicles: 100,
-    maxUsers: 20,
-    quotaLabel: 'Tối đa 100 xe · 20 tài khoản · Full AI DMS + GPS',
-    quotaLabelEn: 'Up to 100 vehicles · 20 accounts · Full AI DMS + GPS',
-    prices: {
-      6: 15000000,
-      12: 27000000,
-    },
-  },
   ENTERPRISE: {
     key: 'ENTERPRISE',
     label: 'Cao cấp',
-    description: 'Vận hành quy mô lớn, API mở rộng & ưu tiên hỗ trợ suốt ngày đêm',
+    description: 'Định vị + Camera AI',
     maxVehicles: null,
     maxUsers: null,
-    quotaLabel: 'Không giới hạn xe · Không giới hạn tài khoản · API 24/7',
-    quotaLabelEn: 'Unlimited vehicles · Unlimited accounts · 24/7 API',
+    quotaLabel: 'Định vị + Camera AI',
+    quotaLabelEn: 'GPS + AI Camera',
     prices: {
       6: 24000000,
       12: 43200000,
@@ -266,11 +256,11 @@ export const validateProofImageFile = (file: File, lang: AdminLang = 'vi'): stri
 };
 
 export const getPackagePrice = (
-  tier: ServiceTier = 'PRO',
+  tier: ServiceTier = 'ENTERPRISE',
   duration: PackageDuration = 6
 ): number => {
-  const tierConfig = SERVICE_TIERS[tier] || SERVICE_TIERS.PRO;
-  return tierConfig.prices[duration] ?? SERVICE_TIERS.PRO.prices[6];
+  const tierConfig = SERVICE_TIERS[tier] || SERVICE_TIERS.ENTERPRISE;
+  return tierConfig.prices[duration] ?? SERVICE_TIERS.ENTERPRISE.prices[6];
 };
 
 export const RENTAL_PACKAGES: RentalPackageOption[] = [
@@ -279,7 +269,7 @@ export const RENTAL_PACKAGES: RentalPackageOption[] = [
     planKey: 'PKG_6M',
     duration: 6,
     name: 'Gói 6 tháng',
-    price: SERVICE_TIERS.PRO.prices[6],
+    price: SERVICE_TIERS.ENTERPRISE.prices[6],
     description: 'Sử dụng trọn gói hệ thống quản lý & giám sát trong 6 tháng',
   },
   {
@@ -287,10 +277,33 @@ export const RENTAL_PACKAGES: RentalPackageOption[] = [
     planKey: 'PKG_12M',
     duration: 12,
     name: 'Gói 12 tháng',
-    price: SERVICE_TIERS.PRO.prices[12],
+    price: SERVICE_TIERS.ENTERPRISE.prices[12],
     description: 'Sử dụng trọn gói trong 12 tháng (tiết kiệm 10% so với gói 6 tháng)',
   },
 ];
+
+export const getRentalPackageByDuration = (
+  duration: PackageDuration
+): RentalPackageOption =>
+  duration === 12 ? RENTAL_PACKAGES[1] : RENTAL_PACKAGES[0];
+
+export const formatPackageDurationLabel = (
+  duration: PackageDuration,
+  lang: AdminLang = 'vi'
+): string =>
+  duration === 12
+    ? lang === 'en'
+      ? '12-Month Plan'
+      : 'Gói 12 tháng'
+    : lang === 'en'
+      ? '6-Month Plan'
+      : 'Gói 6 tháng';
+
+export const durationToPlanKey = (duration: PackageDuration): SubscriptionPlanKey =>
+  duration === 12 ? 'PKG_12M' : 'PKG_6M';
+
+export const planKeyToDuration = (plan?: string): PackageDuration =>
+  plan === 'PKG_12M' ? 12 : 6;
 
 export const BILLING_STORAGE_KEY = 'sys_platform_billing';
 export const TENANTS_STORAGE_KEY = 'sys_tenants';
@@ -299,7 +312,7 @@ export const LEGACY_PLATFORM_SYNC_EVENT = 'sys_platform_sync_v1';
 export const EXPIRING_SOON_DAYS = 7;
 export const MAX_PARTIAL_SETTLE_DAYS = 30;
 
-const emitPlatformSyncEvents = (): void => {
+export const emitPlatformSyncEvents = (): void => {
   try {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(PLATFORM_SYNC_EVENT));
@@ -448,14 +461,19 @@ const getDaysRemainingISO = (targetDateStr?: string): number => {
 export const validatePartialDueDate = (
   dueDateStr: string,
   maxEndDateStr?: string,
-  baseDateStr?: string
+  baseDateStr?: string,
+  lang: AdminLang = 'vi'
 ): string | null => {
   const todayStr = baseDateStr || formatLocalDateISO(new Date());
   if (!dueDateStr) {
-    return 'Vui lòng chọn ngày hẹn trả đủ phần còn lại.';
+    return lang === 'en'
+      ? 'Please select a due date for the remaining balance.'
+      : 'Vui lòng chọn ngày hẹn trả đủ phần còn lại.';
   }
   if (dueDateStr < todayStr) {
-    return 'Ngày hẹn trả đủ không được nằm trong quá khứ.';
+    return lang === 'en'
+      ? 'Settlement due date cannot be in the past.'
+      : 'Ngày hẹn trả đủ không được nằm trong quá khứ.';
   }
   const maxAllowedByPolicy = addDays(todayStr, MAX_PARTIAL_SETTLE_DAYS);
   const ceilingDate =
@@ -464,7 +482,9 @@ export const validatePartialDueDate = (
       : maxAllowedByPolicy;
 
   if (dueDateStr > ceilingDate) {
-    return `Thời hạn trả đủ tối đa ${MAX_PARTIAL_SETTLE_DAYS} ngày (không vượt quá ${formatDateVN(ceilingDate)}).`;
+    return lang === 'en'
+      ? `Maximum settlement window is ${MAX_PARTIAL_SETTLE_DAYS} days (no later than ${formatDateVN(ceilingDate)}).`
+      : `Thời hạn trả đủ tối đa ${MAX_PARTIAL_SETTLE_DAYS} ngày (không vượt quá ${formatDateVN(ceilingDate)}).`;
   }
   return null;
 };
@@ -483,10 +503,11 @@ export const formatDateVN = (isoDate?: string): string => {
 };
 
 const normalizeTier = (rawTier: unknown): ServiceTier => {
-  if (rawTier === 'BASIC' || rawTier === 'PRO' || rawTier === 'ENTERPRISE') {
-    return rawTier;
+  const upper = String(rawTier || '').trim().toUpperCase();
+  if (upper === 'BASIC' || upper === 'STARTER' || upper === 'TRIAL_14D') {
+    return 'BASIC';
   }
-  return 'PRO';
+  return 'ENTERPRISE';
 };
 
 export type InvoicePaymentState =
@@ -501,15 +522,24 @@ export const getInvoicePaymentState = (
   todayStr?: string
 ): InvoicePaymentState => {
   const refToday = todayStr || formatLocalDateISO(new Date());
-  const total = inv.totalAmount || 0;
-  const paid = Math.max(0, inv.paidAmount || 0);
+  const total = Math.max(0, Number(inv.totalAmount) || 0);
+  const paid = Math.min(total, Math.max(0, Number(inv.paidAmount) || 0));
   const remaining = Math.max(0, total - paid);
-  const exactEnd = calculateExactEndDate(inv.startDate, inv.duration) || inv.endDate;
+  const exactEnd = inv.endDate || calculateExactEndDate(inv.startDate, inv.duration);
 
   const daysToEnd = getDaysRemainingISO(exactEnd);
+
+  // Phiếu đã thanh toán đủ 100% không bao giờ bị tính thành nợ quá hạn
+  if (remaining === 0 && total > 0) {
+    if (daysToEnd >= 0 && daysToEnd <= EXPIRING_SOON_DAYS) {
+      return 'EXPIRING_SOON';
+    }
+    return 'PAID';
+  }
+
   const effectiveDue = inv.remainingDueDate || inv.dueDate;
   const isDueOverdue = Boolean(effectiveDue && effectiveDue < refToday && remaining > 0);
-  const isContractExpired = daysToEnd < 0;
+  const isContractExpired = Boolean(exactEnd && daysToEnd < 0 && remaining > 0);
 
   if (isContractExpired || isDueOverdue) {
     return 'OVERDUE';
@@ -519,18 +549,6 @@ export const getInvoicePaymentState = (
     return 'PARTIAL';
   }
 
-  const daysToDue = effectiveDue ? getDaysRemainingISO(effectiveDue) : 999;
-  if (
-    daysToEnd <= EXPIRING_SOON_DAYS ||
-    (remaining > 0 && daysToDue <= EXPIRING_SOON_DAYS)
-  ) {
-    return 'EXPIRING_SOON';
-  }
-
-  if (remaining === 0 && total > 0) {
-    return 'PAID';
-  }
-
   return 'PENDING';
 };
 
@@ -538,28 +556,17 @@ export const getOverdueAmountForInvoice = (inv: BillingInvoice): number => {
   const pkgPrice =
     typeof inv.totalAmount === 'number' && inv.totalAmount > 0
       ? inv.totalAmount
-      : getPackagePrice(inv.tier || 'PRO', inv.duration || 6);
-  const paid = Math.max(0, Number(inv.paidAmount) || 0);
-  const remaining = Math.max(0, pkgPrice - paid);
-  return remaining > 0 ? remaining : pkgPrice;
+      : getPackagePrice(inv.tier || 'ENTERPRISE', inv.duration || 6);
+  const paid = Math.min(pkgPrice, Math.max(0, Number(inv.paidAmount) || 0));
+  return Math.max(0, pkgPrice - paid);
 };
 
 export const getReceivableAmountForInvoice = (
   inv: BillingInvoice,
-  todayStr?: string
+  _todayStr?: string
 ): number => {
-  const state = getInvoicePaymentState(inv, todayStr);
-  const pkgPrice =
-    typeof inv.totalAmount === 'number' && inv.totalAmount > 0
-      ? inv.totalAmount
-      : getPackagePrice(inv.tier || 'PRO', inv.duration || 6);
-  const paid = Math.max(0, Number(inv.paidAmount) || 0);
-  const remaining = Math.max(0, pkgPrice - paid);
-
-  if (state === 'OVERDUE') {
-    return getOverdueAmountForInvoice(inv);
-  }
-  return remaining;
+  void _todayStr;
+  return getOverdueAmountForInvoice(inv);
 };
 
 export const evaluateTenantLifecycle = (params: {
@@ -656,8 +663,8 @@ const buildDefaultUnifiedData = (): {
 } => {
   const today = formatLocalDateISO(new Date());
   const nowIso = new Date().toISOString();
-  const pkg6 = RENTAL_PACKAGES[0];
-  const proPrice6 = getPackagePrice('PRO', 6);
+  const pkg6 = getRentalPackageByDuration(6);
+  const entPrice6 = getPackagePrice('ENTERPRISE', 6);
   const basicPrice6 = getPackagePrice('BASIC', 6);
 
   const companyAStart = addDays(today, -175);
@@ -680,14 +687,14 @@ const buildDefaultUnifiedData = (): {
       email: 'vanhanh@ctya-rental.vn',
       address: '123 Nguyễn Văn Linh, Đà Nẵng',
       status: 'ACTIVE',
-      tier: 'PRO',
+      tier: 'ENTERPRISE',
       plan: 'PKG_6M',
-      packagePrice: proPrice6,
-      monthlyFee: Math.round(proPrice6 / 6),
+      packagePrice: entPrice6,
+      monthlyFee: Math.round(entPrice6 / 6),
       activatedAt: companyAStart,
       expiresAt: companyAEnd,
       evidenceHistory: [],
-      notes: 'Gói 6 tháng chuẩn',
+      notes: 'Gói 6 tháng Cao cấp (Định vị + Camera AI)',
       updatedAt: nowIso,
     },
     {
@@ -718,10 +725,10 @@ const buildDefaultUnifiedData = (): {
       email: 'admin@ctyc-car.vn',
       address: '789 Nguyễn Huệ, TP. HCM',
       status: 'ACTIVE',
-      tier: 'PRO',
+      tier: 'ENTERPRISE',
       plan: 'PKG_6M',
-      packagePrice: proPrice6,
-      monthlyFee: Math.round(proPrice6 / 6),
+      packagePrice: entPrice6,
+      monthlyFee: Math.round(entPrice6 / 6),
       activatedAt: companyCStart,
       expiresAt: companyCEnd,
       evidenceHistory: [],
@@ -737,13 +744,13 @@ const buildDefaultUnifiedData = (): {
       tenantId: 'COMPANY_A',
       tenantName: 'Demo CTY A',
       tenantCode: 'CTA2026',
-      tier: 'PRO',
-      tierName: SERVICE_TIERS.PRO.label,
+      tier: 'ENTERPRISE',
+      tierName: SERVICE_TIERS.ENTERPRISE.label,
       packageId: pkg6.id,
       packageName: pkg6.name,
       duration: 6,
-      totalAmount: proPrice6,
-      paidAmount: proPrice6,
+      totalAmount: entPrice6,
+      paidAmount: entPrice6,
       startDate: companyAStart,
       endDate: companyAEnd,
       dueDate: addDays(companyAStart, 7),
@@ -777,20 +784,20 @@ const buildDefaultUnifiedData = (): {
       tenantId: 'COMPANY_C',
       tenantName: 'Demo CTY C',
       tenantCode: 'CTC2026',
-      tier: 'PRO',
-      tierName: SERVICE_TIERS.PRO.label,
+      tier: 'ENTERPRISE',
+      tierName: SERVICE_TIERS.ENTERPRISE.label,
       packageId: pkg6.id,
       packageName: pkg6.name,
       duration: 6,
-      totalAmount: proPrice6,
-      paidAmount: 8000000,
+      totalAmount: entPrice6,
+      paidAmount: 12000000,
       remainingDueDate: companyCRemainingDue,
       isAdvanceForNextCycle: false,
       startDate: companyCStart,
       endDate: companyCEnd,
       dueDate: addDays(companyCStart, 7),
       paymentMethod: 'BANK_TRANSFER',
-      note: 'Thanh toán trước 8.000.000 ₫, hẹn trả đủ trong 14 ngày',
+      note: 'Thanh toán trước 12.000.000 ₫, hẹn trả đủ trong 14 ngày',
       updatedAt: nowIso,
     },
   ];
@@ -802,6 +809,7 @@ interface RawInvoiceInput {
   id?: string | number;
   invoiceCode?: string;
   tenantId?: string;
+  organizationId?: number | string;
   tenantName?: string;
   organizationName?: string;
   tenantCode?: string;
@@ -865,6 +873,9 @@ export const syncUnifiedPlatformData = (): {
     const hasInvoices = Array.isArray(rawInvoices) && rawInvoices.length > 0;
 
     if (!hasTenants && !hasInvoices) {
+      if (hasRealCoreToken()) {
+        return { tenants: [], invoices: [] };
+      }
       const seeded = buildDefaultUnifiedData();
       localStorage.setItem(TENANTS_STORAGE_KEY, JSON.stringify(seeded.tenants));
       localStorage.setItem(BILLING_STORAGE_KEY, JSON.stringify(seeded.invoices));
@@ -878,35 +889,105 @@ export const syncUnifiedPlatformData = (): {
     const latestAnyInvoiceById = new Map<string, BillingInvoice>();
 
     if (hasInvoices) {
+      // Dự phòng đồng bộ 1:1 cho 9 phiếu seed cũ sang đúng 2 hạng Cơ bản (9tr/16.2tr) & Cao cấp (24tr/43.2tr)
+      const legacyRankCounter: Record<string, number> = {};
+      const legacyPresetByCode: Record<string, Array<{ tier: ServiceTier; duration: PackageDuration }>> = {
+        CTA2026: [
+          { tier: 'ENTERPRISE', duration: 12 }, // 43.200.000 đ
+          { tier: 'BASIC', duration: 12 },      // 16.200.000 đ
+          { tier: 'ENTERPRISE', duration: 6 },  // 24.000.000 đ
+        ],
+        CTB2026: [
+          { tier: 'BASIC', duration: 6 },       // 9.000.000 đ (PENDING)
+          { tier: 'ENTERPRISE', duration: 6 },  // 24.000.000 đ
+          { tier: 'BASIC', duration: 6 },       // 9.000.000 đ
+        ],
+        CTC2026: [
+          { tier: 'ENTERPRISE', duration: 12 }, // 43.200.000 đ
+          { tier: 'ENTERPRISE', duration: 6 },  // 24.000.000 đ
+          { tier: 'BASIC', duration: 6 },       // 9.000.000 đ
+        ],
+      };
+
       (rawInvoices as RawInvoiceInput[]).forEach((item, idx: number) => {
-        const duration: PackageDuration =
-          item.duration === 12 ||
-          item.durationMonths === 12 ||
-          item.planKey === 'PKG_12M' ||
-          String(item.billingPeriod || '').includes('12')
-            ? 12
-            : 6;
-        const pkg = duration === 12 ? RENTAL_PACKAGES[1] : RENTAL_PACKAGES[0];
-        const tier = normalizeTier(item.tier || item.plan);
+        const rawCodePre = String(item.tenantCode || item.companyCode || '').trim().toUpperCase();
+        const canonicalCodePre =
+          rawCodePre === 'CTYA26'
+            ? 'CTA2026'
+            : rawCodePre === 'CTYB26'
+              ? 'CTB2026'
+              : rawCodePre === 'CTYC26'
+                ? 'CTC2026'
+                : rawCodePre;
         const rawAmount = typeof item.totalAmount === 'number' ? item.totalAmount : Number(item.amount);
-        const totalAmount =
-          Number.isFinite(rawAmount) && rawAmount > 0
-            ? rawAmount
-            : getPackagePrice(tier, duration);
-        const rawPaid =
-          typeof item.paidAmount === 'number'
-            ? Number(item.paidAmount)
-            : item.status === 'PAID'
-              ? totalAmount
+        const bpStr = String(item.billingPeriod || '').trim();
+        const invCodeStr = String(item.invoiceCode || '').trim().toUpperCase();
+        const isLegacySeedOrRetiredPro =
+          Number.isFinite(rawAmount) &&
+          rawAmount > 0 &&
+          (rawAmount <= 4_000_000 || rawAmount === 15_000_000 || rawAmount === 27_000_000) &&
+          invCodeStr.startsWith('INV-CT') &&
+          Boolean(legacyPresetByCode[canonicalCodePre]);
+
+        let tier: ServiceTier;
+        let duration: PackageDuration;
+        let totalAmount: number;
+        let rawPaid: number;
+
+        if (isLegacySeedOrRetiredPro) {
+          const rank = legacyRankCounter[canonicalCodePre] || 0;
+          legacyRankCounter[canonicalCodePre] = rank + 1;
+          const presets = legacyPresetByCode[canonicalCodePre];
+          const chosen = presets[rank % presets.length];
+          tier = chosen.tier;
+          duration = chosen.duration;
+          totalAmount = getPackagePrice(tier, duration);
+          const wasPaidFull =
+            item.status === 'PAID' ||
+            (typeof item.paidAmount === 'number' && item.paidAmount >= rawAmount);
+          const ratio = rawAmount > 0 && typeof item.paidAmount === 'number'
+            ? Math.min(1, Math.max(0, item.paidAmount / rawAmount))
+            : wasPaidFull
+              ? 1
               : 0;
+          rawPaid = Math.round(totalAmount * ratio);
+        } else {
+          tier = normalizeTier(item.tier || item.plan);
+          const sixMonthPrice = getPackagePrice(tier, 6);
+          const twelveMonthPrice = getPackagePrice(tier, 12);
+          if (item.duration === 12 || item.durationMonths === 12 || item.planKey === 'PKG_12M' || /(?:^|[-_\s])12M$/i.test(bpStr)) {
+            duration = 12;
+          } else if (item.duration === 6 || item.durationMonths === 6 || item.planKey === 'PKG_6M' || /(?:^|[-_\s])6M$/i.test(bpStr)) {
+            duration = 6;
+          } else if (Number.isFinite(rawAmount) && rawAmount > 0 && Math.abs(rawAmount - twelveMonthPrice) < Math.abs(rawAmount - sixMonthPrice)) {
+            duration = 12;
+          } else {
+            duration = 6;
+          }
+          totalAmount =
+            Number.isFinite(rawAmount) && rawAmount > 0
+              ? rawAmount
+              : getPackagePrice(tier, duration);
+          rawPaid =
+            typeof item.paidAmount === 'number'
+              ? Number(item.paidAmount)
+              : item.status === 'PAID'
+                ? totalAmount
+                : 0;
+        }
+
+        const pkg = getRentalPackageByDuration(duration);
         const paidAmount = Math.min(totalAmount, Math.max(0, rawPaid));
         const start =
           item.startDate ||
           (typeof item.createdAt === 'string' ? item.createdAt.slice(0, 10) : addDays(today, -30));
-        const end =
+        const rawEnd =
           typeof item.endDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(item.endDate)
             ? item.endDate.slice(0, 10)
-            : calculateExactEndDate(start, duration);
+            : '';
+        const end = isLegacySeedOrRetiredPro
+          ? calculateExactEndDate(start, duration)
+          : rawEnd || calculateExactEndDate(start, duration);
         const rawCode = String(item.tenantCode || item.companyCode || `DN${idx + 1}`).toUpperCase();
         const code =
           rawCode === 'CTYA26'
@@ -918,7 +999,15 @@ export const syncUnifiedPlatformData = (): {
                 : rawCode;
         const resolvedTenantId =
           item.tenantId ||
-          (code === 'CTA2026' ? 'COMPANY_A' : code === 'CTB2026' ? 'COMPANY_B' : code === 'CTC2026' ? 'COMPANY_C' : undefined);
+          (item.organizationId !== undefined && item.organizationId !== null && String(item.organizationId).trim() !== ''
+            ? `ORG_${String(item.organizationId).trim()}`
+            : code === 'CTA2026'
+              ? 'COMPANY_A'
+              : code === 'CTB2026'
+                ? 'COMPANY_B'
+                : code === 'CTC2026'
+                  ? 'COMPANY_C'
+                  : undefined);
         const tid = String(resolvedTenantId || code);
         const isAdvanceForNextCycle = Boolean(item.isAdvanceForNextCycle);
 
@@ -929,9 +1018,9 @@ export const syncUnifiedPlatformData = (): {
           tenantName: item.tenantName || item.organizationName || `Doanh nghiệp ${code}`,
           tenantCode: code,
           tier,
-          tierName: item.tierName || SERVICE_TIERS[tier].label,
+          tierName: SERVICE_TIERS[tier].label,
           packageId: pkg.id,
-          packageName: item.packageName || pkg.name,
+          packageName: pkg.name,
           duration,
           totalAmount,
           paidAmount,
@@ -998,16 +1087,14 @@ export const syncUnifiedPlatformData = (): {
 
       const activeRefInv = latestAnyInv || currentCycleInv;
 
-      const planKey: 'PKG_6M' | 'PKG_12M' = activeRefInv
-        ? activeRefInv.duration === 12
-          ? 'PKG_12M'
-          : 'PKG_6M'
+      const planKey: SubscriptionPlanKey = activeRefInv
+        ? durationToPlanKey(activeRefInv.duration)
         : t.plan === 'PKG_12M' || t.plan === 'ENTERPRISE'
           ? 'PKG_12M'
           : 'PKG_6M';
 
       const tier = normalizeTier(activeRefInv?.tier || t.tier);
-      const duration: PackageDuration = planKey === 'PKG_12M' ? 12 : 6;
+      const duration: PackageDuration = planKeyToDuration(planKey);
       const totalAmount =
         activeRefInv?.totalAmount && activeRefInv.totalAmount > 0
           ? activeRefInv.totalAmount
@@ -1090,10 +1177,11 @@ export const syncUnifiedPlatformData = (): {
     });
 
     const finalInvoices =
-      normalizedInvoices.length > 0
+      normalizedInvoices.length > 0 || hasRealCoreToken()
         ? normalizedInvoices
         : unifiedTenants.map((t, idx) => {
-          const dur: PackageDuration = t.plan === 'PKG_12M' ? 12 : 6;
+          const dur: PackageDuration = planKeyToDuration(t.plan);
+          const pkgOpt = getRentalPackageByDuration(dur);
           return {
             id: `inv-sync-${t.id}`,
             invoiceCode: `INV-2026-${String(idx + 1).padStart(3, '0')}`,
@@ -1102,9 +1190,8 @@ export const syncUnifiedPlatformData = (): {
             tenantCode: t.code,
             tier: t.tier,
             tierName: SERVICE_TIERS[t.tier].label,
-            packageId: t.plan === 'PKG_12M' ? ('pkg-12m' as const) : ('pkg-6m' as const),
-            packageName:
-              t.plan === 'PKG_12M' ? RENTAL_PACKAGES[1].name : RENTAL_PACKAGES[0].name,
+            packageId: pkgOpt.id,
+            packageName: pkgOpt.name,
             duration: dur,
             totalAmount: t.packagePrice,
             paidAmount: t.paidAmount ?? t.packagePrice,
@@ -1171,58 +1258,83 @@ export const computeUnifiedPlatformMetrics = (
 
   const totalPackageValue =
     invoices.length > 0
-      ? invoices.reduce((sum, inv) => sum + (inv.totalAmount || 0), 0)
-      : tenants.reduce((sum, t) => sum + (t.packagePrice || 0), 0);
+      ? invoices.reduce((sum, inv) => sum + Math.max(0, Number(inv.totalAmount) || 0), 0)
+      : tenants.reduce((sum, t) => sum + Math.max(0, Number(t.packagePrice) || 0), 0);
 
   const monthlyPackageRevenue = activeTenants.reduce((sum, t) => {
-    const months: PackageDuration = t.plan === 'PKG_12M' ? 12 : 6;
+    const months: PackageDuration = planKeyToDuration(t.plan);
     const pkgVal =
       typeof t.packagePrice === 'number' && t.packagePrice > 0
         ? t.packagePrice
-        : getPackagePrice(t.tier || 'PRO', months);
+        : getPackagePrice(t.tier || 'ENTERPRISE', months);
     return sum + Math.round(pkgVal / months);
   }, 0);
 
   const arpu =
-    activeTenants.length > 0 ? Math.round(totalPackageValue / activeTenants.length) : 0;
+    totalTenants > 0 ? Math.round(totalPackageValue / totalTenants) : 0;
 
-  const activeTenantIds = new Set(activeTenants.map((t) => t.id));
-  const activeTenantCodes = new Set(
-    activeTenants.map((t) => t.code.toUpperCase())
-  );
-
-  const currentCycleInvoices = invoices.filter((inv) => !inv.isAdvanceForNextCycle);
   const advanceNextCycleInvoices = invoices.filter((inv) =>
     Boolean(inv.isAdvanceForNextCycle)
   );
 
-  const overdueInvoices = currentCycleInvoices.filter(
-    (inv) => getInvoicePaymentState(inv, todayStr) === 'OVERDUE'
+  const overdueInvoices = invoices.filter(
+    (inv) =>
+      getReceivableAmountForInvoice(inv, todayStr) > 0 &&
+      getInvoicePaymentState(inv, todayStr) === 'OVERDUE'
   );
 
-  const currentPartialInvoices = currentCycleInvoices.filter(
-    (inv) => getInvoicePaymentState(inv, todayStr) === 'PARTIAL'
+  const currentPartialInvoices = invoices.filter(
+    (inv) =>
+      getReceivableAmountForInvoice(inv, todayStr) > 0 &&
+      getInvoicePaymentState(inv, todayStr) === 'PARTIAL'
   );
 
-  const currentCycleDebtInvoices = currentCycleInvoices.filter((inv) => {
+  const debtPriority = (inv: BillingInvoice): number => {
     const st = getInvoicePaymentState(inv, todayStr);
-    return st === 'OVERDUE' || st === 'PARTIAL';
-  });
+    if (st === 'OVERDUE') return 0;
+    if (st === 'PARTIAL') return 1;
+    return 2;
+  };
+
+  const currentCycleDebtInvoices = invoices
+    .filter((inv) => getReceivableAmountForInvoice(inv, todayStr) > 0)
+    .sort((a, b) => debtPriority(a) - debtPriority(b));
 
   const totalOverdueDebt = overdueInvoices.reduce(
-    (sum, inv) => sum + getOverdueAmountForInvoice(inv),
+    (sum, inv) => sum + getReceivableAmountForInvoice(inv, todayStr),
     0
   );
 
   const totalCurrentPartialRemaining = currentPartialInvoices.reduce(
-    (sum, inv) => sum + Math.max(0, (inv.totalAmount || 0) - (inv.paidAmount || 0)),
-    0
-  );
-
-  const totalRemainingAll = currentCycleInvoices.reduce(
     (sum, inv) => sum + getReceivableAmountForInvoice(inv, todayStr),
     0
   );
+
+  const totalCollected =
+    invoices.length > 0
+      ? invoices.reduce((sum, inv) => {
+          const total = Math.max(0, Number(inv.totalAmount) || 0);
+          const paid = Math.min(total, Math.max(0, Number(inv.paidAmount) || 0));
+          return sum + paid;
+        }, 0)
+      : tenants.reduce((sum, t) => {
+          const total = Math.max(0, Number(t.packagePrice) || 0);
+          const rawPaid =
+            typeof t.paidAmount === 'number'
+              ? t.paidAmount
+              : t.status === 'SUSPENDED'
+                ? 0
+                : total;
+          return sum + Math.min(total, Math.max(0, rawPaid));
+        }, 0);
+
+  const totalRemainingAll =
+    invoices.length > 0
+      ? invoices.reduce(
+          (sum, inv) => sum + getReceivableAmountForInvoice(inv, todayStr),
+          0
+        )
+      : Math.max(0, totalPackageValue - totalCollected);
 
   const totalAdvancePaidNextCycle = advanceNextCycleInvoices.reduce(
     (sum, inv) => sum + Math.max(0, inv.paidAmount || 0),
@@ -1234,24 +1346,32 @@ export const computeUnifiedPlatformMetrics = (
     0
   );
 
-  const activeInvoices = invoices.filter(
-    (inv) =>
-      activeTenantIds.has(inv.tenantId) ||
-      activeTenantCodes.has(inv.tenantCode.toUpperCase())
-  );
+  const totalCommittedInvoices = totalPackageValue;
 
-  const totalCommittedInvoices = activeInvoices.reduce(
-    (sum, inv) => sum + (inv.totalAmount || 0),
-    0
-  );
-
-  const totalCollected = activeInvoices.reduce(
-    (sum, inv) => sum + (inv.paidAmount || 0),
-    0
-  );
-
-  const count6M = invoices.filter((item) => item.duration === 6).length;
-  const count12M = invoices.filter((item) => item.duration === 12).length;
+  const count6M =
+    invoices.length > 0
+      ? invoices.filter((item) => item.duration !== 12).length
+      : tenants.filter((t) => t.plan !== 'PKG_12M').length;
+  const count12M =
+    invoices.length > 0
+      ? invoices.filter((item) => item.duration === 12).length
+      : tenants.filter((t) => t.plan === 'PKG_12M').length;
+  const value6M =
+    invoices.length > 0
+      ? invoices
+          .filter((item) => item.duration !== 12)
+          .reduce((sum, item) => sum + Math.max(0, Number(item.totalAmount) || 0), 0)
+      : tenants
+          .filter((t) => t.plan !== 'PKG_12M')
+          .reduce((sum, t) => sum + Math.max(0, Number(t.packagePrice) || 0), 0);
+  const value12M =
+    invoices.length > 0
+      ? invoices
+          .filter((item) => item.duration === 12)
+          .reduce((sum, item) => sum + Math.max(0, Number(item.totalAmount) || 0), 0)
+      : tenants
+          .filter((t) => t.plan === 'PKG_12M')
+          .reduce((sum, t) => sum + Math.max(0, Number(t.packagePrice) || 0), 0);
 
   const totalDevices = devices.length;
   const inUseDevices = devices.filter((d) => d.status === 'Đang sử dụng').length;
@@ -1288,6 +1408,8 @@ export const computeUnifiedPlatformMetrics = (
     totalCollected,
     count6M,
     count12M,
+    value6M,
+    value12M,
     totalDevices,
     inUseDevices,
     inStockDevices,
@@ -1412,7 +1534,7 @@ export const applyRenewalCycleShared = (params: ExecuteRenewalParams): {
   const isAdvanceForNextCycle = paidAmount > 0 && remainingAmount > 0;
   const remainingDueDate = isAdvanceForNextCycle ? params.remainingDueDate : undefined;
   const tierOpt = SERVICE_TIERS[params.tier];
-  const pkg = params.duration === 12 ? RENTAL_PACKAGES[1] : RENTAL_PACKAGES[0];
+  const pkg = getRentalPackageByDuration(params.duration);
 
   const newInvoice: BillingInvoice = {
     id: `inv-${Date.now()}`,
@@ -1498,5 +1620,150 @@ export const applyRenewalCycleShared = (params: ExecuteRenewalParams): {
     tenants: committed.tenants,
     invoices: committed.invoices,
     newInvoice,
+  };
+};
+
+/**
+ * Đồng bộ chuẩn 1 nguồn duy nhất từ Backend Core API (tenants + billing invoices)
+ * giúp Tổng quan, Quản lý doanh nghiệp, Gói thuê & thanh toán và Thống kê luôn khớp 100% số tiền.
+ */
+export const syncPlatformDataFromBackend = async (): Promise<{
+  tenants: UnifiedTenantRecord[];
+  invoices: BillingInvoice[];
+  backendTenantMap: Record<string, { id: number; totalVehicles: number }>;
+  vehicleCountMap: Record<string, number>;
+} | null> => {
+  if (!hasRealCoreToken()) return null;
+
+  const [tenantsRes, billingRes] = await Promise.allSettled([
+    coreAdminService.getTenants(),
+    coreAdminService.getBillingInvoices(),
+  ]);
+
+  const rawOrgs: Array<Record<string, unknown>> =
+    tenantsRes.status === 'fulfilled'
+      ? Array.isArray(tenantsRes.value?.data)
+        ? tenantsRes.value.data
+        : Array.isArray(tenantsRes.value)
+          ? tenantsRes.value
+          : []
+      : [];
+
+  const rawBeInvoices: Array<Record<string, unknown>> | null =
+    billingRes.status === 'fulfilled'
+      ? Array.isArray(billingRes.value?.data)
+        ? billingRes.value.data
+        : Array.isArray(billingRes.value)
+          ? billingRes.value
+          : []
+      : null;
+
+  if (rawBeInvoices !== null) {
+    localStorage.setItem(BILLING_STORAGE_KEY, JSON.stringify(rawBeInvoices));
+  }
+
+  const prevLocalTenants: UnifiedTenantRecord[] = (() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(TENANTS_STORAGE_KEY) || '[]');
+      return Array.isArray(parsed) ? (parsed as UnifiedTenantRecord[]) : [];
+    } catch {
+      return [];
+    }
+  })();
+
+  const aliasToCanonical: Record<string, string> = {
+    CTYA26: 'CTA2026',
+    COMPANY_A: 'CTA2026',
+    CTYB26: 'CTB2026',
+    COMPANY_B: 'CTB2026',
+    CTYC26: 'CTC2026',
+    COMPANY_C: 'CTC2026',
+  };
+
+  const prevByCode = new Map<string, UnifiedTenantRecord>();
+  const prevById = new Map<string, UnifiedTenantRecord>();
+  prevLocalTenants.forEach((t) => {
+    if (t.id) prevById.set(String(t.id), t);
+    const codeU = String(t.code || '').trim().toUpperCase();
+    const canonical = aliasToCanonical[codeU] || codeU;
+    if (canonical) prevByCode.set(canonical, t);
+  });
+
+  const backendTenantMap: Record<string, { id: number; totalVehicles: number }> = {};
+  const vehicleCountMap: Record<string, number> = {};
+  const todayStr = formatLocalDateISO(new Date());
+
+  if (rawOrgs.length > 0) {
+    const nextTenants: UnifiedTenantRecord[] = [];
+
+    rawOrgs.forEach((org) => {
+      const codeU = String(org.companyCode || '').trim().toUpperCase();
+      if (!codeU || codeU === 'ORG_1') return;
+
+      const orgNumId = Number(org.id || 0);
+      const vehicleCount = Number(org.totalVehicles || 0);
+      if (orgNumId > 0) {
+        backendTenantMap[codeU] = { id: orgNumId, totalVehicles: vehicleCount };
+      }
+
+      const canonicalId = orgNumId > 0 ? `ORG_${orgNumId}` : codeU;
+      const prev = prevById.get(canonicalId) || prevByCode.get(codeU);
+      const tierVal = normalizeTier(org.plan);
+      const createdDate = org.createdAt ? String(org.createdAt).slice(0, 10) : todayStr;
+      const expiresDate = org.planExpiresAt
+        ? String(org.planExpiresAt).slice(0, 10)
+        : prev?.expiresAt || calculateExactEndDate(createdDate, 6);
+      const planKey: SubscriptionPlanKey = prev?.plan === 'PKG_12M' ? 'PKG_12M' : 'PKG_6M';
+      const duration: PackageDuration = planKeyToDuration(planKey);
+      const fallbackPrice = getPackagePrice(tierVal, duration);
+
+      vehicleCountMap[canonicalId] = vehicleCount;
+
+      nextTenants.push({
+        id: canonicalId,
+        name: String(org.name || prev?.name || codeU),
+        code: codeU,
+        ownerName:
+          prev?.ownerName && prev.ownerName !== 'Chưa khởi tạo'
+            ? prev.ownerName
+            : Number(org.totalUsers || 0) > 0
+              ? 'Đã khởi tạo'
+              : 'Chưa khởi tạo',
+        phone: String(org.contactPhone || prev?.phone || ''),
+        email: String(org.contactEmail || prev?.email || ''),
+        address: String(org.address || prev?.address || 'Chưa cập nhật'),
+        status: org.status === 'ACTIVE' ? 'ACTIVE' : 'SUSPENDED',
+        tier: tierVal,
+        plan: planKey,
+        packagePrice: prev?.packagePrice || fallbackPrice,
+        monthlyFee: Math.round((prev?.packagePrice || fallbackPrice) / duration),
+        paidAmount: prev?.paidAmount ?? 0,
+        remainingAmount: prev?.remainingAmount ?? 0,
+        activatedAt: prev?.activatedAt || createdDate,
+        expiresAt: expiresDate,
+        evidenceHistory: prev?.evidenceHistory || [],
+        notes: prev?.notes || '',
+        updatedAt: String(org.createdAt || prev?.updatedAt || new Date().toISOString()),
+      });
+    });
+
+    localStorage.setItem(TENANTS_STORAGE_KEY, JSON.stringify(nextTenants));
+  }
+
+  const synced = syncUnifiedPlatformData();
+
+  // Đảm bảo vehicleCountMap có đủ key cho mọi tenant sau khi chuẩn hóa
+  synced.tenants.forEach((t) => {
+    const codeU = String(t.code || '').toUpperCase();
+    if (vehicleCountMap[t.id] === undefined) {
+      vehicleCountMap[t.id] = backendTenantMap[codeU]?.totalVehicles ?? 0;
+    }
+  });
+
+  return {
+    tenants: synced.tenants,
+    invoices: synced.invoices,
+    backendTenantMap,
+    vehicleCountMap,
   };
 };

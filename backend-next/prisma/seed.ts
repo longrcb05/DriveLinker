@@ -125,7 +125,7 @@ async function main() {
       data: {
         username: 'superadmin',
         passwordHash: superPassHash,
-        fullName: 'Quản trị viên Tối cao (Root)',
+        fullName: 'Quản trị viên Tối cao',
         email: 'root@drivelinker.vn',
         role: 'SUPER_ADMIN',
         status: 'ACTIVE',
@@ -136,7 +136,7 @@ async function main() {
       data: {
         username: 'adminan',
         passwordHash: passDefaultHash,
-        fullName: 'Thiên Ân (System Admin)',
+        fullName: 'Thiên Ân',
         email: 'an.system@drivelinker.vn',
         role: 'SUPER_ADMIN',
         status: 'ACTIVE',
@@ -147,7 +147,7 @@ async function main() {
       data: {
         username: 'adminlong',
         passwordHash: passDefaultHash,
-        fullName: 'Hoàng Long (System Admin)',
+        fullName: 'Hoàng Long',
         email: 'long.system@drivelinker.vn',
         role: 'SUPER_ADMIN',
         status: 'ACTIVE',
@@ -158,7 +158,7 @@ async function main() {
       data: {
         username: 'support.bang',
         passwordHash: passDefaultHash,
-        fullName: 'Hải Bằng (Hỗ trợ Kỹ thuật)',
+        fullName: 'Hải Bằng',
         email: 'bang.support@drivelinker.vn',
         role: 'SUPPORT_ADMIN',
         status: 'ACTIVE',
@@ -169,7 +169,7 @@ async function main() {
       data: {
         username: 'billing.minh',
         passwordHash: passDefaultHash,
-        fullName: 'Nhật Minh (Kế toán Hệ thống)',
+        fullName: 'Nhật Minh',
         email: 'minh.billing@drivelinker.vn',
         role: 'BILLING_ADMIN',
         status: 'ACTIVE',
@@ -1503,127 +1503,200 @@ async function main() {
   });
 
   // =========================================================================
-  // 11. BILLING INVOICES (Đồng bộ 3 tháng cho từng công ty trên Admin Portal)
+  // 11. BILLING INVOICES (9 phiếu phân bổ 2 hạng Cơ bản [Chỉ có định vị] & Cao cấp [Định vị + Camera AI] · Gói 6T & 12T)
   // =========================================================================
   const m2 = monthCode(2);
   const m1 = monthCode(1);
   const m0 = monthCode(0);
 
+  const seedInvoicesSpec: Array<{
+    orgId: number;
+    code: string;
+    plan: 'STARTER' | 'ENTERPRISE';
+    tier: 'BASIC' | 'ENTERPRISE';
+    duration: 6 | 12;
+    vehicleCount: number;
+    amount: number;
+    status: 'PAID' | 'PENDING';
+    period: string;
+    dueDate: Date;
+    paidAt: Date | null;
+    createdAt: Date;
+  }> = [
+    // CTA2026 - 3 phiếu (Cao cấp 12T, Cơ bản 12T, Cao cấp 6T)
+    {
+      orgId: orgA.id,
+      code: `INV-CTA-${m0}`,
+      plan: 'ENTERPRISE',
+      tier: 'ENTERPRISE',
+      duration: 12,
+      vehicleCount: 6,
+      amount: 43200000,
+      status: 'PAID',
+      period: `${m0}-12M`,
+      dueDate: daysFromNow(5),
+      paidAt: daysAgo(2),
+      createdAt: daysAgo(4),
+    },
+    {
+      orgId: orgA.id,
+      code: `INV-CTA-${m1}`,
+      plan: 'STARTER',
+      tier: 'BASIC',
+      duration: 12,
+      vehicleCount: 6,
+      amount: 16200000,
+      status: 'PAID',
+      period: `${m1}-12M`,
+      dueDate: daysAgo(32),
+      paidAt: daysAgo(34),
+      createdAt: daysAgo(38),
+    },
+    {
+      orgId: orgA.id,
+      code: `INV-CTA-${m2}`,
+      plan: 'ENTERPRISE',
+      tier: 'ENTERPRISE',
+      duration: 6,
+      vehicleCount: 6,
+      amount: 24000000,
+      status: 'PAID',
+      period: `${m2}-6M`,
+      dueDate: daysAgo(62),
+      paidAt: daysAgo(65),
+      createdAt: daysAgo(68),
+    },
+    // CTB2026 - 3 phiếu (Cơ bản 6T PENDING, Cao cấp 6T, Cơ bản 6T)
+    {
+      orgId: orgB.id,
+      code: `INV-CTB-${m0}`,
+      plan: 'STARTER',
+      tier: 'BASIC',
+      duration: 6,
+      vehicleCount: 4,
+      amount: 9000000,
+      status: 'PENDING',
+      period: `${m0}-6M`,
+      dueDate: daysFromNow(7),
+      paidAt: null,
+      createdAt: daysAgo(3),
+    },
+    {
+      orgId: orgB.id,
+      code: `INV-CTB-${m1}`,
+      plan: 'ENTERPRISE',
+      tier: 'ENTERPRISE',
+      duration: 6,
+      vehicleCount: 4,
+      amount: 24000000,
+      status: 'PAID',
+      period: `${m1}-6M`,
+      dueDate: daysAgo(32),
+      paidAt: daysAgo(31),
+      createdAt: daysAgo(37),
+    },
+    {
+      orgId: orgB.id,
+      code: `INV-CTB-${m2}`,
+      plan: 'STARTER',
+      tier: 'BASIC',
+      duration: 6,
+      vehicleCount: 4,
+      amount: 9000000,
+      status: 'PAID',
+      period: `${m2}-6M`,
+      dueDate: daysAgo(62),
+      paidAt: daysAgo(63),
+      createdAt: daysAgo(67),
+    },
+    // CTC2026 - 3 phiếu (Cao cấp 12T, Cao cấp 6T, Cơ bản 6T)
+    {
+      orgId: orgC.id,
+      code: `INV-CTC-${m0}`,
+      plan: 'ENTERPRISE',
+      tier: 'ENTERPRISE',
+      duration: 12,
+      vehicleCount: 4,
+      amount: 43200000,
+      status: 'PAID',
+      period: `${m0}-12M`,
+      dueDate: daysFromNow(8),
+      paidAt: daysAgo(1),
+      createdAt: daysAgo(3),
+    },
+    {
+      orgId: orgC.id,
+      code: `INV-CTC-${m1}`,
+      plan: 'ENTERPRISE',
+      tier: 'ENTERPRISE',
+      duration: 6,
+      vehicleCount: 4,
+      amount: 24000000,
+      status: 'PAID',
+      period: `${m1}-6M`,
+      dueDate: daysAgo(32),
+      paidAt: daysAgo(33),
+      createdAt: daysAgo(37),
+    },
+    {
+      orgId: orgC.id,
+      code: `INV-CTC-${m2}`,
+      plan: 'STARTER',
+      tier: 'BASIC',
+      duration: 6,
+      vehicleCount: 4,
+      amount: 9000000,
+      status: 'PAID',
+      period: `${m2}-6M`,
+      dueDate: daysAgo(62),
+      paidAt: daysAgo(64),
+      createdAt: daysAgo(67),
+    },
+  ];
+
   await prisma.billingInvoice.createMany({
-    data: [
-      // CTA2026 - Gói PRO (6 xe)
-      {
-        organizationId: orgA.id,
-        invoiceCode: `INV-CTA-${m2}`,
-        plan: 'PRO',
-        vehicleCount: 6,
-        amount: 2500000,
-        status: 'PAID',
-        billingPeriod: m2,
-        dueDate: daysAgo(62),
-        paidAt: daysAgo(65),
-        createdAt: daysAgo(68),
-      },
-      {
-        organizationId: orgA.id,
-        invoiceCode: `INV-CTA-${m1}`,
-        plan: 'PRO',
-        vehicleCount: 6,
-        amount: 2500000,
-        status: 'PAID',
-        billingPeriod: m1,
-        dueDate: daysAgo(32),
-        paidAt: daysAgo(34),
-        createdAt: daysAgo(38),
-      },
-      {
-        organizationId: orgA.id,
-        invoiceCode: `INV-CTA-${m0}`,
-        plan: 'PRO',
-        vehicleCount: 6,
-        amount: 2500000,
-        status: 'PAID',
-        billingPeriod: m0,
-        dueDate: daysFromNow(5),
-        paidAt: daysAgo(2),
-        createdAt: daysAgo(4),
-      },
+    data: seedInvoicesSpec.map((s) => ({
+      organizationId: s.orgId,
+      invoiceCode: s.code,
+      plan: s.plan,
+      vehicleCount: s.vehicleCount,
+      amount: s.amount,
+      status: s.status,
+      billingPeriod: s.period,
+      dueDate: s.dueDate,
+      paidAt: s.paidAt,
+      createdAt: s.createdAt,
+    })),
+  });
 
-      // CTB2026 - Gói STARTER (4 xe)
-      {
-        organizationId: orgB.id,
-        invoiceCode: `INV-CTB-${m2}`,
-        plan: 'STARTER',
-        vehicleCount: 4,
-        amount: 1500000,
-        status: 'PAID',
-        billingPeriod: m2,
-        dueDate: daysAgo(62),
-        paidAt: daysAgo(63),
-        createdAt: daysAgo(67),
-      },
-      {
-        organizationId: orgB.id,
-        invoiceCode: `INV-CTB-${m1}`,
-        plan: 'STARTER',
-        vehicleCount: 4,
-        amount: 1500000,
-        status: 'PAID',
-        billingPeriod: m1,
-        dueDate: daysAgo(32),
-        paidAt: daysAgo(31),
-        createdAt: daysAgo(37),
-      },
-      {
-        organizationId: orgB.id,
-        invoiceCode: `INV-CTB-${m0}`,
-        plan: 'STARTER',
-        vehicleCount: 4,
-        amount: 1500000,
-        status: 'PENDING',
-        billingPeriod: m0,
-        dueDate: daysFromNow(7),
-        createdAt: daysAgo(3),
-      },
+  const addSeedMonths = (iso: string, m: number) => {
+    const d = new Date(`${iso}T00:00:00Z`);
+    d.setUTCMonth(d.getUTCMonth() + m);
+    return d.toISOString().slice(0, 10);
+  };
 
-      // CTC2026 - Gói PRO (4 xe)
-      {
-        organizationId: orgC.id,
-        invoiceCode: `INV-CTC-${m2}`,
-        plan: 'PRO',
-        vehicleCount: 4,
-        amount: 2500000,
-        status: 'PAID',
-        billingPeriod: m2,
-        dueDate: daysAgo(62),
-        paidAt: daysAgo(64),
-        createdAt: daysAgo(67),
-      },
-      {
-        organizationId: orgC.id,
-        invoiceCode: `INV-CTC-${m1}`,
-        plan: 'PRO',
-        vehicleCount: 4,
-        amount: 2500000,
-        status: 'PAID',
-        billingPeriod: m1,
-        dueDate: daysAgo(32),
-        paidAt: daysAgo(33),
-        createdAt: daysAgo(37),
-      },
-      {
-        organizationId: orgC.id,
-        invoiceCode: `INV-CTC-${m0}`,
-        plan: 'PRO',
-        vehicleCount: 4,
-        amount: 2500000,
-        status: 'PAID',
-        billingPeriod: m0,
-        dueDate: daysFromNow(8),
-        paidAt: daysAgo(1),
-        createdAt: daysAgo(3),
-      },
-    ],
+  await prisma.auditLog.createMany({
+    data: seedInvoicesSpec.map((s) => {
+      const startIso = s.createdAt.toISOString().slice(0, 10);
+      const paidAmt = s.status === 'PAID' ? s.amount : 0;
+      return {
+        organizationId: s.orgId,
+        action: 'BILLING_INVOICE_META',
+        entityType: 'BILLING_INVOICE',
+        entityId: s.code,
+        metadata: JSON.stringify({
+          paidAmount: paidAmt,
+          remainingAmount: s.amount - paidAmt,
+          tier: s.tier,
+          duration: s.duration,
+          startDate: startIso,
+          endDate: addSeedMonths(startIso, s.duration),
+          paymentMethod: 'BANK_TRANSFER',
+          note: `Gói ${s.duration} tháng (${s.tier === 'BASIC' ? 'Cơ bản · Chỉ có định vị' : 'Cao cấp · Định vị + Camera AI'})`,
+        }),
+        createdAt: s.createdAt,
+      };
+    }),
   });
 
   // =========================================================================
@@ -1720,7 +1793,7 @@ async function main() {
         action: 'SETTLE_INVOICE',
         entityType: 'BillingInvoice',
         entityId: `INV-CTC-${m0}`,
-        metadata: JSON.stringify({ amount: 2500000, status: 'PAID' }),
+        metadata: JSON.stringify({ amount: 43200000, status: 'PAID' }),
         createdAt: daysAgo(1),
       },
       {
