@@ -559,9 +559,11 @@ export default function Overview() {
         }
       }
 
-      // 2. Gom mức độ cảnh báo thực tế đang mở theo từng biển số xe
-      const alertRankMap: Record<string, number> = { WARNING: 1, LOW: 1, MEDIUM: 2, DANGER: 2, HIGH: 3, CRITICAL: 3 };
-      const alertSeverityByPlate = new Map<string, { safetyStatus: string; safetyLabel: string; rank: number }>();
+      // 2. Gom mức độ cảnh báo MỚI NHẤT theo thời gian thực cho từng biển số xe (đồng bộ 1:1 với trang Theo dõi & AI)
+      const alertSeverityByPlate = new Map<
+        string,
+        { safetyStatus: string; safetyLabel: string; occurredMs: number }
+      >();
 
       if (isRealToken) {
         const rawAlerts =
@@ -573,11 +575,15 @@ export default function Overview() {
             const plate = a.vehiclePlate || a.vehicle?.licensePlate || 'Xe hệ thống';
             const sev = String(a.severityLevel || '').toUpperCase();
             const typeUpper = String(a.alertType || '').toUpperCase();
-            const rank = alertRankMap[sev] || 1;
+            const tierUpper = String(
+              (a as RawBackendAlert & { warningTier?: string }).warningTier || ''
+            ).toUpperCase();
+            const parsedTime = a.occurredAt ? new Date(a.occurredAt).getTime() : 0;
+            const occurredMs = Number.isFinite(parsedTime) ? parsedTime : 0;
             const safetyStatus =
-              sev === 'CRITICAL' || sev === 'HIGH'
+              tierUpper === 'RED' || sev === 'CRITICAL' || sev === 'HIGH' || sev === 'RED'
                 ? 'RED'
-                : sev === 'DANGER'
+                : tierUpper === 'ORANGE' || sev === 'DANGER' || sev === 'ORANGE'
                   ? 'ORANGE'
                   : 'YELLOW';
             const safetyLabel =
@@ -592,8 +598,8 @@ export default function Overview() {
             const key = normalizePlate(plate);
             if (key) {
               const prev = alertSeverityByPlate.get(key);
-              if (!prev || rank > prev.rank) {
-                alertSeverityByPlate.set(key, { safetyStatus, safetyLabel, rank });
+              if (!prev || occurredMs > prev.occurredMs) {
+                alertSeverityByPlate.set(key, { safetyStatus, safetyLabel, occurredMs });
               }
             }
 

@@ -1055,26 +1055,38 @@ export default function LiveTracking() {
           if (!key) continue;
           const sev = String(a.severityLevel || '').toUpperCase();
           const typeUpper = String(a.alertType || '').toUpperCase();
+          const tierUpper = String(
+            (a as RawLiveAlert & { warningTier?: string }).warningTier || ''
+          ).toUpperCase();
           const isNoFace =
             typeUpper === 'NO_FACE' ||
             typeUpper === 'UNKNOWN' ||
             typeUpper.includes('KHONG_THAY_KHUON_MAT');
           const status: LiveVehicle['status'] = isNoFace
             ? 'ALERT_UNKNOWN'
-            : sev === 'CRITICAL' || sev === 'HIGH'
+            : tierUpper === 'RED' || sev === 'CRITICAL' || sev === 'HIGH' || sev === 'RED'
               ? 'ALERT_RED'
-              : sev === 'DANGER' || a.alertType === 'YAWN'
+              : tierUpper === 'ORANGE' || sev === 'DANGER' || sev === 'ORANGE'
                 ? 'ALERT_ORANGE'
                 : 'WARNING_YELLOW';
-          const occurredMs = a.occurredAt ? new Date(a.occurredAt).getTime() : Date.now();
+          const parsedOccurred = a.occurredAt ? new Date(a.occurredAt).getTime() : 0;
+          const occurredMs = Number.isFinite(parsedOccurred) ? parsedOccurred : 0;
           const existing = alertByPlate.get(key);
           const mergedList = existing ? [...existing.list, a] : [a];
-          if (!existing || occurredMs >= existing.occurredMs) {
+          // API trả DESC (mới nhất trước) -> chỉ cập nhật khi occurredMs LỚN HƠN HẲN để không bị bản ghi cũ ghi đè
+          if (!existing || occurredMs > existing.occurredMs) {
             alertByPlate.set(key, { status, occurredMs, list: mergedList });
           } else {
             existing.list = mergedList;
           }
         }
+
+        // Lưu lại mốc cảnh báo mới nhất của từng xe để đồng bộ 1 nguồn chân lý giữa 2 vòng polling
+        const latestAlertSnapshot: Record<string, { status: LiveVehicle['status']; occurredMs: number }> = {};
+        alertByPlate.forEach((val, key) => {
+          latestAlertSnapshot[key] = { status: val.status, occurredMs: val.occurredMs };
+        });
+        latestAlertByPlateRef.current = latestAlertSnapshot;
 
         if (posRes.status === 'fulfilled' && positionList.length === 0) {
           setVehicles([]);
@@ -1103,11 +1115,21 @@ export default function LiveTracking() {
               const hasActiveLiveHold = Boolean(
                 liveHold && (now < liveHold.holdUntil || now - liveHold.lastFrameAt < 10000)
               );
+              // So sánh mốc thời gian giữa ảnh bằng chứng AI mới nhất và cảnh báo DB để KHÔNG BAO GIỜ nhảy qua nhảy lại Đỏ <-> Vàng
+              const latestEv = vehicleLatestEvidenceMapRef.current[key];
+              const latestEvCaptureTs = latestEv ? Math.max(latestEv.timestamp || 0, latestEv.mtimeMs || 0) : 0;
+              const useEvidenceOverAlert = Boolean(
+                latestEv?.status &&
+                  latestEvCaptureTs > 0 &&
+                  (!foundAlert || latestEvCaptureTs >= foundAlert.occurredMs - 5000)
+              );
               const nextStatus: LiveVehicle['status'] = hasActiveLiveHold && liveHold
                 ? liveHold.status
-                : foundAlert
-                  ? foundAlert.status
-                  : existing?.status || 'NORMAL';
+                : useEvidenceOverAlert && latestEv?.status
+                  ? latestEv.status
+                  : foundAlert
+                    ? foundAlert.status
+                    : existing?.status || 'NORMAL';
               const statusChanged = Boolean(existing && nextStatus !== existing.status);
 
               const statusLabel =
@@ -1227,11 +1249,11 @@ export default function LiveTracking() {
                 currentMar: recentEv.mar ?? 0.16,
                 lastSeen: p.lastSeenAt
                   ? new Date(p.lastSeenAt).toLocaleTimeString('vi-VN', {
-                      timeZone: 'Asia/Ho_Chi_Minh',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      hour12: false,
-                    })
+                    timeZone: 'Asia/Ho_Chi_Minh',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false,
+                  })
                   : 'Vừa xong',
                 lastUpdatedAt: !isNaN(parsedSeen) ? parsedSeen : now,
                 recentEvidence: recentEv,
@@ -1404,9 +1426,23 @@ export default function LiveTracking() {
   // Xem trước ảnh sự cố từ Folder trên khung chính
   const [previewEvidence, setPreviewEvidence] = useState<AiEvidenceItem | null>(null);
 
-  // Theo dõi ID & thời gian ảnh vi phạm mới nhất của TỪNG xe để đồng bộ thời gian "Vừa xong" và đẩy ảnh mới lên khung chính
+  // Theo dõi ID, thời gian & trạng thái ảnh vi phạm mới nhất của TỪNG xe để đồng bộ 1 nguồn chân lý giữa 2 vòng polling
   const vehicleLatestEvidenceMapRef = useRef<
-    Record<string, { id: string; timestamp: number; mtimeMs: number; initialized: boolean }>
+    Record<
+      string,
+      {
+        id: string;
+        timestamp: number;
+        mtimeMs: number;
+        status?: LiveVehicle['status'];
+        initialized: boolean;
+      }
+    >
+  >({});
+
+  // Lưu mốc cảnh báo OPEN mới nhất theo từng biển số từ fetchLiveTelemetry để tránh giằng co trạng thái
+  const latestAlertByPlateRef = useRef<
+    Record<string, { status: LiveVehicle['status']; occurredMs: number }>
   >({});
 
   // Hiệu ứng thông báo nhanh khi có ảnh vi phạm mới vừa tự động đẩy lên khung chính
@@ -1428,11 +1464,11 @@ export default function LiveTracking() {
 
     const found = plateParam
       ? vehicles.find(
-          (v) =>
-            v.plate.toLowerCase() === plateParam.toLowerCase() ||
-            v.id.toLowerCase() === plateParam.toLowerCase() ||
-            matchesPlate(v.plate, plateParam)
-        )
+        (v) =>
+          v.plate.toLowerCase() === plateParam.toLowerCase() ||
+          v.id.toLowerCase() === plateParam.toLowerCase() ||
+          matchesPlate(v.plate, plateParam)
+      )
       : undefined;
 
     if (plateParam && !found) return;
@@ -1745,7 +1781,8 @@ export default function LiveTracking() {
       targetPlate: string,
       incomingRecent: AiEvidenceItem | null,
       isCurrentSelectedPlate: boolean,
-      hasLiveTelemetryForPlate: boolean
+      hasLiveTelemetryForPlate: boolean,
+      allowStatusSync = true
     ) => {
       const plateKey = normalizePlateKey(targetPlate);
       if (!plateKey) return;
@@ -1767,25 +1804,29 @@ export default function LiveTracking() {
       const incomingTs = incomingRecent.timestamp || 0;
       const incomingMtime = incomingRecent.mtimeMs || incomingTs;
       const captureTs = Math.max(incomingTs, incomingMtime);
+      const evidenceStatus = mapAlertLevelToVehicleStatus(incomingRecent.alertLevel);
 
       const isBrandNewEvidence =
+        allowStatusSync &&
         Boolean(prev?.initialized) &&
         incomingRecent.id !== prev.id &&
         (incomingTs > prev.timestamp ||
           (incomingTs === prev.timestamp && incomingMtime >= prev.mtimeMs));
 
-      const isFirstRealSync = !prev?.initialized;
+      const isFirstRealSync = allowStatusSync && !prev?.initialized;
 
-      // Lưu mốc ảnh mới nhất của xe này
-      vehicleLatestEvidenceMapRef.current[plateKey] = {
-        id: incomingRecent.id,
-        timestamp: incomingTs,
-        mtimeMs: incomingMtime,
-        initialized: true,
-      };
+      // Chỉ cập nhật mốc ảnh toàn cục của xe khi không đang bật bộ lọc thư mục / ngày cũ
+      if (allowStatusSync) {
+        vehicleLatestEvidenceMapRef.current[plateKey] = {
+          id: incomingRecent.id,
+          timestamp: incomingTs,
+          mtimeMs: incomingMtime,
+          status: evidenceStatus,
+          initialized: true,
+        };
+      }
 
       const now = Date.now();
-      const evidenceStatus = mapAlertLevelToVehicleStatus(incomingRecent.alertLevel);
       const evidenceRank = getStatusRank(evidenceStatus);
 
       if (isBrandNewEvidence && evidenceRank > 0) {
@@ -1800,10 +1841,19 @@ export default function LiveTracking() {
         }
       }
 
+      if (!allowStatusSync) return;
+
+      // Kiểm tra xem có cảnh báo DB mới hơn hẳn (> 5s) so với ảnh này không để tránh ghi đè ngược
+      const latestDbAlert = latestAlertByPlateRef.current[plateKey];
+      const resolvedStatus: LiveVehicle['status'] =
+        latestDbAlert && latestDbAlert.occurredMs > captureTs + 5000
+          ? latestDbAlert.status
+          : evidenceStatus;
+
       // Cập nhật thẻ xe tương ứng trong danh sách bên trái:
       // - Khi có ảnh AI MỚI: nhảy ngay trạng thái cảnh báo (Đỏ/Cam/Vàng/Unknown) & mốc thời gian "Vừa xong"
       // - Nếu đang có luồng Cam AI trực tiếp từ tab /camera: tôn trọng hold window cảnh báo
-      // - Nếu Cam AI đang ngoại tuyến: đồng bộ đúng theo ảnh bằng chứng AI gần nhất của chính xe đó
+      // - Nếu Cam AI đang ngoại tuyến: đồng bộ đúng theo trạng thái mới nhất (ảnh AI hoặc alert DB mới hơn)
       setVehicles(prevList =>
         prevList.map(v => {
           if (normalizePlateKey(v.plate) !== plateKey) return v;
@@ -1826,7 +1876,7 @@ export default function LiveTracking() {
 
           return {
             ...v,
-            status: shouldUseEvidenceMetrics ? evidenceStatus : v.status,
+            status: shouldUseEvidenceMetrics ? resolvedStatus : v.status,
             lat: hasEvidenceCoords ? (incomingRecent.latitude as number) : v.lat,
             lng: hasEvidenceCoords ? (incomingRecent.longitude as number) : v.lng,
             currentEar:
@@ -1968,37 +2018,40 @@ export default function LiveTracking() {
         const evidencePromise = evidenceTimeRange.error
           ? Promise.resolve()
           : trackingService
-          .getAiEvidence({
-            plate: currentPlate,
-            folder: evidenceFolder,
-            from: evidenceTimeRange.fromIso,
-            to: evidenceTimeRange.toIso,
-          })
-          .then((res) => {
-            if (!isMounted || !res?.data) return;
-            const evData = res.data;
-            const incomingRecent: AiEvidenceItem | null = evData.recent || null;
-            const isCurrentMonitored =
-              normalizePlateKey(currentPlate) === normalizePlateKey(latestMonitoredPlate);
+            .getAiEvidence({
+              plate: currentPlate,
+              folder: evidenceFolder,
+              from: evidenceTimeRange.fromIso,
+              to: evidenceTimeRange.toIso,
+            })
+            .then((res) => {
+              if (!isMounted || !res?.data) return;
+              const evData = res.data;
+              const incomingRecent: AiEvidenceItem | null = evData.recent || null;
+              const isCurrentMonitored =
+                normalizePlateKey(currentPlate) === normalizePlateKey(latestMonitoredPlate);
 
+            const isUnfilteredGallery =
+              evidenceFolder === 'ALL' && !evidenceTimeRange.fromIso && !evidenceTimeRange.toIso;
             syncVehicleCardWithEvidence(
               currentPlate,
               incomingRecent,
               true,
-              isCurrentMonitored && latestMonitoredHasLiveTelemetry
+              isCurrentMonitored && latestMonitoredHasLiveTelemetry,
+              isUnfilteredGallery
             );
 
-            // Chống re-render thừa toàn bộ gallery mỗi 1.5s nếu danh sách & ảnh mới nhất chưa đổi
-            const counts = evData.counts || { total: 0, yellow: 0, orange: 0, red: 0, unknown: 0 };
-            const fingerprint = `${evidenceFolder}|${evidenceTimeRange.fromIso || ''}|${evidenceTimeRange.toIso || ''}|${incomingRecent?.id || ''}|${incomingRecent?.mtimeMs || 0}|${counts.total}|${counts.yellow}|${counts.orange}|${counts.red}|${counts.unknown ?? 0}|${evData.items?.length || 0}`;
-            if (fingerprint !== lastEvidenceFingerprint) {
-              lastEvidenceFingerprint = fingerprint;
-              setRealAiEvidence(evData);
-            }
-          })
-          .catch(() => {
-            // Bỏ qua nếu tạm mất kết nối
-          });
+              // Chống re-render thừa toàn bộ gallery mỗi 1.5s nếu danh sách & ảnh mới nhất chưa đổi
+              const counts = evData.counts || { total: 0, yellow: 0, orange: 0, red: 0, unknown: 0 };
+              const fingerprint = `${evidenceFolder}|${evidenceTimeRange.fromIso || ''}|${evidenceTimeRange.toIso || ''}|${incomingRecent?.id || ''}|${incomingRecent?.mtimeMs || 0}|${counts.total}|${counts.yellow}|${counts.orange}|${counts.red}|${counts.unknown ?? 0}|${evData.items?.length || 0}`;
+              if (fingerprint !== lastEvidenceFingerprint) {
+                lastEvidenceFingerprint = fingerprint;
+                setRealAiEvidence(evData);
+              }
+            })
+            .catch(() => {
+              // Bỏ qua nếu tạm mất kết nối
+            });
 
         await Promise.allSettled([statusPromise, evidencePromise]);
 
@@ -2099,8 +2152,8 @@ export default function LiveTracking() {
     // Nếu camera của xe này không đang live "SAFE" nhưng ảnh bằng chứng mới nhất của ĐÚNG xe này là cảnh báo -> đồng bộ chính xác
     const isLiveSafeForThisVehicle = Boolean(
       isAiStatusForActiveVehicle &&
-        aiServiceStatus?.online &&
-        aiServiceStatus?.liveAlertLevel === 'SAFE'
+      aiServiceStatus?.online &&
+      aiServiceStatus?.liveAlertLevel === 'SAFE'
     );
     if (!isLiveSafeForThisVehicle && realAiEvidence?.recent?.alertLevel) {
       const evLvl = realAiEvidence.recent.alertLevel;
@@ -2242,12 +2295,12 @@ export default function LiveTracking() {
     const timeScopedList = !evidenceTimeRange.isFiltered
       ? historyList
       : historyList.filter((e) => {
-          const ts = getEvidenceItemTimestamp(e);
-          if (ts <= 0) return false;
-          if (typeof evidenceTimeRange.fromMs === 'number' && ts < evidenceTimeRange.fromMs) return false;
-          if (typeof evidenceTimeRange.toMs === 'number' && ts > evidenceTimeRange.toMs) return false;
-          return true;
-        });
+        const ts = getEvidenceItemTimestamp(e);
+        if (ts <= 0) return false;
+        if (typeof evidenceTimeRange.fromMs === 'number' && ts < evidenceTimeRange.fromMs) return false;
+        if (typeof evidenceTimeRange.toMs === 'number' && ts > evidenceTimeRange.toMs) return false;
+        return true;
+      });
     return {
       yellow: timeScopedList.filter(e => !isUnknownEvidence(e) && (e.alertLevel === 'YELLOW' || e.folder === 'YELLOW' || e.severity === 'LOW' || e.type === 'SLOW_BLINK')).length,
       orange: timeScopedList.filter(e => !isUnknownEvidence(e) && (e.alertLevel === 'ORANGE' || e.folder === 'ORANGE' || (e.mar && e.mar >= 0.85) || e.typeName.includes('Ngáp sâu'))).length,
@@ -2576,11 +2629,10 @@ export default function LiveTracking() {
                   ? (language === 'vi' ? 'Tắt Camera đang chạy' : 'Stop Running Camera')
                   : (language === 'vi' ? 'Bật Camera giám sát' : 'Start Monitoring Camera')
               }
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
-                aiServiceStatus?.online
-                  ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
-                  : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-700'
-              }`}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${aiServiceStatus?.online
+                ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
+                : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-700'
+                }`}
             >
               {isTogglingCamera ? (
                 <Loader2 className="w-3 h-3 animate-spin" />
@@ -2604,11 +2656,10 @@ export default function LiveTracking() {
       {/* Thanh trạng thái đồng bộ ảnh vi phạm ngoại tuyến khi mạng vừa phục hồi */}
       {(offlineSyncState.counts.totalItems > 0 || offlineSyncState.lastSyncNotice) && (
         <div
-          className={`mx-4 mt-3 px-4 py-2 rounded-xl text-xs font-medium flex flex-wrap items-center justify-between gap-2 border ${
-            offlineSyncState.counts.totalItems > 0
-              ? 'bg-amber-50 border-amber-200 text-amber-900'
-              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-          }`}
+          className={`mx-4 mt-3 px-4 py-2 rounded-xl text-xs font-medium flex flex-wrap items-center justify-between gap-2 border ${offlineSyncState.counts.totalItems > 0
+            ? 'bg-amber-50 border-amber-200 text-amber-900'
+            : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            }`}
         >
           <div className="flex items-center gap-2 min-w-0">
             {offlineSyncState.counts.totalItems > 0 ? (
@@ -2619,16 +2670,14 @@ export default function LiveTracking() {
             <span className="truncate">
               {offlineSyncState.counts.totalItems > 0
                 ? (language === 'vi'
-                  ? `Đã lưu cục bộ: ${offlineSyncState.counts.alertCount} cảnh báo • ${offlineSyncState.counts.evidenceCount} ảnh vi phạm${
-                      offlineSyncState.counts.gpsCount > 0
-                        ? ` • ${offlineSyncState.counts.gpsCount} điểm GPS`
-                        : ''
-                    }`
-                  : `Saved locally: ${offlineSyncState.counts.alertCount} alerts • ${offlineSyncState.counts.evidenceCount} evidence photos${
-                      offlineSyncState.counts.gpsCount > 0
-                        ? ` • ${offlineSyncState.counts.gpsCount} GPS points`
-                        : ''
-                    }`)
+                  ? `Đã lưu cục bộ: ${offlineSyncState.counts.alertCount} cảnh báo • ${offlineSyncState.counts.evidenceCount} ảnh vi phạm${offlineSyncState.counts.gpsCount > 0
+                    ? ` • ${offlineSyncState.counts.gpsCount} điểm GPS`
+                    : ''
+                  }`
+                  : `Saved locally: ${offlineSyncState.counts.alertCount} alerts • ${offlineSyncState.counts.evidenceCount} evidence photos${offlineSyncState.counts.gpsCount > 0
+                    ? ` • ${offlineSyncState.counts.gpsCount} GPS points`
+                    : ''
+                  }`)
                 : offlineSyncState.lastSyncNotice}
             </span>
           </div>
@@ -2713,22 +2762,20 @@ export default function LiveTracking() {
               <button
                 type="button"
                 onClick={() => setFilterStatus('ALL')}
-                className={`px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer shrink-0 ${
-                  filterStatus === 'ALL'
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
-                }`}
+                className={`px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer shrink-0 ${filterStatus === 'ALL'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+                  }`}
               >
                 {t('tracking.filterAll')} ({vehicles.length})
               </button>
               <button
                 type="button"
                 onClick={() => setFilterStatus(filterStatus === 'RED' ? 'ALL' : 'RED')}
-                className={`px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer shrink-0 flex items-center gap-1 ${
-                  filterStatus === 'RED'
-                    ? 'bg-rose-600 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-rose-50 hover:text-rose-700'
-                }`}
+                className={`px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer shrink-0 flex items-center gap-1 ${filterStatus === 'RED'
+                  ? 'bg-rose-600 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-rose-50 hover:text-rose-700'
+                  }`}
               >
                 <span className={`w-1.5 h-1.5 rounded-full ${filterStatus === 'RED' ? 'bg-white' : 'bg-rose-500'}`} />
                 <span>{stats.red}</span>
@@ -2736,11 +2783,10 @@ export default function LiveTracking() {
               <button
                 type="button"
                 onClick={() => setFilterStatus(filterStatus === 'ORANGE' ? 'ALL' : 'ORANGE')}
-                className={`px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer shrink-0 flex items-center gap-1 ${
-                  filterStatus === 'ORANGE'
-                    ? 'bg-orange-600 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-orange-50 hover:text-orange-700'
-                }`}
+                className={`px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer shrink-0 flex items-center gap-1 ${filterStatus === 'ORANGE'
+                  ? 'bg-orange-600 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-orange-50 hover:text-orange-700'
+                  }`}
               >
                 <span className={`w-1.5 h-1.5 rounded-full ${filterStatus === 'ORANGE' ? 'bg-white' : 'bg-orange-500'}`} />
                 <span>{stats.orange}</span>
@@ -2748,11 +2794,10 @@ export default function LiveTracking() {
               <button
                 type="button"
                 onClick={() => setFilterStatus(filterStatus === 'YELLOW' ? 'ALL' : 'YELLOW')}
-                className={`px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer shrink-0 flex items-center gap-1 ${
-                  filterStatus === 'YELLOW'
-                    ? 'bg-amber-500 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-amber-50 hover:text-amber-700'
-                }`}
+                className={`px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer shrink-0 flex items-center gap-1 ${filterStatus === 'YELLOW'
+                  ? 'bg-amber-500 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-amber-50 hover:text-amber-700'
+                  }`}
               >
                 <span className={`w-1.5 h-1.5 rounded-full ${filterStatus === 'YELLOW' ? 'bg-white' : 'bg-amber-500'}`} />
                 <span>{stats.yellow}</span>
@@ -2760,11 +2805,10 @@ export default function LiveTracking() {
               <button
                 type="button"
                 onClick={() => setFilterStatus(filterStatus === 'UNKNOWN' ? 'ALL' : 'UNKNOWN')}
-                className={`px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer shrink-0 flex items-center gap-1 ${
-                  filterStatus === 'UNKNOWN'
-                    ? 'bg-purple-600 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-purple-50 hover:text-purple-700'
-                }`}
+                className={`px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer shrink-0 flex items-center gap-1 ${filterStatus === 'UNKNOWN'
+                  ? 'bg-purple-600 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-purple-50 hover:text-purple-700'
+                  }`}
                 title={language === 'vi' ? 'Không thấy khuôn mặt (Unknown)' : 'Face Not Detected (Unknown)'}
               >
                 <span className={`w-1.5 h-1.5 rounded-full ${filterStatus === 'UNKNOWN' ? 'bg-white' : 'bg-purple-500'}`} />
@@ -2773,11 +2817,10 @@ export default function LiveTracking() {
               <button
                 type="button"
                 onClick={() => setFilterStatus(filterStatus === 'NORMAL' ? 'ALL' : 'NORMAL')}
-                className={`px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer shrink-0 flex items-center gap-1 ${
-                  filterStatus === 'NORMAL'
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
-                }`}
+                className={`px-2 py-1 text-[11px] font-medium rounded-md transition cursor-pointer shrink-0 flex items-center gap-1 ${filterStatus === 'NORMAL'
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
+                  }`}
               >
                 <span className={`w-1.5 h-1.5 rounded-full ${filterStatus === 'NORMAL' ? 'bg-white' : 'bg-emerald-500'}`} />
                 <span>{stats.normal}</span>
@@ -2799,11 +2842,10 @@ export default function LiveTracking() {
                   type="button"
                   key={`live-v-${v.id}-${idx}`}
                   onClick={() => setSelectedVehicleId(v.id)}
-                  className={`w-full text-left p-2.5 rounded-lg border transition cursor-pointer ${
-                    isSelected
-                      ? 'bg-sky-50/70 border-sky-400/80'
-                      : 'bg-white border-transparent hover:bg-slate-50 hover:border-slate-200/80'
-                  }`}
+                  className={`w-full text-left p-2.5 rounded-lg border transition cursor-pointer ${isSelected
+                    ? 'bg-sky-50/70 border-sky-400/80'
+                    : 'bg-white border-transparent hover:bg-slate-50 hover:border-slate-200/80'
+                    }`}
                 >
                   {/* Hàng 1: Biển số & Trạng thái */}
                   <div className="flex items-center justify-between gap-2">
@@ -2811,22 +2853,20 @@ export default function LiveTracking() {
                       {v.plate}
                     </span>
                     <span
-                      className={`inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${
-                        isRed
-                          ? 'bg-rose-50 text-rose-700'
-                          : isOrange
-                            ? 'bg-orange-50 text-orange-700'
-                            : isYellow
-                              ? 'bg-amber-50 text-amber-700'
-                              : isUnknown
-                                ? 'bg-purple-50 text-purple-700'
-                                : 'bg-emerald-50 text-emerald-700'
-                      }`}
+                      className={`inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${isRed
+                        ? 'bg-rose-50 text-rose-700'
+                        : isOrange
+                          ? 'bg-orange-50 text-orange-700'
+                          : isYellow
+                            ? 'bg-amber-50 text-amber-700'
+                            : isUnknown
+                              ? 'bg-purple-50 text-purple-700'
+                              : 'bg-emerald-50 text-emerald-700'
+                        }`}
                     >
                       <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          isRed ? 'bg-rose-500' : isOrange ? 'bg-orange-500' : isYellow ? 'bg-amber-500' : isUnknown ? 'bg-purple-500' : 'bg-emerald-500'
-                        }`}
+                        className={`w-1.5 h-1.5 rounded-full ${isRed ? 'bg-rose-500' : isOrange ? 'bg-orange-500' : isYellow ? 'bg-amber-500' : isUnknown ? 'bg-purple-500' : 'bg-emerald-500'
+                          }`}
                       />
                       {getVehicleStatusLabel(v.status, v.statusLabel)}
                     </span>
@@ -2851,12 +2891,11 @@ export default function LiveTracking() {
                       </span>
                     </div>
                     <span
-                      className={`text-[10px] font-sans shrink-0 inline-flex items-center gap-1 ${
-                        (typeof v.justUpdatedUntil === 'number' && nowTick < v.justUpdatedUntil) ||
+                      className={`text-[10px] font-sans shrink-0 inline-flex items-center gap-1 ${(typeof v.justUpdatedUntil === 'number' && nowTick < v.justUpdatedUntil) ||
                         (typeof v.lastUpdatedAt === 'number' && nowTick - v.lastUpdatedAt < 10000)
-                          ? 'text-emerald-600 font-semibold'
-                          : 'text-slate-400'
-                      }`}
+                        ? 'text-emerald-600 font-semibold'
+                        : 'text-slate-400'
+                        }`}
                     >
                       {typeof v.justUpdatedUntil === 'number' && nowTick < v.justUpdatedUntil && (
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
@@ -2888,782 +2927,761 @@ export default function LiveTracking() {
             </div>
           ) : (
             <>
-          {/* 1. Thanh Thông Tin Phương Tiện Đang Chọn */}
-          <div className="px-4 py-3 bg-white rounded-xl border border-slate-200/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="font-mono font-bold text-sm bg-slate-900 text-white px-3 py-1 rounded-lg tracking-wider shrink-0">
-                {activeVehicle.plate}
-              </span>
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <h3 className="text-sm font-bold text-slate-900 truncate">
-                    {!activeVehicle.driver || activeVehicle.driver === 'Chưa xếp tài' || activeVehicle.driver === 'Chưa phân công'
-                      ? (language === 'vi' ? 'Chưa phân công' : 'Unassigned')
-                      : activeVehicle.driver}
-                  </h3>
-                  <span className="text-xs text-slate-400 truncate">
-                    · {language === 'en' && activeVehicle.model === 'Xe giám sát AI' ? 'AI Monitored Vehicle' : activeVehicle.model}
+              {/* 1. Thanh Thông Tin Phương Tiện Đang Chọn */}
+              <div className="px-4 py-3 bg-white rounded-xl border border-slate-200/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="font-mono font-bold text-sm bg-slate-900 text-white px-3 py-1 rounded-lg tracking-wider shrink-0">
+                    {activeVehicle.plate}
                   </span>
-                </div>
-                <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                  <span className="inline-flex items-center gap-1 font-mono">
-                    <Phone className="w-3 h-3 text-slate-400" />
-                    {activeVehicle.driverPhone}
-                  </span>
-                  {(() => {
-                    const hasCoords = Boolean(activeHeaderCoords);
-                    const gridKey = activeHeaderCoords ? getCoordGridKey(activeHeaderCoords.lat, activeHeaderCoords.lng) : '';
-                    const resolvedAddr = gridKey ? resolvedAddressByGrid[gridKey] : '';
-                    const rawLoc = (currentEvidence?.location || activeVehicle.recentEvidence?.location || '').trim();
-                    const isGenericOrRawCoords =
-                      !rawLoc ||
-                      rawLoc === 'Tọa độ GPS Trạm Giám Sát' ||
-                      rawLoc === 'Đang cập nhật GPS' ||
-                      /^-?\d+\.\d+\s*,\s*-?\d+\.\d+$/.test(rawLoc);
-                    const displayLoc =
-                      resolvedAddr ||
-                      (!isGenericOrRawCoords ? rawLoc : '') ||
-                      (hasCoords && activeHeaderCoords
-                        ? (language === 'vi'
-                          ? `Đang xác định địa chỉ (${activeHeaderCoords.lat.toFixed(4)}, ${activeHeaderCoords.lng.toFixed(4)})`
-                          : `Resolving address (${activeHeaderCoords.lat.toFixed(4)}, ${activeHeaderCoords.lng.toFixed(4)})`)
-                        : (language === 'vi' ? 'Chưa xác định vị trí' : 'Location unavailable'));
-                    return (
-                      <span
-                        className="inline-flex items-center gap-1 truncate max-w-full sm:max-w-[380px]"
-                        title={
-                          hasCoords && activeHeaderCoords
-                            ? `${displayLoc} · GPS: ${activeHeaderCoords.lat.toFixed(5)}, ${activeHeaderCoords.lng.toFixed(5)}`
-                            : displayLoc
-                        }
-                      >
-                        <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                        <span className="truncate">{displayLoc}</span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <h3 className="text-sm font-bold text-slate-900 truncate">
+                        {!activeVehicle.driver || activeVehicle.driver === 'Chưa xếp tài' || activeVehicle.driver === 'Chưa phân công'
+                          ? (language === 'vi' ? 'Chưa phân công' : 'Unassigned')
+                          : activeVehicle.driver}
+                      </h3>
+                      <span className="text-xs text-slate-400 truncate">
+                        · {language === 'en' && activeVehicle.model === 'Xe giám sát AI' ? 'AI Monitored Vehicle' : activeVehicle.model}
                       </span>
-                    );
-                  })()}
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                      <span className="inline-flex items-center gap-1 font-mono">
+                        <Phone className="w-3 h-3 text-slate-400" />
+                        {activeVehicle.driverPhone}
+                      </span>
+                      {(() => {
+                        const hasCoords = Boolean(activeHeaderCoords);
+                        const gridKey = activeHeaderCoords ? getCoordGridKey(activeHeaderCoords.lat, activeHeaderCoords.lng) : '';
+                        const resolvedAddr = gridKey ? resolvedAddressByGrid[gridKey] : '';
+                        const rawLoc = (currentEvidence?.location || activeVehicle.recentEvidence?.location || '').trim();
+                        const isGenericOrRawCoords =
+                          !rawLoc ||
+                          rawLoc === 'Tọa độ GPS Trạm Giám Sát' ||
+                          rawLoc === 'Đang cập nhật GPS' ||
+                          /^-?\d+\.\d+\s*,\s*-?\d+\.\d+$/.test(rawLoc);
+                        const displayLoc =
+                          resolvedAddr ||
+                          (!isGenericOrRawCoords ? rawLoc : '') ||
+                          (hasCoords && activeHeaderCoords
+                            ? (language === 'vi'
+                              ? `Đang xác định địa chỉ (${activeHeaderCoords.lat.toFixed(4)}, ${activeHeaderCoords.lng.toFixed(4)})`
+                              : `Resolving address (${activeHeaderCoords.lat.toFixed(4)}, ${activeHeaderCoords.lng.toFixed(4)})`)
+                            : (language === 'vi' ? 'Chưa xác định vị trí' : 'Location unavailable'));
+                        return (
+                          <span
+                            className="inline-flex items-center gap-1 truncate max-w-full sm:max-w-[380px]"
+                            title={
+                              hasCoords && activeHeaderCoords
+                                ? `${displayLoc} · GPS: ${activeHeaderCoords.lat.toFixed(5)}, ${activeHeaderCoords.lng.toFixed(5)}`
+                                : displayLoc
+                            }
+                          >
+                            <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="truncate">{displayLoc}</span>
+                          </span>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Chuyển nhanh Giám sát AI <-> Xem lại lộ trình + Huy hiệu trạng thái */}
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  <div className="inline-flex items-center bg-slate-100 border border-slate-200/80 p-0.5 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setRightViewMode('AI_MONITOR')}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${rightViewMode === 'AI_MONITOR'
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                    >
+                      <Camera className="w-3.5 h-3.5 text-sky-600" />
+                      <span>{language === 'vi' ? 'Giám sát AI' : 'AI Monitor'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRightViewMode('ROUTE_PLAYBACK')}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${rightViewMode === 'ROUTE_PLAYBACK'
+                        ? 'bg-sky-600 text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                    >
+                      <Route className="w-3.5 h-3.5" />
+                      <span>{language === 'vi' ? 'Xem lại lộ trình' : 'Route Playback'}</span>
+                    </button>
+                  </div>
+
+                  {/* 1 Huy hiệu trạng thái thời gian thực đồng bộ 100% với danh sách xe bên trái */}
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border whitespace-nowrap shrink-0 transition-colors ${activeVehicleLiveAlertLevel === 'RED'
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      : activeVehicleLiveAlertLevel === 'ORANGE'
+                        ? 'bg-orange-50 text-orange-700 border-orange-200'
+                        : activeVehicleLiveAlertLevel === 'YELLOW'
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : activeVehicleLiveAlertLevel === 'UNKNOWN'
+                            ? 'bg-purple-50 text-purple-700 border-purple-200'
+                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      }`}
+                  >
+                    {activeVehicleLiveAlertLevel === 'RED' ? (
+                      <Flame className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                    ) : activeVehicleLiveAlertLevel === 'ORANGE' ? (
+                      <AlertTriangle className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+                    ) : activeVehicleLiveAlertLevel === 'YELLOW' ? (
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    ) : activeVehicleLiveAlertLevel === 'UNKNOWN' ? (
+                      <UserX className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                    ) : (
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    )}
+                    <span>{activeVehicleLiveAlertLabel}</span>
+                  </span>
                 </div>
               </div>
-            </div>
 
-            {/* Chuyển nhanh Giám sát AI <-> Xem lại lộ trình + Huy hiệu trạng thái */}
-            <div className="flex items-center gap-2 flex-wrap shrink-0">
-              <div className="inline-flex items-center bg-slate-100 border border-slate-200/80 p-0.5 rounded-lg">
-                <button
-                  type="button"
-                  onClick={() => setRightViewMode('AI_MONITOR')}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
-                    rightViewMode === 'AI_MONITOR'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Camera className="w-3.5 h-3.5 text-sky-600" />
-                  <span>{language === 'vi' ? 'Giám sát AI' : 'AI Monitor'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRightViewMode('ROUTE_PLAYBACK')}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
-                    rightViewMode === 'ROUTE_PLAYBACK'
-                      ? 'bg-sky-600 text-white shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Route className="w-3.5 h-3.5" />
-                  <span>{language === 'vi' ? 'Xem lại lộ trình' : 'Route Playback'}</span>
-                </button>
-              </div>
+              {/* 2. Vùng Cuộn Nội Dung: Xem lại lộ trình HOẶC Cockpit AI DMS + 3 Folder Lịch Sử */}
+              {rightViewMode === 'ROUTE_PLAYBACK' ? (
+                <VehicleRoutePlayback vehicle={activeVehicle} />
+              ) : (
+                <div className="flex-1 lg:overflow-y-auto space-y-4 lg:pr-0.5">
 
-              {/* 1 Huy hiệu trạng thái thời gian thực đồng bộ 100% với danh sách xe bên trái */}
-              <span
-                className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border whitespace-nowrap shrink-0 transition-colors ${
-                  activeVehicleLiveAlertLevel === 'RED'
-                    ? 'bg-rose-50 text-rose-700 border-rose-200'
-                    : activeVehicleLiveAlertLevel === 'ORANGE'
-                      ? 'bg-orange-50 text-orange-700 border-orange-200'
-                      : activeVehicleLiveAlertLevel === 'YELLOW'
-                        ? 'bg-amber-50 text-amber-800 border-amber-200'
-                        : activeVehicleLiveAlertLevel === 'UNKNOWN'
-                          ? 'bg-purple-50 text-purple-700 border-purple-200'
-                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                }`}
-              >
-                {activeVehicleLiveAlertLevel === 'RED' ? (
-                  <Flame className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                ) : activeVehicleLiveAlertLevel === 'ORANGE' ? (
-                  <AlertTriangle className="w-3.5 h-3.5 text-orange-600 shrink-0" />
-                ) : activeVehicleLiveAlertLevel === 'YELLOW' ? (
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                ) : activeVehicleLiveAlertLevel === 'UNKNOWN' ? (
-                  <UserX className="w-3.5 h-3.5 text-purple-600 shrink-0" />
-                ) : (
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                )}
-                <span>{activeVehicleLiveAlertLabel}</span>
-              </span>
-            </div>
-          </div>
-
-          {/* 2. Vùng Cuộn Nội Dung: Xem lại lộ trình HOẶC Cockpit AI DMS + 3 Folder Lịch Sử */}
-          {rightViewMode === 'ROUTE_PLAYBACK' ? (
-            <VehicleRoutePlayback vehicle={activeVehicle} />
-          ) : (
-          <div className="flex-1 lg:overflow-y-auto space-y-4 lg:pr-0.5">
-
-            {/* =============================================================
+                  {/* =============================================================
                 CARD CHÍNH: KHUNG ẢNH AI & BẢNG THÔNG SỐ ĐỒNG BỘ
                 ============================================================= */}
-            <section className="bg-white rounded-xl border border-slate-200/80 p-3 sm:p-4 space-y-3.5">
-              {/* Header gọn */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
-                <div className="flex items-center gap-2">
-                  <Camera className="w-4 h-4 text-slate-500" />
-                  <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-                    {t('tracking.evidenceRealtimeTitle')}
-                  </h4>
-                  {isNewAlertFlash && (
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-600 text-white">
-                      {language === 'vi' ? '• Mới cập nhật' : '• Just updated'}
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 text-xs">
-                  {previewEvidence && (
-                    <button
-                      type="button"
-                      onClick={() => setPreviewEvidence(null)}
-                      className="px-2.5 py-1 bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-700 rounded-lg font-semibold text-[11px] transition cursor-pointer"
-                    >
-                      {language === 'vi' ? '← Xem ảnh mới nhất' : '← View latest photo'}
-                    </button>
-                  )}
-                  <span className="font-mono text-[11px] text-slate-600 bg-slate-100 px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5 tabular-nums">
-                    <Clock className="w-3 h-3 text-slate-400" />
-                    <strong>{currentEvidence ? currentEvidence.time : '--:--:--'}</strong>
-                    <span className="text-slate-400">·</span>
-                    <span>{currentEvidence ? (currentEvidence.date === 'Hôm nay' ? t('tracking.today') : currentEvidence.date) : t('tracking.today')}</span>
-                  </span>
-                </div>
-              </div>
-
-              {/* 2 Cột: Ảnh sạch bên trái + Thông số & Hành động bên phải */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-
-                {/* CỘT TRÁI: HÌNH ẢNH BẰNG CHỨNG */}
-                <div className="lg:col-span-7 flex flex-col">
-                  {currentEvidence && currentEvidence.image ? (
-                    <div className="relative rounded-xl overflow-hidden bg-slate-950 border border-slate-200/80 group flex-1 min-h-[18rem] flex items-center justify-center">
-                      <img
-                        src={resolveImageUrl(currentEvidence.image)}
-                        alt={formatEvidenceTypeName(currentEvidence.typeName)}
-                        fetchPriority="high"
-                        decoding="sync"
-                        className="w-full h-full max-h-[min(32rem,48dvh)] object-contain bg-black cursor-pointer"
-                        onClick={() => setLightboxImage(resolveImageUrl(currentEvidence.image))}
-                        onError={(e) => {
-                          const target = e.currentTarget;
-                          if (!target.src.startsWith('data:image')) {
-                            target.src = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='400' height='260' viewBox='0 0 24 24' fill='none' stroke='%2338bdf8' stroke-width='1.5'><rect width='18' height='18' x='3' y='3' rx='2'/><circle cx='8.5' cy='8.5' r='1.5'/><path d='m21 15-5-5L5 21'/></svg>";
-                          }
-                        }}
-                      />
-
-                      {/* Nút phóng to gọn ở góc phải */}
-                      <button
-                        type="button"
-                        onClick={() => setLightboxImage(resolveImageUrl(currentEvidence.image))}
-                        className="absolute top-2.5 right-2.5 p-2 bg-slate-900/75 hover:bg-slate-900 text-white rounded-lg opacity-0 group-hover:opacity-100 transition cursor-pointer"
-                        title={t('tracking.zoom')}
-                        aria-label={t('tracking.zoom')}
-                      >
-                        <ZoomIn className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="rounded-xl bg-slate-900 flex-1 min-h-[18rem] flex flex-col items-center justify-center p-8 text-center space-y-2.5">
-                      <div className="w-12 h-12 rounded-xl bg-emerald-500/15 flex items-center justify-center text-emerald-400">
-                        <ShieldCheck className="w-6 h-6" />
-                      </div>
-                      <div>
-                        <h5 className="text-sm font-semibold text-white">
-                          {language === 'vi' ? 'Lái xe an toàn · Không có vi phạm' : 'Safe Driving · No Violations'}
-                        </h5>
-                        <p className="text-xs text-slate-400 mt-1 max-w-xs">
-                          {language === 'vi'
-                            ? `Chưa ghi nhận cảnh báo hoặc ảnh bằng chứng đối với xe ${activeVehicle.plate}.`
-                            : `No alerts or evidence photos recorded for vehicle ${activeVehicle.plate}.`}
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* CỘT PHẢI: HÀNH VI, CHỈ SỐ EAR/MAR & NÚT XỬ LÝ */}
-                <div className="lg:col-span-5 flex flex-col justify-between gap-3">
-                  <div className="space-y-2.5">
-
-                    {/* 1. Hành vi phát hiện */}
-                    <div
-                      className={`p-3.5 rounded-xl border border-slate-200/80 border-l-4 ${
-                        currentAlertLevel === 'RED'
-                          ? 'bg-rose-50/40 border-l-rose-500'
-                          : currentAlertLevel === 'ORANGE'
-                            ? 'bg-orange-50/40 border-l-orange-500'
-                            : currentAlertLevel === 'YELLOW'
-                              ? 'bg-amber-50/40 border-l-amber-500'
-                              : currentAlertLevel === 'UNKNOWN'
-                                ? 'bg-slate-100/70 border-l-slate-500'
-                                : 'bg-slate-50/60 border-l-emerald-500'
-                      }`}
-                    >
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
-                        {t('tracking.behaviorDetected')}
-                      </span>
-                      <h4 className="font-bold text-slate-900 text-sm sm:text-[15px] leading-snug mt-0.5">
-                        {behaviorTitle}
-                      </h4>
-                      <div className="flex items-center justify-between text-[11px] text-slate-500 mt-1.5 font-mono tabular-nums">
-                        <span>
-                          {t('tracking.duration')}{' '}
-                          <strong className="text-slate-800">
-                            {(() => {
-                              const rawDur = (currentEvidence?.duration || '').trim();
-                              const reasonDurMatch = (currentEvidence?.typeName || '').match(/\((\d+(?:\.\d+)?s)\)/i);
-                              if (reasonDurMatch && (!rawDur || rawDur === '1.0s' || rawDur === '0s')) {
-                                return reasonDurMatch[1];
-                              }
-                              return rawDur || '0s';
-                            })()}
-                          </strong>
-                        </span>
-                        <span>
-                          {language === 'vi' ? 'Mệt mỏi:' : 'Fatigue:'}{' '}
-                          <strong className="text-slate-800">{drowsinessScoreValue}/100</strong>
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* 2. Chỉ số Mắt (EAR) & Miệng (MAR) */}
-                    <div className="grid grid-cols-2 gap-2.5">
-                      {/* EAR */}
-                      <div className="p-3 bg-white border border-slate-200/80 rounded-xl">
-                        <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
-                          {t('tracking.earMetric')}
-                        </span>
-                        <div className="flex items-baseline gap-1 mt-1 tabular-nums">
-                          <span
-                            className={`text-xl font-bold font-mono ${
-                              earValue < 0.25
-                                ? 'text-rose-600'
-                                : earValue <= 0.30
-                                  ? 'text-amber-600'
-                                  : 'text-emerald-600'
-                            }`}
-                          >
-                            {earValue.toFixed(2)}
-                          </span>
-                          <span className="text-[10px] text-slate-400">/ 0.35</span>
-                        </div>
-                        <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden mt-2">
-                          <div
-                            className={`h-full rounded-full transition-all duration-300 ${
-                              earValue < 0.25
-                                ? 'bg-rose-500'
-                                : earValue <= 0.30
-                                  ? 'bg-amber-500'
-                                  : 'bg-emerald-500'
-                            }`}
-                            style={{ width: `${Math.min(100, (earValue / 0.35) * 100)}%` }}
-                          />
-                        </div>
-                        <span className="text-[10px] text-slate-500 block mt-1.5 truncate">
-                          {earValue < 0.25
-                            ? t('tracking.earDanger')
-                            : earValue <= 0.30
-                              ? (language === 'vi' ? 'Lờ đờ / Chớp mắt chậm' : 'Fatigued / Slow Blink')
-                              : t('tracking.earNormal')}
-                        </span>
-                      </div>
-
-                      {/* MAR */}
-                      <div className="p-3 bg-white border border-slate-200/80 rounded-xl">
-                        <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
-                          {t('tracking.marMetric')}
-                        </span>
-                        <div className="flex items-baseline gap-1 mt-1 tabular-nums">
-                          <span
-                            className={`text-xl font-bold font-mono ${
-                              marValue >= 0.85
-                                ? 'text-rose-600'
-                                : marValue >= 0.70
-                                  ? 'text-amber-600'
-                                  : 'text-emerald-600'
-                            }`}
-                          >
-                            {marValue.toFixed(2)}
-                          </span>
-                          <span className="text-[10px] text-slate-400">/ 0.85</span>
-                        </div>
-                        <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden mt-2">
-                          <div
-                            className={`h-full rounded-full transition-all duration-300 ${
-                              marValue >= 0.85
-                                ? 'bg-rose-500'
-                                : marValue >= 0.70
-                                  ? 'bg-amber-500'
-                                  : 'bg-emerald-500'
-                            }`}
-                            style={{ width: `${Math.min(100, (marValue / 0.85) * 100)}%` }}
-                          />
-                        </div>
-                        <span className="text-[10px] text-slate-500 block mt-1.5 truncate">
-                          {marValue >= 0.85
-                            ? t('tracking.marDanger')
-                            : marValue >= 0.70
-                              ? t('tracking.marWarning')
-                              : t('tracking.marNormal')}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* 3. Hành động can thiệp cabin */}
-                    <div className="p-3 bg-slate-50 border border-slate-200/70 rounded-xl flex items-start gap-2">
-                      <BellRing className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                      <p className="text-[11px] text-slate-600 leading-relaxed">
-                        {currentAlertLevel === 'RED'
-                          ? (language === 'vi'
-                            ? 'AI kích hoạt còi báo động khẩn cấp Cabin · Đánh thức tài xế tức thì'
-                            : 'AI triggered emergency cabin siren · Immediate driver wake-up')
-                          : currentAlertLevel === 'ORANGE'
-                            ? (language === 'vi'
-                              ? 'AI phát giọng nói nhắc nhở qua loa Cabin · Cảnh báo tập trung lái xe'
-                              : 'AI played cabin speaker voice reminder · Stay focused warning')
-                            : currentAlertLevel === 'YELLOW'
-                              ? (language === 'vi'
-                                ? 'AI hiển thị cảnh báo đèn vàng trên màn hình taplo Cabin'
-                                : 'AI displayed yellow caution indicator on cabin dashboard')
-                              : currentAlertLevel === 'UNKNOWN'
-                                ? (language === 'vi'
-                                  ? 'AI phát cảnh báo giọng nói: Camera không thấy khuôn mặt tài xế'
-                                  : 'AI voice alert: Driver face not visible to camera')
-                                : (formatActionTaken(currentEvidence?.actionTaken || '') || t('tracking.actionSafe'))}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* 4. Cụm nút xử lý gọn gàng */}
-                  <div className="space-y-2">
-                    <button
-                      type="button"
-                      onClick={handleTriggerCabinAlarm}
-                      className={`w-full py-2.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${
-                        currentAlertLevel === 'RED'
-                          ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                          : 'bg-slate-900 hover:bg-slate-800 text-white'
-                      }`}
-                    >
-                      <Siren className="w-4 h-4" />
-                      <span>{t('tracking.triggerAlarmBtn')}</span>
-                    </button>
-
-                    <div className="flex gap-2">
-                      {activeVehicle.driverPhone && /\d{6,}/.test(activeVehicle.driverPhone) ? (
-                        <a
-                          href={`tel:${activeVehicle.driverPhone.replace(/[^\d+]/g, '')}`}
-                          className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
-                        >
-                          <Phone className="w-3.5 h-3.5" />
-                          <span>{t('tracking.callDriver')} · {activeVehicle.driverPhone}</span>
-                        </a>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled
-                          className="flex-1 py-2 px-3 bg-slate-100 text-slate-400 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-not-allowed"
-                        >
-                          <Phone className="w-3.5 h-3.5" />
-                          <span>{t('tracking.callDriver')} · ---</span>
-                        </button>
-                      )}
-                      {currentEvidence?.image && (
-                        <a
-                          href={resolveImageUrl(currentEvidence.image)}
-                          download={`BangChung_${activeVehicle.plate}_${currentEvidence.time}.jpg`}
-                          className="py-2 px-3 bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 rounded-lg text-xs font-medium flex items-center justify-center transition cursor-pointer"
-                          title={t('tracking.downloadEvidence')}
-                          aria-label={t('tracking.downloadEvidence')}
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            {/* =============================================================
-                CARD 2: LỊCH SỬ CẢNH BÁO: TẤT CẢ, VÀNG, CAM, ĐỎ
-                ============================================================= */}
-            <section className="bg-white rounded-xl border border-slate-200/80 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3.5 pb-3 border-b border-slate-100">
-                <div className="flex items-center gap-2 shrink-0">
-                  <History className="w-4 h-4 text-slate-500 shrink-0" />
-                  <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide whitespace-nowrap">
-                    {t('tracking.historyGalleryTitle')}
-                  </h4>
-                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 tabular-nums">
-                    {folderFilteredHistory.length}
-                  </span>
-                </div>
-
-                {/* Bộ lọc gọn: Tất cả, Cảnh báo vàng, Cảnh báo cam, Cảnh báo đỏ */}
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => setEvidenceFolder('ALL')}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition cursor-pointer whitespace-nowrap ${
-                      evidenceFolder === 'ALL'
-                        ? 'bg-slate-900 border-slate-900 text-white'
-                        : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    <span>{t('tracking.folderAll')}</span>
-                    <span className="font-mono text-[11px] opacity-80 tabular-nums">{historyCounts.total}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setEvidenceFolder('YELLOW')}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition cursor-pointer whitespace-nowrap ${
-                      evidenceFolder === 'YELLOW'
-                        ? 'bg-amber-50 border-amber-400 text-amber-900'
-                        : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
-                    <span>{t('tracking.folderYellow')}</span>
-                    <span className="font-mono text-[11px] text-slate-500 tabular-nums">{historyCounts.yellow}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setEvidenceFolder('ORANGE')}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition cursor-pointer whitespace-nowrap ${
-                      evidenceFolder === 'ORANGE'
-                        ? 'bg-orange-50 border-orange-400 text-orange-900'
-                        : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    <span className="w-2 h-2 rounded-full bg-orange-500 shrink-0" />
-                    <span>{t('tracking.folderOrange')}</span>
-                    <span className="font-mono text-[11px] text-slate-500 tabular-nums">{historyCounts.orange}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setEvidenceFolder('RED')}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition cursor-pointer whitespace-nowrap ${
-                      evidenceFolder === 'RED'
-                        ? 'bg-rose-50 border-rose-400 text-rose-900'
-                        : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
-                    <span>{t('tracking.folderRed')}</span>
-                    <span className="font-mono text-[11px] text-slate-500 tabular-nums">{historyCounts.red}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setEvidenceFolder('UNKNOWN')}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition cursor-pointer whitespace-nowrap ${
-                      evidenceFolder === 'UNKNOWN'
-                        ? 'bg-slate-100 border-slate-500 text-slate-900'
-                        : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    <span className="w-2 h-2 rounded-full bg-slate-500 shrink-0" />
-                    <span>{t('tracking.folderUnknown')}</span>
-                    <span className="font-mono text-[11px] text-slate-500 tabular-nums">{historyCounts.unknown ?? 0}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Bộ lọc chia ảnh theo Ngày & Khung giờ tự lựa chọn */}
-              <div className="mb-4 p-2.5 sm:p-3 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 uppercase tracking-wide mr-1">
-                      <Calendar className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-                      <span>{language === 'vi' ? 'Lọc theo ngày:' : 'Filter by date:'}</span>
-                    </span>
-                    {(
-                      [
-                        { key: 'ALL', label: language === 'vi' ? 'Tất cả ngày' : 'All dates' },
-                        { key: 'TODAY', label: language === 'vi' ? 'Hôm nay' : 'Today' },
-                        { key: 'YESTERDAY', label: language === 'vi' ? 'Hôm qua' : 'Yesterday' },
-                        { key: 'LAST_7_DAYS', label: language === 'vi' ? '7 ngày' : 'Last 7 days' },
-                        { key: 'CUSTOM', label: language === 'vi' ? 'Tự chọn' : 'Custom' },
-                      ] as const
-                    ).map((preset) => (
-                      <button
-                        key={preset.key}
-                        type="button"
-                        onClick={() => applyEvidenceDatePreset(preset.key)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer whitespace-nowrap ${
-                          evidenceDatePreset === preset.key
-                            ? 'bg-sky-600 border-sky-600 text-white shadow-2xs'
-                            : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center gap-2 ml-auto">
-                    <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
-                      {language === 'vi'
-                        ? `${groupedEvidenceByDate.length} ngày · ${folderFilteredHistory.length} ảnh`
-                        : `${groupedEvidenceByDate.length} days · ${folderFilteredHistory.length} photos`}
-                    </span>
-
-                    {evidenceTimeRange.isFiltered && (
-                      <button
-                        type="button"
-                        onClick={() => applyEvidenceDatePreset('ALL')}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-[11px] font-semibold text-slate-600 hover:text-rose-700 transition cursor-pointer whitespace-nowrap"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                        <span>{language === 'vi' ? 'Đặt lại' : 'Reset'}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Chỉ hiển thị khung tự chọn Từ ngày/giờ → Đến ngày/giờ khi ấn nút "Tự chọn" */}
-                {evidenceDatePreset === 'CUSTOM' && (
-                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-bold text-slate-500 uppercase whitespace-nowrap">
-                        {language === 'vi' ? 'Từ:' : 'From:'}
-                      </span>
-                      <input
-                        type="date"
-                        value={evidenceStartDate}
-                        onChange={(e) => setEvidenceStartDate(e.target.value)}
-                        aria-label={language === 'vi' ? 'Từ ngày' : 'From date'}
-                        className={`h-8 px-2 rounded-lg border text-xs font-mono font-semibold bg-white focus:outline-none focus:ring-2 cursor-pointer ${
-                          evidenceTimeRange.error
-                            ? 'border-rose-400 text-rose-700 focus:ring-rose-300'
-                            : 'border-slate-200 text-slate-700 focus:ring-sky-400'
-                        }`}
-                      />
-                      <input
-                        type="time"
-                        value={evidenceStartTime}
-                        onChange={(e) => setEvidenceStartTime(e.target.value || '00:00')}
-                        aria-label={language === 'vi' ? 'Từ giờ' : 'From time'}
-                        className={`h-8 px-2 rounded-lg border text-xs font-mono font-semibold bg-white focus:outline-none focus:ring-2 cursor-pointer ${
-                          evidenceTimeRange.error
-                            ? 'border-rose-400 text-rose-700 focus:ring-rose-300'
-                            : 'border-slate-200 text-slate-700 focus:ring-sky-400'
-                        }`}
-                      />
-                    </div>
-
-                    <span className="text-slate-400 text-xs font-bold select-none">→</span>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-bold text-slate-500 uppercase whitespace-nowrap">
-                        {language === 'vi' ? 'Đến:' : 'To:'}
-                      </span>
-                      <input
-                        type="date"
-                        value={evidenceEndDate}
-                        onChange={(e) => setEvidenceEndDate(e.target.value)}
-                        aria-label={language === 'vi' ? 'Đến ngày' : 'To date'}
-                        className={`h-8 px-2 rounded-lg border text-xs font-mono font-semibold bg-white focus:outline-none focus:ring-2 cursor-pointer ${
-                          evidenceTimeRange.error
-                            ? 'border-rose-400 text-rose-700 focus:ring-rose-300'
-                            : 'border-slate-200 text-slate-700 focus:ring-sky-400'
-                        }`}
-                      />
-                      <input
-                        type="time"
-                        value={evidenceEndTime}
-                        onChange={(e) => setEvidenceEndTime(e.target.value || '23:59')}
-                        aria-label={language === 'vi' ? 'Đến giờ' : 'To time'}
-                        className={`h-8 px-2 rounded-lg border text-xs font-mono font-semibold bg-white focus:outline-none focus:ring-2 cursor-pointer ${
-                          evidenceTimeRange.error
-                            ? 'border-rose-400 text-rose-700 focus:ring-rose-300'
-                            : 'border-slate-200 text-slate-700 focus:ring-sky-400'
-                        }`}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {evidenceTimeRange.error && (
-                  <div
-                    role="alert"
-                    className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold"
-                  >
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{evidenceTimeRange.error}</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Lưới ảnh bằng chứng chia rõ theo từng ngày */}
-              {folderFilteredHistory.length === 0 ? (
-                <div className="py-10 px-4 flex flex-col items-center justify-center text-center bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                  <Camera className="w-6 h-6 text-slate-400 mb-2" />
-                  <h4 className="text-sm font-semibold text-slate-700">
-                    {evidenceTimeRange.isFiltered
-                      ? (language === 'vi' ? 'Không có ảnh sự cố trong khoảng thời gian đã chọn' : 'No incident photos in selected time range')
-                      : t('tracking.emptyFolderTitle')}
-                  </h4>
-                  <p className="text-xs text-slate-400 max-w-sm mt-1">
-                    {evidenceTimeRange.isFiltered
-                      ? (language === 'vi' ? 'Hãy mở rộng khoảng ngày/giờ hoặc bấm Đặt lại để xem toàn bộ lịch sử.' : 'Try expanding the date/time range or click Reset to view all history.')
-                      : t('tracking.emptyFolderDesc')}
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-5">
-                  {groupedEvidenceByDate.map((group) => (
-                    <div key={`ev-day-${group.dateKey}`} className="space-y-2.5">
-                      {/* Thanh phân tách nhóm ảnh theo từng ngày */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200/70">
-                        <div className="flex items-center gap-2">
-                          <Calendar className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-                          <span className="text-xs font-bold text-slate-800">{group.label}</span>
-                          <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600 tabular-nums">
-                            {group.items.length} {language === 'vi' ? 'ảnh' : 'photos'}
-                          </span>
-                        </div>
-                        {group.timeSpan && (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-500 tabular-nums">
-                            <Clock className="w-3 h-3 text-slate-400 shrink-0" />
-                            <span>{group.timeSpan}</span>
+                  <section className="bg-white rounded-xl border border-slate-200/80 p-3 sm:p-4 space-y-3.5">
+                    {/* Header gọn */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                      <div className="flex items-center gap-2">
+                        <Camera className="w-4 h-4 text-slate-500" />
+                        <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
+                          {t('tracking.evidenceRealtimeTitle')}
+                        </h4>
+                        {isNewAlertFlash && (
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-600 text-white">
+                            {language === 'vi' ? '• Mới cập nhật' : '• Just updated'}
                           </span>
                         )}
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-                        {group.items.map((item, idx) => {
-                          const isUnknown = isUnknownEvidence(item);
-                          const isRed = !isUnknown && (item.alertLevel === 'RED' || item.severity === 'HIGH');
-                          const isOrange = !isUnknown && !isRed && (item.alertLevel === 'ORANGE' || (item.mar && item.mar >= 0.85));
-                          const isActivePreview = previewEvidence?.id === item.id;
-
-                          return (
-                            <div
-                              key={`evidence-${group.dateKey}-${item.id}-${idx}`}
-                              onClick={() => {
-                                setIsNewAlertFlash(false);
-                                setPreviewEvidence(item);
-                              }}
-                              className={`bg-white rounded-xl border overflow-hidden transition cursor-pointer group flex flex-col ${
-                                isActivePreview
-                                  ? 'border-sky-500 ring-2 ring-sky-200'
-                                  : 'border-slate-200/80 hover:border-slate-300'
-                              }`}
-                            >
-                              <div className="relative h-36 bg-slate-900 overflow-hidden">
-                                <img
-                                  src={resolveImageUrl(item.image)}
-                                  alt={item.typeName}
-                                  loading="lazy"
-                                  decoding="async"
-                                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                                  onError={(e) => {
-                                    const target = e.currentTarget;
-                                    if (!target.src.startsWith('data:image')) {
-                                      target.src = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='1.5'><rect width='18' height='18' x='3' y='3' rx='2'/><circle cx='8.5' cy='8.5' r='1.5'/><path d='m21 15-5-5L5 21'/></svg>";
-                                    }
-                                  }}
-                                />
-
-                                {/* Nhãn mức độ nhỏ gọn */}
-                                <span
-                                  className={`absolute top-2 left-2 text-[10px] font-semibold px-2 py-0.5 rounded-md ${
-                                    isUnknown
-                                      ? 'bg-slate-600/90 text-white'
-                                      : isRed
-                                        ? 'bg-rose-600/90 text-white'
-                                        : isOrange
-                                          ? 'bg-orange-500/90 text-white'
-                                          : 'bg-amber-500/90 text-white'
-                                  }`}
-                                >
-                                  {isUnknown
-                                    ? 'Unknown'
-                                    : isRed
-                                      ? (language === 'vi' ? 'Đỏ' : 'Red')
-                                      : isOrange
-                                        ? (language === 'vi' ? 'Cam' : 'Orange')
-                                        : (language === 'vi' ? 'Vàng' : 'Yellow')}
-                                </span>
-
-                                {/* Nút phóng to khi hover */}
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setIsNewAlertFlash(false);
-                                    setPreviewEvidence(item);
-                                    setLightboxImage(resolveImageUrl(item.image));
-                                  }}
-                                  className="absolute top-2 right-2 p-1.5 bg-slate-900/75 hover:bg-slate-900 rounded-md text-white opacity-0 group-hover:opacity-100 transition cursor-pointer"
-                                  title={t('tracking.zoom')}
-                                  aria-label={t('tracking.zoom')}
-                                >
-                                  <ZoomIn className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-
-                              <div className="p-2.5 flex flex-col gap-1.5">
-                                <p className="font-semibold text-slate-800 text-xs truncate">
-                                  {formatEvidenceTypeName(item.typeName)}
-                                </p>
-                                <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 tabular-nums">
-                                  <span>{item.time}</span>
-                                  <span>{item.duration || '—'}</span>
-                                </div>
-                                <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
-                                  {isUnknown ? (
-                                    <span className="text-slate-500">
-                                      {language === 'vi' ? 'Không phát hiện khuôn mặt' : 'No face detected'}
-                                    </span>
-                                  ) : (
-                                    <>
-                                      <span>
-                                        EAR <strong className={item.ear && item.ear < 0.25 ? 'text-rose-600' : 'text-slate-700'}>{item.ear?.toFixed(2) || '0.28'}</strong>
-                                      </span>
-                                      <span>
-                                        MAR <strong className={item.mar && item.mar >= 0.85 ? 'text-orange-600' : 'text-slate-700'}>{item.mar?.toFixed(2) || '0.18'}</strong>
-                                      </span>
-                                    </>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
+                      <div className="flex items-center gap-2 text-xs">
+                        {previewEvidence && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewEvidence(null)}
+                            className="px-2.5 py-1 bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-700 rounded-lg font-semibold text-[11px] transition cursor-pointer"
+                          >
+                            {language === 'vi' ? '← Xem ảnh mới nhất' : '← View latest photo'}
+                          </button>
+                        )}
+                        <span className="font-mono text-[11px] text-slate-600 bg-slate-100 px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5 tabular-nums">
+                          <Clock className="w-3 h-3 text-slate-400" />
+                          <strong>{currentEvidence ? currentEvidence.time : '--:--:--'}</strong>
+                          <span className="text-slate-400">·</span>
+                          <span>{currentEvidence ? (currentEvidence.date === 'Hôm nay' ? t('tracking.today') : currentEvidence.date) : t('tracking.today')}</span>
+                        </span>
                       </div>
                     </div>
-                  ))}
+
+                    {/* 2 Cột: Ảnh sạch bên trái + Thông số & Hành động bên phải */}
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+
+                      {/* CỘT TRÁI: HÌNH ẢNH BẰNG CHỨNG */}
+                      <div className="lg:col-span-7 flex flex-col">
+                        {currentEvidence && currentEvidence.image ? (
+                          <div className="relative rounded-xl overflow-hidden bg-slate-950 border border-slate-200/80 group flex-1 min-h-[18rem] flex items-center justify-center">
+                            <img
+                              src={resolveImageUrl(currentEvidence.image)}
+                              alt={formatEvidenceTypeName(currentEvidence.typeName)}
+                              fetchPriority="high"
+                              decoding="sync"
+                              className="w-full h-full max-h-[min(32rem,48dvh)] object-contain bg-black cursor-pointer"
+                              onClick={() => setLightboxImage(resolveImageUrl(currentEvidence.image))}
+                              onError={(e) => {
+                                const target = e.currentTarget;
+                                if (!target.src.startsWith('data:image')) {
+                                  target.src = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='400' height='260' viewBox='0 0 24 24' fill='none' stroke='%2338bdf8' stroke-width='1.5'><rect width='18' height='18' x='3' y='3' rx='2'/><circle cx='8.5' cy='8.5' r='1.5'/><path d='m21 15-5-5L5 21'/></svg>";
+                                }
+                              }}
+                            />
+
+                            {/* Nút phóng to gọn ở góc phải */}
+                            <button
+                              type="button"
+                              onClick={() => setLightboxImage(resolveImageUrl(currentEvidence.image))}
+                              className="absolute top-2.5 right-2.5 p-2 bg-slate-900/75 hover:bg-slate-900 text-white rounded-lg opacity-0 group-hover:opacity-100 transition cursor-pointer"
+                              title={t('tracking.zoom')}
+                              aria-label={t('tracking.zoom')}
+                            >
+                              <ZoomIn className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="rounded-xl bg-slate-900 flex-1 min-h-[18rem] flex flex-col items-center justify-center p-8 text-center space-y-2.5">
+                            <div className="w-12 h-12 rounded-xl bg-emerald-500/15 flex items-center justify-center text-emerald-400">
+                              <ShieldCheck className="w-6 h-6" />
+                            </div>
+                            <div>
+                              <h5 className="text-sm font-semibold text-white">
+                                {language === 'vi' ? 'Lái xe an toàn · Không có vi phạm' : 'Safe Driving · No Violations'}
+                              </h5>
+                              <p className="text-xs text-slate-400 mt-1 max-w-xs">
+                                {language === 'vi'
+                                  ? `Chưa ghi nhận cảnh báo hoặc ảnh bằng chứng đối với xe ${activeVehicle.plate}.`
+                                  : `No alerts or evidence photos recorded for vehicle ${activeVehicle.plate}.`}
+                              </p>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* CỘT PHẢI: HÀNH VI, CHỈ SỐ EAR/MAR & NÚT XỬ LÝ */}
+                      <div className="lg:col-span-5 flex flex-col justify-between gap-3">
+                        <div className="space-y-2.5">
+
+                          {/* 1. Hành vi phát hiện */}
+                          <div
+                            className={`p-3.5 rounded-xl border border-slate-200/80 border-l-4 ${currentAlertLevel === 'RED'
+                              ? 'bg-rose-50/40 border-l-rose-500'
+                              : currentAlertLevel === 'ORANGE'
+                                ? 'bg-orange-50/40 border-l-orange-500'
+                                : currentAlertLevel === 'YELLOW'
+                                  ? 'bg-amber-50/40 border-l-amber-500'
+                                  : currentAlertLevel === 'UNKNOWN'
+                                    ? 'bg-slate-100/70 border-l-slate-500'
+                                    : 'bg-slate-50/60 border-l-emerald-500'
+                              }`}
+                          >
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+                              {t('tracking.behaviorDetected')}
+                            </span>
+                            <h4 className="font-bold text-slate-900 text-sm sm:text-[15px] leading-snug mt-0.5">
+                              {behaviorTitle}
+                            </h4>
+                            <div className="flex items-center justify-between text-[11px] text-slate-500 mt-1.5 font-mono tabular-nums">
+                              <span>
+                                {t('tracking.duration')}{' '}
+                                <strong className="text-slate-800">
+                                  {(() => {
+                                    const rawDur = (currentEvidence?.duration || '').trim();
+                                    const reasonDurMatch = (currentEvidence?.typeName || '').match(/\((\d+(?:\.\d+)?s)\)/i);
+                                    if (reasonDurMatch && (!rawDur || rawDur === '1.0s' || rawDur === '0s')) {
+                                      return reasonDurMatch[1];
+                                    }
+                                    return rawDur || '0s';
+                                  })()}
+                                </strong>
+                              </span>
+                              <span>
+                                {language === 'vi' ? 'Mệt mỏi:' : 'Fatigue:'}{' '}
+                                <strong className="text-slate-800">{drowsinessScoreValue}/100</strong>
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* 2. Chỉ số Mắt (EAR) & Miệng (MAR) */}
+                          <div className="grid grid-cols-2 gap-2.5">
+                            {/* EAR */}
+                            <div className="p-3 bg-white border border-slate-200/80 rounded-xl">
+                              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
+                                {t('tracking.earMetric')}
+                              </span>
+                              <div className="flex items-baseline gap-1 mt-1 tabular-nums">
+                                <span
+                                  className={`text-xl font-bold font-mono ${earValue < 0.25
+                                    ? 'text-rose-600'
+                                    : earValue <= 0.30
+                                      ? 'text-amber-600'
+                                      : 'text-emerald-600'
+                                    }`}
+                                >
+                                  {earValue.toFixed(2)}
+                                </span>
+                                <span className="text-[10px] text-slate-400">/ 0.35</span>
+                              </div>
+                              <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden mt-2">
+                                <div
+                                  className={`h-full rounded-full transition-all duration-300 ${earValue < 0.25
+                                    ? 'bg-rose-500'
+                                    : earValue <= 0.30
+                                      ? 'bg-amber-500'
+                                      : 'bg-emerald-500'
+                                    }`}
+                                  style={{ width: `${Math.min(100, (earValue / 0.35) * 100)}%` }}
+                                />
+                              </div>
+                              <span className="text-[10px] text-slate-500 block mt-1.5 truncate">
+                                {earValue < 0.25
+                                  ? t('tracking.earDanger')
+                                  : earValue <= 0.30
+                                    ? (language === 'vi' ? 'Lờ đờ / Chớp mắt chậm' : 'Fatigued / Slow Blink')
+                                    : t('tracking.earNormal')}
+                              </span>
+                            </div>
+
+                            {/* MAR */}
+                            <div className="p-3 bg-white border border-slate-200/80 rounded-xl">
+                              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
+                                {t('tracking.marMetric')}
+                              </span>
+                              <div className="flex items-baseline gap-1 mt-1 tabular-nums">
+                                <span
+                                  className={`text-xl font-bold font-mono ${marValue >= 0.85
+                                    ? 'text-rose-600'
+                                    : marValue >= 0.70
+                                      ? 'text-amber-600'
+                                      : 'text-emerald-600'
+                                    }`}
+                                >
+                                  {marValue.toFixed(2)}
+                                </span>
+                                <span className="text-[10px] text-slate-400">/ 0.85</span>
+                              </div>
+                              <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden mt-2">
+                                <div
+                                  className={`h-full rounded-full transition-all duration-300 ${marValue >= 0.85
+                                    ? 'bg-rose-500'
+                                    : marValue >= 0.70
+                                      ? 'bg-amber-500'
+                                      : 'bg-emerald-500'
+                                    }`}
+                                  style={{ width: `${Math.min(100, (marValue / 0.85) * 100)}%` }}
+                                />
+                              </div>
+                              <span className="text-[10px] text-slate-500 block mt-1.5 truncate">
+                                {marValue >= 0.85
+                                  ? t('tracking.marDanger')
+                                  : marValue >= 0.70
+                                    ? t('tracking.marWarning')
+                                    : t('tracking.marNormal')}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* 3. Hành động can thiệp cabin */}
+                          <div className="p-3 bg-slate-50 border border-slate-200/70 rounded-xl flex items-start gap-2">
+                            <BellRing className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                            <p className="text-[11px] text-slate-600 leading-relaxed">
+                              {currentAlertLevel === 'RED'
+                                ? (language === 'vi'
+                                  ? 'AI kích hoạt còi báo động khẩn cấp Cabin · Đánh thức tài xế tức thì'
+                                  : 'AI triggered emergency cabin siren · Immediate driver wake-up')
+                                : currentAlertLevel === 'ORANGE'
+                                  ? (language === 'vi'
+                                    ? 'AI phát giọng nói nhắc nhở qua loa Cabin · Cảnh báo tập trung lái xe'
+                                    : 'AI played cabin speaker voice reminder · Stay focused warning')
+                                  : currentAlertLevel === 'YELLOW'
+                                    ? (language === 'vi'
+                                      ? 'AI hiển thị cảnh báo đèn vàng trên màn hình taplo Cabin'
+                                      : 'AI displayed yellow caution indicator on cabin dashboard')
+                                    : currentAlertLevel === 'UNKNOWN'
+                                      ? (language === 'vi'
+                                        ? 'AI phát cảnh báo giọng nói: Camera không thấy khuôn mặt tài xế'
+                                        : 'AI voice alert: Driver face not visible to camera')
+                                      : (formatActionTaken(currentEvidence?.actionTaken || '') || t('tracking.actionSafe'))}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* 4. Cụm nút xử lý gọn gàng */}
+                        <div className="space-y-2">
+                          <button
+                            type="button"
+                            onClick={handleTriggerCabinAlarm}
+                            className={`w-full py-2.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${currentAlertLevel === 'RED'
+                              ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                              : 'bg-slate-900 hover:bg-slate-800 text-white'
+                              }`}
+                          >
+                            <Siren className="w-4 h-4" />
+                            <span>{t('tracking.triggerAlarmBtn')}</span>
+                          </button>
+
+                          <div className="flex gap-2">
+                            {activeVehicle.driverPhone && /\d{6,}/.test(activeVehicle.driverPhone) ? (
+                              <a
+                                href={`tel:${activeVehicle.driverPhone.replace(/[^\d+]/g, '')}`}
+                                className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                              >
+                                <Phone className="w-3.5 h-3.5" />
+                                <span>{t('tracking.callDriver')} · {activeVehicle.driverPhone}</span>
+                              </a>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled
+                                className="flex-1 py-2 px-3 bg-slate-100 text-slate-400 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-not-allowed"
+                              >
+                                <Phone className="w-3.5 h-3.5" />
+                                <span>{t('tracking.callDriver')} · ---</span>
+                              </button>
+                            )}
+                            {currentEvidence?.image && (
+                              <a
+                                href={resolveImageUrl(currentEvidence.image)}
+                                download={`BangChung_${activeVehicle.plate}_${currentEvidence.time}.jpg`}
+                                className="py-2 px-3 bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 rounded-lg text-xs font-medium flex items-center justify-center transition cursor-pointer"
+                                title={t('tracking.downloadEvidence')}
+                                aria-label={t('tracking.downloadEvidence')}
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* =============================================================
+                CARD 2: LỊCH SỬ CẢNH BÁO: TẤT CẢ, VÀNG, CAM, ĐỎ
+                ============================================================= */}
+                  <section className="bg-white rounded-xl border border-slate-200/80 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3.5 pb-3 border-b border-slate-100">
+                      <div className="flex items-center gap-2 shrink-0">
+                        <History className="w-4 h-4 text-slate-500 shrink-0" />
+                        <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide whitespace-nowrap">
+                          {t('tracking.historyGalleryTitle')}
+                        </h4>
+                        <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 tabular-nums">
+                          {folderFilteredHistory.length}
+                        </span>
+                      </div>
+
+                      {/* Bộ lọc gọn: Tất cả, Cảnh báo vàng, Cảnh báo cam, Cảnh báo đỏ */}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => setEvidenceFolder('ALL')}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition cursor-pointer whitespace-nowrap ${evidenceFolder === 'ALL'
+                            ? 'bg-slate-900 border-slate-900 text-white'
+                            : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
+                            }`}
+                        >
+                          <span>{t('tracking.folderAll')}</span>
+                          <span className="font-mono text-[11px] opacity-80 tabular-nums">{historyCounts.total}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setEvidenceFolder('YELLOW')}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition cursor-pointer whitespace-nowrap ${evidenceFolder === 'YELLOW'
+                            ? 'bg-amber-50 border-amber-400 text-amber-900'
+                            : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
+                            }`}
+                        >
+                          <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                          <span>{t('tracking.folderYellow')}</span>
+                          <span className="font-mono text-[11px] text-slate-500 tabular-nums">{historyCounts.yellow}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setEvidenceFolder('ORANGE')}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition cursor-pointer whitespace-nowrap ${evidenceFolder === 'ORANGE'
+                            ? 'bg-orange-50 border-orange-400 text-orange-900'
+                            : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
+                            }`}
+                        >
+                          <span className="w-2 h-2 rounded-full bg-orange-500 shrink-0" />
+                          <span>{t('tracking.folderOrange')}</span>
+                          <span className="font-mono text-[11px] text-slate-500 tabular-nums">{historyCounts.orange}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setEvidenceFolder('RED')}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition cursor-pointer whitespace-nowrap ${evidenceFolder === 'RED'
+                            ? 'bg-rose-50 border-rose-400 text-rose-900'
+                            : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
+                            }`}
+                        >
+                          <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+                          <span>{t('tracking.folderRed')}</span>
+                          <span className="font-mono text-[11px] text-slate-500 tabular-nums">{historyCounts.red}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setEvidenceFolder('UNKNOWN')}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition cursor-pointer whitespace-nowrap ${evidenceFolder === 'UNKNOWN'
+                            ? 'bg-slate-100 border-slate-500 text-slate-900'
+                            : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
+                            }`}
+                        >
+                          <span className="w-2 h-2 rounded-full bg-slate-500 shrink-0" />
+                          <span>{t('tracking.folderUnknown')}</span>
+                          <span className="font-mono text-[11px] text-slate-500 tabular-nums">{historyCounts.unknown ?? 0}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Bộ lọc chia ảnh theo Ngày & Khung giờ tự lựa chọn */}
+                    <div className="mb-4 p-2.5 sm:p-3 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 uppercase tracking-wide mr-1">
+                            <Calendar className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                            <span>{language === 'vi' ? 'Lọc theo ngày:' : 'Filter by date:'}</span>
+                          </span>
+                          {(
+                            [
+                              { key: 'ALL', label: language === 'vi' ? 'Tất cả ngày' : 'All dates' },
+                              { key: 'TODAY', label: language === 'vi' ? 'Hôm nay' : 'Today' },
+                              { key: 'YESTERDAY', label: language === 'vi' ? 'Hôm qua' : 'Yesterday' },
+                              { key: 'LAST_7_DAYS', label: language === 'vi' ? '7 ngày' : 'Last 7 days' },
+                              { key: 'CUSTOM', label: language === 'vi' ? 'Tự chọn' : 'Custom' },
+                            ] as const
+                          ).map((preset) => (
+                            <button
+                              key={preset.key}
+                              type="button"
+                              onClick={() => applyEvidenceDatePreset(preset.key)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer whitespace-nowrap ${evidenceDatePreset === preset.key
+                                ? 'bg-sky-600 border-sky-600 text-white shadow-2xs'
+                                : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
+                                }`}
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="flex items-center gap-2 ml-auto">
+                          <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                            {language === 'vi'
+                              ? `${groupedEvidenceByDate.length} ngày · ${folderFilteredHistory.length} ảnh`
+                              : `${groupedEvidenceByDate.length} days · ${folderFilteredHistory.length} photos`}
+                          </span>
+
+                          {evidenceTimeRange.isFiltered && (
+                            <button
+                              type="button"
+                              onClick={() => applyEvidenceDatePreset('ALL')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-[11px] font-semibold text-slate-600 hover:text-rose-700 transition cursor-pointer whitespace-nowrap"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>{language === 'vi' ? 'Đặt lại' : 'Reset'}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Chỉ hiển thị khung tự chọn Từ ngày/giờ → Đến ngày/giờ khi ấn nút "Tự chọn" */}
+                      {evidenceDatePreset === 'CUSTOM' && (
+                        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-bold text-slate-500 uppercase whitespace-nowrap">
+                              {language === 'vi' ? 'Từ:' : 'From:'}
+                            </span>
+                            <input
+                              type="date"
+                              value={evidenceStartDate}
+                              onChange={(e) => setEvidenceStartDate(e.target.value)}
+                              aria-label={language === 'vi' ? 'Từ ngày' : 'From date'}
+                              className={`h-8 px-2 rounded-lg border text-xs font-mono font-semibold bg-white focus:outline-none focus:ring-2 cursor-pointer ${evidenceTimeRange.error
+                                ? 'border-rose-400 text-rose-700 focus:ring-rose-300'
+                                : 'border-slate-200 text-slate-700 focus:ring-sky-400'
+                                }`}
+                            />
+                            <input
+                              type="time"
+                              value={evidenceStartTime}
+                              onChange={(e) => setEvidenceStartTime(e.target.value || '00:00')}
+                              aria-label={language === 'vi' ? 'Từ giờ' : 'From time'}
+                              className={`h-8 px-2 rounded-lg border text-xs font-mono font-semibold bg-white focus:outline-none focus:ring-2 cursor-pointer ${evidenceTimeRange.error
+                                ? 'border-rose-400 text-rose-700 focus:ring-rose-300'
+                                : 'border-slate-200 text-slate-700 focus:ring-sky-400'
+                                }`}
+                            />
+                          </div>
+
+                          <span className="text-slate-400 text-xs font-bold select-none">→</span>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-bold text-slate-500 uppercase whitespace-nowrap">
+                              {language === 'vi' ? 'Đến:' : 'To:'}
+                            </span>
+                            <input
+                              type="date"
+                              value={evidenceEndDate}
+                              onChange={(e) => setEvidenceEndDate(e.target.value)}
+                              aria-label={language === 'vi' ? 'Đến ngày' : 'To date'}
+                              className={`h-8 px-2 rounded-lg border text-xs font-mono font-semibold bg-white focus:outline-none focus:ring-2 cursor-pointer ${evidenceTimeRange.error
+                                ? 'border-rose-400 text-rose-700 focus:ring-rose-300'
+                                : 'border-slate-200 text-slate-700 focus:ring-sky-400'
+                                }`}
+                            />
+                            <input
+                              type="time"
+                              value={evidenceEndTime}
+                              onChange={(e) => setEvidenceEndTime(e.target.value || '23:59')}
+                              aria-label={language === 'vi' ? 'Đến giờ' : 'To time'}
+                              className={`h-8 px-2 rounded-lg border text-xs font-mono font-semibold bg-white focus:outline-none focus:ring-2 cursor-pointer ${evidenceTimeRange.error
+                                ? 'border-rose-400 text-rose-700 focus:ring-rose-300'
+                                : 'border-slate-200 text-slate-700 focus:ring-sky-400'
+                                }`}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {evidenceTimeRange.error && (
+                        <div
+                          role="alert"
+                          className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{evidenceTimeRange.error}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Lưới ảnh bằng chứng chia rõ theo từng ngày */}
+                    {folderFilteredHistory.length === 0 ? (
+                      <div className="py-10 px-4 flex flex-col items-center justify-center text-center bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                        <Camera className="w-6 h-6 text-slate-400 mb-2" />
+                        <h4 className="text-sm font-semibold text-slate-700">
+                          {evidenceTimeRange.isFiltered
+                            ? (language === 'vi' ? 'Không có ảnh sự cố trong khoảng thời gian đã chọn' : 'No incident photos in selected time range')
+                            : t('tracking.emptyFolderTitle')}
+                        </h4>
+                        <p className="text-xs text-slate-400 max-w-sm mt-1">
+                          {evidenceTimeRange.isFiltered
+                            ? (language === 'vi' ? 'Hãy mở rộng khoảng ngày/giờ hoặc bấm Đặt lại để xem toàn bộ lịch sử.' : 'Try expanding the date/time range or click Reset to view all history.')
+                            : t('tracking.emptyFolderDesc')}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-5">
+                        {groupedEvidenceByDate.map((group) => (
+                          <div key={`ev-day-${group.dateKey}`} className="space-y-2.5">
+                            {/* Thanh phân tách nhóm ảnh theo từng ngày */}
+                            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200/70">
+                              <div className="flex items-center gap-2">
+                                <Calendar className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                                <span className="text-xs font-bold text-slate-800">{group.label}</span>
+                                <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600 tabular-nums">
+                                  {group.items.length} {language === 'vi' ? 'ảnh' : 'photos'}
+                                </span>
+                              </div>
+                              {group.timeSpan && (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-500 tabular-nums">
+                                  <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+                                  <span>{group.timeSpan}</span>
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                              {group.items.map((item, idx) => {
+                                const isUnknown = isUnknownEvidence(item);
+                                const isRed = !isUnknown && (item.alertLevel === 'RED' || item.severity === 'HIGH');
+                                const isOrange = !isUnknown && !isRed && (item.alertLevel === 'ORANGE' || (item.mar && item.mar >= 0.85));
+                                const isActivePreview = previewEvidence?.id === item.id;
+
+                                return (
+                                  <div
+                                    key={`evidence-${group.dateKey}-${item.id}-${idx}`}
+                                    onClick={() => {
+                                      setIsNewAlertFlash(false);
+                                      setPreviewEvidence(item);
+                                    }}
+                                    className={`bg-white rounded-xl border overflow-hidden transition cursor-pointer group flex flex-col ${isActivePreview
+                                      ? 'border-sky-500 ring-2 ring-sky-200'
+                                      : 'border-slate-200/80 hover:border-slate-300'
+                                      }`}
+                                  >
+                                    <div className="relative h-36 bg-slate-900 overflow-hidden">
+                                      <img
+                                        src={resolveImageUrl(item.image)}
+                                        alt={item.typeName}
+                                        loading="lazy"
+                                        decoding="async"
+                                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                                        onError={(e) => {
+                                          const target = e.currentTarget;
+                                          if (!target.src.startsWith('data:image')) {
+                                            target.src = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='1.5'><rect width='18' height='18' x='3' y='3' rx='2'/><circle cx='8.5' cy='8.5' r='1.5'/><path d='m21 15-5-5L5 21'/></svg>";
+                                          }
+                                        }}
+                                      />
+
+                                      {/* Nhãn mức độ nhỏ gọn */}
+                                      <span
+                                        className={`absolute top-2 left-2 text-[10px] font-semibold px-2 py-0.5 rounded-md ${isUnknown
+                                          ? 'bg-slate-600/90 text-white'
+                                          : isRed
+                                            ? 'bg-rose-600/90 text-white'
+                                            : isOrange
+                                              ? 'bg-orange-500/90 text-white'
+                                              : 'bg-amber-500/90 text-white'
+                                          }`}
+                                      >
+                                        {isUnknown
+                                          ? 'Unknown'
+                                          : isRed
+                                            ? (language === 'vi' ? 'Đỏ' : 'Red')
+                                            : isOrange
+                                              ? (language === 'vi' ? 'Cam' : 'Orange')
+                                              : (language === 'vi' ? 'Vàng' : 'Yellow')}
+                                      </span>
+
+                                      {/* Nút phóng to khi hover */}
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setIsNewAlertFlash(false);
+                                          setPreviewEvidence(item);
+                                          setLightboxImage(resolveImageUrl(item.image));
+                                        }}
+                                        className="absolute top-2 right-2 p-1.5 bg-slate-900/75 hover:bg-slate-900 rounded-md text-white opacity-0 group-hover:opacity-100 transition cursor-pointer"
+                                        title={t('tracking.zoom')}
+                                        aria-label={t('tracking.zoom')}
+                                      >
+                                        <ZoomIn className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+
+                                    <div className="p-2.5 flex flex-col gap-1.5">
+                                      <p className="font-semibold text-slate-800 text-xs truncate">
+                                        {formatEvidenceTypeName(item.typeName)}
+                                      </p>
+                                      <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 tabular-nums">
+                                        <span>{item.time}</span>
+                                        <span>{item.duration || '—'}</span>
+                                      </div>
+                                      <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
+                                        {isUnknown ? (
+                                          <span className="text-slate-500">
+                                            {language === 'vi' ? 'Không phát hiện khuôn mặt' : 'No face detected'}
+                                          </span>
+                                        ) : (
+                                          <>
+                                            <span>
+                                              EAR <strong className={item.ear && item.ear < 0.25 ? 'text-rose-600' : 'text-slate-700'}>{item.ear?.toFixed(2) || '0.28'}</strong>
+                                            </span>
+                                            <span>
+                                              MAR <strong className={item.mar && item.mar >= 0.85 ? 'text-orange-600' : 'text-slate-700'}>{item.mar?.toFixed(2) || '0.18'}</strong>
+                                            </span>
+                                          </>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
                 </div>
               )}
-            </section>
-
-          </div>
-          )}
             </>
           )}
         </div>
