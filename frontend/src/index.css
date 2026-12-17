@@ -1,10 +1,30 @@
 @import "tailwindcss";
 
-/* Chống tràn ngang trên màn hình điện thoại & hỗ trợ cuộn ngang mượt không hiện thanh cuộn thô */
+:root {
+  --dl-scale: 1;
+  --dl-sidebar-width: 16.25rem;
+  --dl-page-max-width: 112rem;
+}
+
+/* Fallback CSS mượt theo chiều rộng viewport trước khi viewportConfig.ts chạy (tuân thủ WCAG 1.4.4 với clamp) */
+@media (min-width: 1024px) {
+  html {
+    font-size: clamp(88%, 0.72rem + 0.28dvw, 112%);
+  }
+}
+
+@media print {
+  html {
+    font-size: 100% !important;
+  }
+}
+
+/* Chống tràn ngang trên màn hình điện thoại & đảm bảo toàn bộ ứng dụng phủ kín chiều cao dvh */
 html,
 body,
 #root {
   max-width: 100%;
+  min-block-size: 100dvh;
   overflow-x: clip;
   -webkit-tap-highlight-color: transparent;
 }
