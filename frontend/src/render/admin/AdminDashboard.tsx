@@ -706,7 +706,7 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
     const isDebtModal = activeModal === 'OVERDUE_DEBT';
 
     return (
-        <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 lg:px-8 py-6 space-y-6 font-sans">
+        <main className="flex-1 max-w-[var(--dl-page-max-width,112rem)] w-full mx-auto px-6 lg:px-8 py-6 space-y-6 font-sans">
             {!onNavigateSection && (
                 <div className="bg-white/95 rounded-xl border border-slate-200/90 px-5 py-3 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
                     <span className="text-xs font-semibold text-[#0B1324]">

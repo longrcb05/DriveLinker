@@ -25,11 +25,20 @@ export async function GET(request: NextRequest) {
       ? (folderParam as (typeof validFolders)[number])
       : 'ALL';
 
+    const fromParam = searchParams.get('from');
+    const toParam = searchParams.get('to');
+    const parsedFrom = fromParam ? new Date(fromParam) : undefined;
+    const parsedTo = toParam ? new Date(toParam) : undefined;
+    const fromDate = parsedFrom && !Number.isNaN(parsedFrom.getTime()) ? parsedFrom : undefined;
+    const toDate = parsedTo && !Number.isNaN(parsedTo.getTime()) ? parsedTo : undefined;
+
     const data = await EvidenceService.getAiFolderEvidence({
       organizationId: user.organizationId,
       vehicleId,
       licensePlate,
       folderFilter,
+      fromDate,
+      toDate,
     });
 
     const evidenceToken = await JwtService.signEvidenceToken(user.organizationId);

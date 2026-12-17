@@ -141,25 +141,108 @@ export class TenantService {
   }
 
   /**
-   * Lấy danh sách lịch sử thao tác & nhật ký an toàn của doanh nghiệp.
+   * Ghi nhận lịch sử truy cập hạng mục / thao tác trong ứng dụng của tài khoản doanh nghiệp.
+   * Có chống trùng lặp trong 15 giây nếu cùng 1 tài khoản mở lại đúng 1 hạng mục.
+   */
+  static async recordModuleAccess(
+    organizationId: number,
+    userId: number,
+    payload: {
+      moduleKey: string;
+      moduleLabel: string;
+      path: string;
+      action?: string;
+      detail?: string;
+      actorRole?: string;
+    }
+  ) {
+    const cleanKey = String(payload.moduleKey || 'APP_MODULE').trim().toUpperCase().slice(0, 60);
+    const cleanLabel = String(payload.moduleLabel || cleanKey).trim().slice(0, 120);
+    const cleanPath = String(payload.path || '/').trim().slice(0, 100);
+    const cleanAction = String(payload.action || 'ACCESS_MODULE').trim().slice(0, 100);
+    const cleanDetail = payload.detail ? String(payload.detail).trim().slice(0, 200) : undefined;
+    const effectiveUserId = userId > 0 ? userId : null;
+
+    // Chống spam khi reload/polling trong vòng 15 giây cho đúng cùng user + đường dẫn
+    const dedupeWindow = new Date(Date.now() - 15 * 1000);
+    const recentSame = await prisma.auditLog.findFirst({
+      where: {
+        organizationId,
+        userId: effectiveUserId,
+        action: cleanAction,
+        entityType: cleanKey,
+        entityId: cleanPath,
+        createdAt: { gte: dedupeWindow },
+      },
+      select: { id: true, createdAt: true },
+    });
+    if (recentSame) {
+      return { id: Number(recentSame.id), deduplicated: true, createdAt: recentSame.createdAt };
+    }
+
+    const created = await prisma.auditLog.create({
+      data: {
+        organizationId,
+        userId: effectiveUserId,
+        action: cleanAction,
+        entityType: cleanKey,
+        entityId: cleanPath,
+        metadata: JSON.stringify({
+          moduleKey: cleanKey,
+          moduleLabel: cleanLabel,
+          path: cleanPath,
+          ...(cleanDetail ? { detail: cleanDetail } : {}),
+          ...(payload.actorRole ? { actorRole: payload.actorRole } : {}),
+        }),
+      },
+    });
+
+    return { id: Number(created.id), deduplicated: false, createdAt: created.createdAt };
+  }
+
+  /**
+   * Lấy danh sách lịch sử truy cập hạng mục & nhật ký thao tác của doanh nghiệp (kèm họ tên + username thực tế).
    */
   static async getAuditLogs(organizationId: number) {
     const logs = await prisma.auditLog.findMany({
       where: { organizationId },
       orderBy: { createdAt: 'desc' },
-      take: 50,
+      take: 120,
     });
 
-    return logs.map((log) => ({
-      id: Number(log.id),
-      organizationId: log.organizationId,
-      userId: log.userId,
-      action: log.action,
-      entityType: log.entityType,
-      entityId: log.entityId,
-      metadata: log.metadata,
-      createdAt: log.createdAt,
-    }));
+    const userIds = Array.from(
+      new Set(logs.map((l) => l.userId).filter((id): id is number => typeof id === 'number' && id > 0))
+    );
+    const users =
+      userIds.length > 0
+        ? await prisma.user.findMany({
+            where: { id: { in: userIds } },
+            select: {
+              id: true,
+              username: true,
+              fullName: true,
+              role: { select: { name: true } },
+            },
+          })
+        : [];
+    const userMap = new Map(users.map((u) => [u.id, u]));
+
+    return logs.map((log) => {
+      const actor = log.userId ? userMap.get(log.userId) : undefined;
+      return {
+        id: Number(log.id),
+        organizationId: log.organizationId,
+        userId: log.userId,
+        userFullName: actor?.fullName || null,
+        username: actor?.username || null,
+        userRole: actor?.role?.name || null,
+        action: log.action,
+        entityType: log.entityType,
+        entityId: log.entityId,
+        metadata: log.metadata,
+        createdAt: log.createdAt,
+      };
+    });
   }
 
   /**

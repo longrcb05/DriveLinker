@@ -262,12 +262,12 @@ export default function Analytics() {
                   date: ts ? toVnDateStr(ts) : (startDate || endDate || todayStr),
                   time: ts
                     ? new Date(ts).toLocaleTimeString('vi-VN', {
-                        timeZone: 'Asia/Ho_Chi_Minh',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        second: '2-digit',
-                        hour12: false,
-                      })
+                      timeZone: 'Asia/Ho_Chi_Minh',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                      hour12: false,
+                    })
                     : '00:00:00',
                   vehicle: String(item.plateNumber || vehObj?.licensePlate || 'Xe hệ thống'),
                   driver: String(item.driver || 'Chưa xếp tài'),
@@ -439,14 +439,14 @@ export default function Analytics() {
         const exportDateStr = new Date().toLocaleDateString('vi-VN');
         const periodStr = dateRangeDisplay;
         const escapeExcelHtml = (raw: unknown): string => {
-            const text = String(raw ?? '');
-            const safeFormula = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
-            return safeFormula
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#39;');
+          const text = String(raw ?? '');
+          const safeFormula = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+          return safeFormula
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
         };
         const safeTenantName = escapeExcelHtml(tenantName);
         const safeTenantId = escapeExcelHtml(tenantId);
@@ -593,9 +593,9 @@ export default function Analytics() {
       </td>
     </tr>
     ` : filteredEvents.map((evt, idx) => {
-      // Đánh mã sự cố tuần tự theo quy chuẩn: VP-01, VP-02, VP-03...
-      const incidentCode = formatIncidentCode(idx);
-      return `
+          // Đánh mã sự cố tuần tự theo quy chuẩn: VP-01, VP-02, VP-03...
+          const incidentCode = formatIncidentCode(idx);
+          return `
     <tr>
       <td class="td-center">${idx + 1}</td>
       <td class="td-center" style="font-family: Consolas, monospace; font-weight: bold; color: #334155;">${incidentCode}</td>
@@ -608,14 +608,14 @@ export default function Analytics() {
       </td>
       <td class="td-center ${evt.status === 'RESOLVED' ? 'stt-res' : 'stt-unres'}">
         ${evt.status === 'RESOLVED'
-          ? (resolutionNotes[`${evt.date}:${evt.id}`]
-              ? `Đã xử lý (${escapeExcelHtml(resolutionNotes[`${evt.date}:${evt.id}`].actionLabel)})`
-              : 'Đã xử lý')
-          : 'Chưa xử lý'}
+              ? (resolutionNotes[`${evt.date}:${evt.id}`]
+                ? `Đã xử lý (${escapeExcelHtml(resolutionNotes[`${evt.date}:${evt.id}`].actionLabel)})`
+                : 'Đã xử lý')
+              : 'Chưa xử lý'}
       </td>
     </tr>
     `;
-    }).join('')}
+        }).join('')}
     <tr><td colspan="8" style="height: 14px;"></td></tr>
 
     <!-- III. ĐÁNH GIÁ TỔNG KẾT & KHUYẾN NGHỊ -->
@@ -753,8 +753,8 @@ export default function Analytics() {
         setBackendEvents((prev) =>
           prev
             ? prev.map((ev) =>
-                ev.id === pendingEvent.id ? { ...ev, status: 'RESOLVED' as const } : ev
-              )
+              ev.id === pendingEvent.id ? { ...ev, status: 'RESOLVED' as const } : ev
+            )
             : prev
         );
       }
@@ -904,79 +904,33 @@ export default function Analytics() {
   };
 
   return (
-    <div className="flex-1 overflow-auto bg-[#F8FAFC]">
+    <div className="flex-1 flex flex-col overflow-auto bg-[#F8FAFC]">
 
-      {/* KHU VỰC 1: HEADER & CÔNG CỤ BỘ LỌC */}
-      <div className="px-6 pt-5 pb-3">
-        <div className="flex items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">
-          <span>{t('analytics.breadcrumbMenu')}</span>
-          <ChevronRight className="w-3 h-3 mx-2" />
-          <span className="text-sky-600">{t('nav.analytics')}</span>
-        </div>
-
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
-          <div>
-            <h2 className="text-xl sm:text-2xl font-bold text-slate-800 leading-tight">{t('analytics.title')}</h2>
+      {/* KHU VỰC 1: HEADER & THANH CÔNG CỤ LỌC NGÀY (BỐ CỤC 2 TẦNG CÂN ĐỐI MỌI KÍCH THƯỚC MÀN HÌNH) */}
+      <div className="px-4 sm:px-6 pt-5 pb-4 space-y-3.5">
+        {/* Tầng 1: Breadcrumb + Tiêu đề bên trái | Cụm nút Xuất báo cáo thẳng hàng bên phải */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5">
+              <span>{t('analytics.breadcrumbMenu')}</span>
+              <ChevronRight className="w-3 h-3 mx-1.5 shrink-0" />
+              <span className="text-sky-600">{t('nav.analytics')}</span>
+            </div>
+            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight leading-tight">
+              {t('analytics.title')}
+            </h2>
             <p className="text-xs text-slate-500 mt-1">{t('analytics.subtitle')}</p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-            {/* Bộ chọn khoảng ngày (Start Date -> End Date) với kiểm tra hợp lệ AN_03 */}
-            <div className="flex flex-wrap items-center gap-2 bg-white px-3 py-1.5 rounded-lg border shadow-sm border-slate-200">
-              <div className="flex items-center gap-1.5">
-                <label className="text-[11px] font-bold text-slate-500 uppercase">
-                  {language === 'vi' ? 'Từ ngày' : 'Start Date'}
-                </label>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  aria-label={language === 'vi' ? 'Ngày bắt đầu' : 'Start Date'}
-                  className={`px-2 py-1 rounded border text-xs font-bold focus:outline-none focus:ring-2 cursor-pointer ${
-                    dateRangeError
-                      ? 'border-rose-400 text-rose-700 bg-rose-50 focus:ring-rose-400'
-                      : 'border-slate-200 text-slate-700 bg-slate-50 focus:ring-[#0EA5E9]'
-                  }`}
-                />
-              </div>
-              <span className="text-slate-400 text-xs font-bold">→</span>
-              <div className="flex items-center gap-1.5">
-                <label className="text-[11px] font-bold text-slate-500 uppercase">
-                  {language === 'vi' ? 'Đến ngày' : 'End Date'}
-                </label>
-                <input
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  aria-label={language === 'vi' ? 'Ngày kết thúc' : 'End Date'}
-                  className={`px-2 py-1 rounded border text-xs font-bold focus:outline-none focus:ring-2 cursor-pointer ${
-                    dateRangeError
-                      ? 'border-rose-400 text-rose-700 bg-rose-50 focus:ring-rose-400'
-                      : 'border-slate-200 text-slate-700 bg-slate-50 focus:ring-[#0EA5E9]'
-                  }`}
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!dateRangeError) {
-                    window.dispatchEvent(new Event('dl_vehicles_updated'));
-                  }
-                }}
-                className="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold cursor-pointer transition"
-              >
-                {language === 'vi' ? 'Áp dụng' : 'Apply'}
-              </button>
-            </div>
-
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {/* Nút xem trước báo cáo & xuất CSV */}
             <button
               type="button"
               onClick={() => setIsReportModalOpen(true)}
               disabled={Boolean(dateRangeError)}
-              className="bg-white text-slate-700 border border-slate-200 px-3.5 py-2 rounded-lg text-sm font-medium flex items-center gap-2 hover:bg-slate-50 transition-all shadow-xs cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              className="h-9 bg-white text-slate-700 border border-slate-200 px-3.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 hover:bg-slate-50 hover:border-slate-300 transition-all shadow-2xs cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              <Download className="w-4 h-4 text-sky-600" />
+              <Download className="w-4 h-4 text-sky-600 shrink-0" />
               <span>{language === 'vi' ? 'Xem trước / CSV' : 'Preview / CSV'}</span>
             </button>
 
@@ -985,11 +939,74 @@ export default function Analytics() {
               type="button"
               onClick={handleExportExcel}
               disabled={isExporting || Boolean(dateRangeError)}
-              className="bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 hover:bg-emerald-700 transition-all shadow-sm cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed active:scale-95"
+              className="h-9 bg-emerald-600 text-white px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 hover:bg-emerald-700 transition-all shadow-xs cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed active:scale-95"
             >
-              {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
-              <span>{isExporting ? (language === 'vi' ? 'Đang xuất Excel...' : 'Exporting...') : (t('analytics.exportExcel') || (language === 'vi' ? 'Xuất Báo Cáo Excel' : 'Export Excel Report'))}</span>
+              {isExporting ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : <FileSpreadsheet className="w-4 h-4 shrink-0" />}
+              <span>
+                {isExporting
+                  ? (language === 'vi' ? 'Đang xuất Excel...' : 'Exporting...')
+                  : (t('analytics.exportExcel') || (language === 'vi' ? 'Xuất Báo Cáo Excel' : 'Export Excel Report'))}
+              </span>
             </button>
+          </div>
+        </div>
+
+        {/* Tầng 2: Thanh lọc khoảng ngày đồng bộ, thẳng hàng tuyệt đối */}
+        <div className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200/90 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-1.5">
+              <label className="text-[11px] font-bold text-slate-500 uppercase whitespace-nowrap">
+                {language === 'vi' ? 'Từ ngày' : 'Start Date'}
+              </label>
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                aria-label={language === 'vi' ? 'Ngày bắt đầu' : 'Start Date'}
+                className={`h-8 px-2.5 rounded-lg border text-xs font-bold focus:outline-none focus:ring-2 cursor-pointer ${dateRangeError
+                  ? 'border-rose-400 text-rose-700 bg-rose-50 focus:ring-rose-400'
+                  : 'border-slate-200 text-slate-700 bg-slate-50 focus:ring-[#0EA5E9]'
+                  }`}
+              />
+            </div>
+
+            <span className="text-slate-400 text-xs font-bold select-none">→</span>
+
+            <div className="flex items-center gap-1.5">
+              <label className="text-[11px] font-bold text-slate-500 uppercase whitespace-nowrap">
+                {language === 'vi' ? 'Đến ngày' : 'End Date'}
+              </label>
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                aria-label={language === 'vi' ? 'Ngày kết thúc' : 'End Date'}
+                className={`h-8 px-2.5 rounded-lg border text-xs font-bold focus:outline-none focus:ring-2 cursor-pointer ${dateRangeError
+                  ? 'border-rose-400 text-rose-700 bg-rose-50 focus:ring-rose-400'
+                  : 'border-slate-200 text-slate-700 bg-slate-50 focus:ring-[#0EA5E9]'
+                  }`}
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (!dateRangeError) {
+                  window.dispatchEvent(new Event('dl_vehicles_updated'));
+                }
+              }}
+              className="h-8 px-3.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold cursor-pointer transition whitespace-nowrap shadow-2xs"
+            >
+              {language === 'vi' ? 'Áp dụng' : 'Apply'}
+            </button>
+          </div>
+
+          <div className="text-[11px] font-semibold text-slate-500 bg-slate-50 border border-slate-200/80 px-2.5 py-1 rounded-lg whitespace-nowrap">
+            {language === 'vi' ? (
+              <>Đang hiển thị <span className="font-bold text-slate-800">{filteredEvents.length}</span> sự kiện</>
+            ) : (
+              <>Showing <span className="font-bold text-slate-800">{filteredEvents.length}</span> events</>
+            )}
           </div>
         </div>
 
@@ -997,7 +1014,7 @@ export default function Analytics() {
         {dateRangeError && (
           <div
             role="alert"
-            className="mt-3 flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold shadow-sm"
+            className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold shadow-sm"
           >
             <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
             <span>{dateRangeError}</span>
@@ -1043,7 +1060,7 @@ export default function Analytics() {
       {/* KHU VỰC 3: BIỂU ĐỒ TRỰC QUAN (CHARTS) */}
       <div className="px-6 flex gap-4 mb-6">
         {/* KHU VỰC 3A: SƠ ĐỒ PHÂN PHỐI & BURNDOWN CHART THEO THỜI GIAN */}
-        <div className="flex-[2] bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 flex flex-col justify-between min-h-[350px]">
+        <div className="flex-[2] bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 flex flex-col justify-between min-h-[22rem]">
           {/* Header biểu đồ & Nút chuyển chế độ (Burndown vs Bar Chart) */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
             <div className="flex items-center gap-2.5">
@@ -1071,11 +1088,10 @@ export default function Analytics() {
               <button
                 type="button"
                 onClick={() => setChartMode('burn')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
-                  chartMode === 'burn'
-                    ? 'bg-white text-sky-700 shadow-xs border border-slate-200/60'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${chartMode === 'burn'
+                  ? 'bg-white text-sky-700 shadow-xs border border-slate-200/60'
+                  : 'text-slate-600 hover:text-slate-900'
+                  }`}
               >
                 <TrendingDown className="w-3.5 h-3.5 text-sky-500" />
                 <span>{t('analytics.burndownMode')}</span>
@@ -1083,11 +1099,10 @@ export default function Analytics() {
               <button
                 type="button"
                 onClick={() => setChartMode('bar')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
-                  chartMode === 'bar'
-                    ? 'bg-white text-sky-700 shadow-xs border border-slate-200/60'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${chartMode === 'bar'
+                  ? 'bg-white text-sky-700 shadow-xs border border-slate-200/60'
+                  : 'text-slate-600 hover:text-slate-900'
+                  }`}
               >
                 <BarChart3 className="w-3.5 h-3.5 text-indigo-500" />
                 <span>{t('analytics.barMode')}</span>
@@ -1292,9 +1307,8 @@ export default function Analytics() {
                   x={pt.x}
                   y="196"
                   textAnchor="middle"
-                  className={`text-[11px] font-mono font-bold transition-colors ${
-                    hoveredSlot === idx ? 'fill-sky-600 font-extrabold' : 'fill-slate-500'
-                  }`}
+                  className={`text-[11px] font-mono font-bold transition-colors ${hoveredSlot === idx ? 'fill-sky-600 font-extrabold' : 'fill-slate-500'
+                    }`}
                 >
                   {pt.label}
                 </text>
@@ -1433,7 +1447,7 @@ export default function Analytics() {
               </select>
             </div>
           </div>
-          <div className="flex-1 overflow-auto max-h-[400px]">
+          <div className="flex-1 overflow-auto max-h-[min(38rem,56dvh)]">
             <table className="w-full text-left border-collapse text-sm">
               <thead className="bg-slate-50/80 text-[10px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-100 sticky top-0 backdrop-blur-sm">
                 <tr>
@@ -1601,11 +1615,10 @@ export default function Analytics() {
                   </span>
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-slate-800">{getEventTypeName(pendingEvent.type)}</span>
-                    <span className={`text-[10px] px-2 py-0.5 rounded font-bold border ${
-                      pendingEvent.severity === 'HIGH' ? 'bg-rose-50 text-rose-600 border-rose-200' :
+                    <span className={`text-[10px] px-2 py-0.5 rounded font-bold border ${pendingEvent.severity === 'HIGH' ? 'bg-rose-50 text-rose-600 border-rose-200' :
                       pendingEvent.severity === 'MEDIUM' ? 'bg-amber-50 text-amber-600 border-amber-200' :
-                      'bg-sky-50 text-sky-600 border-sky-200'
-                    }`}>
+                        'bg-sky-50 text-sky-600 border-sky-200'
+                      }`}>
                       {pendingEvent.severity === 'HIGH'
                         ? (language === 'vi' ? 'Mức độ Cao' : 'High Severity')
                         : pendingEvent.severity === 'MEDIUM'
@@ -1647,15 +1660,13 @@ export default function Analytics() {
                             }
                           }
                         }}
-                        className={`flex items-center gap-3 p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                          isSelected
-                            ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600 shadow-xs'
-                            : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 hover:border-slate-300'
-                        }`}
+                        className={`flex items-center gap-3 p-3 rounded-xl border text-left transition-all cursor-pointer ${isSelected
+                          ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600 shadow-xs'
+                          : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 hover:border-slate-300'
+                          }`}
                       >
-                        <div className={`p-2 rounded-lg shrink-0 ${
-                          isSelected ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'
-                        }`}>
+                        <div className={`p-2 rounded-lg shrink-0 ${isSelected ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'
+                          }`}>
                           <IconComp className="w-4 h-4" />
                         </div>
                         <div className="flex-1 min-w-0">
@@ -1912,13 +1923,12 @@ export default function Analytics() {
                                 {getEventTypeName(evt.type)}
                               </td>
                               <td className="py-2 px-3 border-r border-slate-200 text-center">
-                                <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
-                                  evt.warningTier === 'RED' || evt.severity === 'HIGH'
-                                    ? 'bg-rose-100 text-rose-700'
-                                    : evt.warningTier === 'ORANGE'
-                                      ? 'bg-orange-100 text-orange-700'
-                                      : 'bg-amber-100 text-amber-700'
-                                }`}>
+                                <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${evt.warningTier === 'RED' || evt.severity === 'HIGH'
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : evt.warningTier === 'ORANGE'
+                                    ? 'bg-orange-100 text-orange-700'
+                                    : 'bg-amber-100 text-amber-700'
+                                  }`}>
                                   {evt.warningTier === 'RED' || evt.severity === 'HIGH'
                                     ? (language === 'vi' ? 'Cảnh báo đỏ' : 'Red Alert')
                                     : evt.warningTier === 'ORANGE'
@@ -1927,11 +1937,10 @@ export default function Analytics() {
                                 </span>
                               </td>
                               <td className="py-2 px-3 text-center">
-                                <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
-                                  evt.status === 'RESOLVED'
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-amber-100 text-amber-800'
-                                }`}>
+                                <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${evt.status === 'RESOLVED'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-amber-100 text-amber-800'
+                                  }`}>
                                   {evt.status === 'RESOLVED'
                                     ? (language === 'vi' ? 'Đã xử lý' : 'Resolved')
                                     : (language === 'vi' ? 'Chưa xử lý' : 'Unresolved')}

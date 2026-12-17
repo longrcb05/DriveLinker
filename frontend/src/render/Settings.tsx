@@ -24,7 +24,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useLanguage } from '../context/languageStore';
 import { isManagerRole, isStrictAdminRole, isTenantManagerRole, isActiveImpersonationSession } from '../utils/roleUtils';
-import tenantService from '../api/tenantService';
+import tenantService, { APP_MODULES, readLocalModuleAccessLogs } from '../api/tenantService';
 import axiosClient, { hasRealTenantToken, isKnownDemoTenant } from '../api/axiosClient';
 import { recordAdminAction } from './admin/adminAudit';
 import { asApiError, getErrorMessage } from '../utils/errorUtils';
@@ -59,7 +59,8 @@ import {
   Search,
   Edit3,
   Phone,
-  Mail
+  Mail,
+  RefreshCw
 } from 'lucide-react';
 
 type SettingsTab = 'GENERAL' | 'ACCOUNTS' | 'DEVICES' | 'LOGS';
@@ -102,8 +103,14 @@ interface AuditLogItem {
   id: string;
   tenantId: string;
   user: string;
+  userSub?: string;
+  userRole?: string;
   action: string;
   target: string;
+  moduleKey?: string;
+  moduleLabel?: string;
+  path?: string;
+  category?: 'ACCESS' | 'SYSTEM';
   result: string;
   timestamp: number;
   timeStr: string;
@@ -357,9 +364,11 @@ export default function Settings() {
   const [editAccountError, setEditAccountError] = useState('');
   const [isSavingEditAccount, setIsSavingEditAccount] = useState(false);
 
-  // --- State: Nhật ký thao tác ---
+  // --- State: Lịch sử truy cập hạng mục ---
   const [activityLogs, setActivityLogs] = useState<AuditLogItem[]>([]);
   const [logSearch, setLogSearch] = useState('');
+  const [logModuleFilter, setLogModuleFilter] = useState<string>('ALL');
+  const [isRefreshingLogs, setIsRefreshingLogs] = useState(false);
 
   const showToast = useCallback((type: 'success' | 'error', text: string) => {
     setToast({ type, text });
@@ -453,23 +462,112 @@ export default function Settings() {
         );
 
         const rawLogs: Array<Record<string, unknown>> = Array.isArray(logsRes?.data) ? logsRes.data : [];
-        setActivityLogs(
-          rawLogs.map((l) => {
+        const userLookup = new Map<string, { fullName: string; username: string; role: string }>();
+        for (const u of rawUsers) {
+          userLookup.set(String(u.id ?? ''), {
+            fullName: String(u.fullName || u.username || ''),
+            username: String(u.username || ''),
+            role: String(u.role || ''),
+          });
+        }
+
+        const moduleMetaByKey = new Map(APP_MODULES.map((m) => [m.moduleKey, m]));
+        const userByUsername = new Map<string, { fullName: string; username: string; role: string }>();
+        for (const u of rawUsers) {
+          const uname = String(u.username || '').trim().toLowerCase();
+          if (uname) {
+            userByUsername.set(uname, {
+              fullName: String(u.fullName || u.username || ''),
+              username: String(u.username || ''),
+              role: String(u.role || ''),
+            });
+          }
+        }
+
+        const beAccessLogs: AuditLogItem[] = rawLogs
+          .filter((l) => String(l.action || '').trim() === 'ACCESS_MODULE')
+          .map((l) => {
             const ts = l.createdAt ? new Date(String(l.createdAt)).getTime() : Date.now();
+            const uidStr = l.userId !== undefined && l.userId !== null ? String(l.userId) : '';
+            const matchedUser = uidStr ? userLookup.get(uidStr) : undefined;
+            const actorFullName = String(l.userFullName || matchedUser?.fullName || '').trim();
+            const actorUsername = String(l.username || matchedUser?.username || '').trim();
+            const actorRole = String(l.userRole || matchedUser?.role || '').trim();
+
+            let parsedMeta: Record<string, unknown> = {};
+            if (typeof l.metadata === 'string' && l.metadata.trim().startsWith('{')) {
+              try {
+                const obj = JSON.parse(l.metadata);
+                if (obj && typeof obj === 'object') parsedMeta = obj as Record<string, unknown>;
+              } catch {
+                // ignore
+              }
+            } else if (l.metadata && typeof l.metadata === 'object') {
+              parsedMeta = l.metadata as Record<string, unknown>;
+            }
+
+            const rawEntityType = String(l.entityType || '').trim().toUpperCase();
+            const rawEntityId = String(l.entityId || '').trim();
+            const modMeta = moduleMetaByKey.get(rawEntityType);
+            const moduleLabel =
+              (typeof parsedMeta.moduleLabel === 'string' && parsedMeta.moduleLabel) ||
+              modMeta?.moduleLabelVi ||
+              rawEntityType;
+            const displayPath =
+              (typeof parsedMeta.path === 'string' && parsedMeta.path) ||
+              rawEntityId ||
+              modMeta?.path ||
+              '';
+
             return {
               id: String(l.id ?? ''),
               tenantId,
-              user: l.userId ? `User #${String(l.userId)}` : 'Hệ thống',
-              action: String(l.action || ''),
-              target: l.entityId
-                ? `${String(l.entityType || '')} #${String(l.entityId)}`.trim()
-                : String(l.metadata || ''),
+              user: actorFullName || actorUsername || (uidStr ? `Nhân sự #${uidStr}` : 'Hệ thống'),
+              userSub: actorUsername && actorFullName && actorUsername !== actorFullName ? `@${actorUsername}` : undefined,
+              userRole: actorRole || (typeof parsedMeta.actorRole === 'string' ? parsedMeta.actorRole : undefined),
+              action: 'Truy cập hạng mục',
+              target: moduleLabel,
+              moduleKey: rawEntityType,
+              moduleLabel,
+              path: displayPath,
+              category: 'ACCESS' as const,
               result: 'Thành công',
               timestamp: ts,
               timeStr: new Date(ts).toLocaleString('vi-VN'),
             };
-          })
-        );
+          });
+
+        // Hợp nhất bản ghi truy cập hạng mục cục bộ (chống trùng trong 15s theo path) để hiển thị tức thì ngay cả trước khi BE nhận xong
+        const localAccess = readLocalModuleAccessLogs(tenantId);
+        const mergedAccess: AuditLogItem[] = [...beAccessLogs];
+        for (const loc of localAccess) {
+          const alreadyInBe = beAccessLogs.some(
+            (b) => b.path === loc.path && Math.abs(b.timestamp - loc.timestamp) < 15000
+          );
+          if (alreadyInBe) continue;
+          const matchedU = userByUsername.get(loc.user.trim().toLowerCase());
+          mergedAccess.push({
+            id: loc.id,
+            tenantId,
+            user: matchedU?.fullName || loc.user,
+            userSub:
+              matchedU?.username && matchedU.fullName && matchedU.username !== matchedU.fullName
+                ? `@${matchedU.username}`
+                : undefined,
+            userRole: matchedU?.role || loc.userRole || undefined,
+            action: 'Truy cập hạng mục',
+            target: loc.moduleLabel,
+            moduleKey: loc.moduleKey,
+            moduleLabel: loc.moduleLabel,
+            path: loc.path,
+            category: 'ACCESS',
+            result: 'Thành công',
+            timestamp: loc.timestamp,
+            timeStr: loc.timeStr,
+          });
+        }
+        mergedAccess.sort((a, b) => b.timestamp - a.timestamp);
+        setActivityLogs(mergedAccess);
         return;
       } catch (err) {
         console.warn('Settings BE sync fallback:', err);
@@ -483,12 +581,22 @@ export default function Settings() {
       return;
     }
 
-    const allLogs = safeParse<AuditLogItem[]>('sys_logs', []);
-    setActivityLogs(
-      allLogs
-        .filter((l) => l.tenantId === tenantId)
-        .sort((a, b) => b.timestamp - a.timestamp)
-    );
+    const localDemoAccess: AuditLogItem[] = readLocalModuleAccessLogs(tenantId).map((loc) => ({
+      id: loc.id,
+      tenantId,
+      user: loc.user,
+      userRole: loc.userRole || undefined,
+      action: 'Truy cập hạng mục',
+      target: loc.moduleLabel,
+      moduleKey: loc.moduleKey,
+      moduleLabel: loc.moduleLabel,
+      path: loc.path,
+      category: 'ACCESS',
+      result: 'Thành công',
+      timestamp: loc.timestamp,
+      timeStr: loc.timeStr,
+    }));
+    setActivityLogs(localDemoAccess.sort((a, b) => b.timestamp - a.timestamp));
 
     const allAccounts = safeParse<AccountItem[]>('sys_accounts', []);
     setAccountList(allAccounts.filter((a) => a.tenantId === tenantId));
@@ -559,16 +667,29 @@ export default function Settings() {
     );
   }, [accountList, accountSearch]);
 
+  useEffect(() => {
+    if (activeTab !== 'LOGS') return;
+    const timer = window.setTimeout(() => {
+      void loadData();
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [activeTab, loadData]);
+
   const filteredLogs = useMemo(() => {
     const q = logSearch.trim().toLowerCase();
-    if (!q) return activityLogs;
-    return activityLogs.filter(
-      (log) =>
+    return activityLogs.filter((log) => {
+      if (logModuleFilter !== 'ALL' && log.moduleKey !== logModuleFilter) return false;
+      if (!q) return true;
+      return (
         (log.user ?? '').toLowerCase().includes(q) ||
+        (log.userSub ?? '').toLowerCase().includes(q) ||
         (log.action ?? '').toLowerCase().includes(q) ||
-        (log.target ?? '').toLowerCase().includes(q)
-    );
-  }, [activityLogs, logSearch]);
+        (log.target ?? '').toLowerCase().includes(q) ||
+        (log.moduleLabel ?? '').toLowerCase().includes(q) ||
+        (log.path ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [activityLogs, logSearch, logModuleFilter]);
 
   // --- Ghi nhật ký hoạt động ---
   const logActivity = useCallback(
@@ -588,7 +709,6 @@ export default function Settings() {
 
       const allLogs = safeParse<AuditLogItem[]>('sys_logs', []);
       localStorage.setItem('sys_logs', JSON.stringify([newLog, ...allLogs]));
-      setActivityLogs((prev) => [newLog, ...prev]);
 
       if (isAdminImpersonating) {
         const tenantName = localStorage.getItem('tenantName') || 'Doanh nghiệp';
@@ -1201,7 +1321,7 @@ export default function Settings() {
             }`}
           >
             <History className="w-4 h-4" />
-            <span>{language === 'vi' ? 'Nhật ký thao tác' : 'Audit Logs'}</span>
+            <span>{language === 'vi' ? 'Lịch sử truy cập hạng mục' : 'Module Access History'}</span>
             {activityLogs.length > 0 && (
               <span
                 className={`px-2 py-0.5 text-xs rounded-full font-mono ${
@@ -1832,33 +1952,74 @@ export default function Settings() {
           </div>
         )}
 
-        {/* ================= TAB 4: NHẬT KÝ THAO TÁC ================= */}
+        {/* ================= TAB 4: LỊCH SỬ TRUY CẬP HẠNG MỤC ================= */}
         {activeTab === 'LOGS' && (
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-slate-50/50">
-              <h3 className="font-bold text-slate-800 flex items-center gap-2">
-                <History className="w-5 h-5 text-indigo-500" /> {t('settings.auditSectionTitle')}
-              </h3>
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={logSearch}
-                  onChange={(e) => setLogSearch(e.target.value)}
-                  placeholder={language === 'vi' ? 'Lọc theo người dùng, hành động...' : 'Filter logs...'}
-                  className="pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 outline-none focus:border-sky-500 w-60"
-                />
+            <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-slate-50/50">
+              <div>
+                <h3 className="font-bold text-slate-800 flex items-center gap-2">
+                  <History className="w-5 h-5 text-indigo-500" />
+                  {language === 'vi' ? 'Lịch sử truy cập hạng mục' : 'Module Access History'}
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {language === 'vi'
+                    ? 'Tự động ghi nhận thời điểm nhân sự truy cập từng phân hệ (Tổng quan, Đội xe, Theo dõi & AI, Phân tích, Hợp đồng, Cài đặt...)'
+                    : 'Automatically tracks when staff visit each module across the application.'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={logModuleFilter}
+                  onChange={(e) => setLogModuleFilter(e.target.value)}
+                  aria-label={language === 'vi' ? 'Lọc theo hạng mục' : 'Filter by module'}
+                  className="h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:border-sky-500 cursor-pointer"
+                >
+                  <option value="ALL">{language === 'vi' ? 'Tất cả hạng mục' : 'All modules'}</option>
+                  {APP_MODULES.map((m) => (
+                    <option key={m.moduleKey} value={m.moduleKey}>
+                      {language === 'vi' ? m.moduleLabelVi : m.moduleLabelEn}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={logSearch}
+                    onChange={(e) => setLogSearch(e.target.value)}
+                    placeholder={language === 'vi' ? 'Tìm nhân sự, hạng mục...' : 'Search user, module...'}
+                    className="h-9 pl-9 pr-3 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 outline-none focus:border-sky-500 w-52"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setIsRefreshingLogs(true);
+                    try {
+                      await loadData();
+                    } finally {
+                      setIsRefreshingLogs(false);
+                    }
+                  }}
+                  className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer transition-colors"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-sky-600 ${isRefreshingLogs ? 'animate-spin' : ''}`} />
+                  <span>{language === 'vi' ? 'Làm mới' : 'Refresh'}</span>
+                </button>
               </div>
             </div>
 
-            <div className="overflow-x-auto max-h-[480px]">
+            <div className="overflow-x-auto max-h-[min(36rem,58dvh)]">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50/70 border-b border-slate-100 text-[11px] font-bold text-slate-500 uppercase tracking-wider sticky top-0">
+                <thead className="bg-slate-50/70 border-b border-slate-100 text-[11px] font-bold text-slate-500 uppercase tracking-wider sticky top-0 backdrop-blur-xs">
                   <tr>
                     <th className="p-3.5 pl-5">{t('settings.colTimestamp')}</th>
                     <th className="p-3.5">{t('settings.colActor')}</th>
+                    <th className="p-3.5">{language === 'vi' ? 'Hạng mục truy cập' : 'Module'}</th>
                     <th className="p-3.5">{t('settings.colActionName')}</th>
-                    <th className="p-3.5">{language === 'vi' ? 'Đối tượng' : 'Target'}</th>
                     <th className="p-3.5 text-center">{language === 'vi' ? 'Kết quả' : 'Result'}</th>
                   </tr>
                 </thead>
@@ -1869,30 +2030,65 @@ export default function Settings() {
                         <History className="w-8 h-8 mx-auto mb-2 text-slate-300" />
                         <p className="text-sm font-medium text-slate-500">
                           {language === 'vi'
-                            ? 'Chưa có nhật ký thao tác nào được ghi nhận'
-                            : 'No audit logs recorded yet'}
+                            ? 'Chưa có lịch sử truy cập hạng mục nào khớp bộ lọc'
+                            : 'No module access logs match your filter'}
                         </p>
                       </td>
                     </tr>
                   ) : (
-                    filteredLogs.map((log, idx) => (
-                      <tr key={`log-${log.id}-${idx}`} className="hover:bg-slate-50/70">
-                        <td className="p-3.5 pl-5 whitespace-nowrap text-slate-500 font-mono">
-                          <span className="inline-flex items-center gap-1.5">
-                            <Clock className="w-3.5 h-3.5 text-slate-400" />
-                            {log.timeStr}
-                          </span>
-                        </td>
-                        <td className="p-3.5 font-semibold text-slate-700">{log.user}</td>
-                        <td className="p-3.5 text-sky-600 font-semibold">{log.action}</td>
-                        <td className="p-3.5 text-slate-600">{log.target}</td>
-                        <td className="p-3.5 text-center">
-                          <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded font-bold">
-                            {log.result}
-                          </span>
-                        </td>
-                      </tr>
-                    ))
+                    filteredLogs.map((log, idx) => {
+                      const badgeTone =
+                        log.moduleKey === 'OVERVIEW'
+                          ? 'bg-sky-50 text-sky-700 border-sky-200'
+                          : log.moduleKey === 'FLEET'
+                            ? 'bg-cyan-50 text-cyan-700 border-cyan-200'
+                            : log.moduleKey === 'TRACKING' || log.moduleKey === 'CAMERA'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : log.moduleKey === 'ANALYTICS'
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : log.moduleKey === 'CONTRACTS' || log.moduleKey === 'CREATE_CONTRACT'
+                                  ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                  : log.moduleKey === 'APPROVALS'
+                                    ? 'bg-violet-50 text-violet-700 border-violet-200'
+                                    : log.moduleKey === 'SETTINGS'
+                                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                      : 'bg-slate-100 text-slate-700 border-slate-200';
+
+                      return (
+                        <tr key={`log-${log.id}-${idx}`} className="hover:bg-slate-50/70">
+                          <td className="p-3.5 pl-5 whitespace-nowrap text-slate-500 font-mono">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Clock className="w-3.5 h-3.5 text-slate-400" />
+                              {log.timeStr}
+                            </span>
+                          </td>
+                          <td className="p-3.5">
+                            <div className="font-semibold text-slate-800">{log.user}</div>
+                            {(log.userSub || log.userRole) && (
+                              <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+                                {[log.userSub, log.userRole].filter(Boolean).join(' • ')}
+                              </div>
+                            )}
+                          </td>
+                          <td className="p-3.5">
+                            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-md border text-[11px] font-bold ${badgeTone}`}>
+                              {log.moduleLabel || log.target}
+                            </span>
+                          </td>
+                          <td className="p-3.5 text-slate-700 font-medium">
+                            <span>{log.action}</span>
+                            {log.category !== 'ACCESS' && log.target && log.target !== log.moduleLabel && (
+                              <span className="text-slate-400 ml-1.5">· {log.target}</span>
+                            )}
+                          </td>
+                          <td className="p-3.5 text-center">
+                            <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded font-bold">
+                              {log.result}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>

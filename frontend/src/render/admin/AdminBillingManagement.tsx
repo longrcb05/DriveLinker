@@ -1576,7 +1576,7 @@ export const AdminBillingManagement: React.FC = () => {
   };
 
   return (
-    <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 lg:px-8 py-6 space-y-5 text-slate-800">
+    <main className="flex-1 max-w-[var(--dl-page-max-width,112rem)] w-full mx-auto px-6 lg:px-8 py-6 space-y-5 text-slate-800">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h2 className="text-lg font-bold text-slate-900">

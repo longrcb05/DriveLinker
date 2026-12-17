@@ -72,11 +72,19 @@ export const trackingService = {
    * 
    * @param params - Các tham số lọc gồm vehicleId, plate (biển số xe), và folder ('YELLOW' | 'ORANGE' | 'RED' | 'ALL')
    */
-  getAiEvidence: async (params?: { vehicleId?: number; plate?: string; folder?: string }) => {
+  getAiEvidence: async (params?: {
+    vehicleId?: number;
+    plate?: string;
+    folder?: string;
+    from?: string;
+    to?: string;
+  }) => {
     const query = new URLSearchParams();
     if (params?.vehicleId) query.append('vehicleId', String(params.vehicleId));
     if (params?.plate) query.append('plate', params.plate);
     if (params?.folder) query.append('folder', params.folder);
+    if (params?.from) query.append('from', params.from);
+    if (params?.to) query.append('to', params.to);
     
     const url = `/tracking/ai-evidence${query.toString() ? `?${query.toString()}` : ''}`;
     const res = await axiosClient.get(url);
