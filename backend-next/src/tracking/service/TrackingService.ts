@@ -195,6 +195,7 @@ export class TrackingService {
       latitude: number;
       longitude: number;
       accuracy?: number;
+      sourcePlatform?: 'MOBILE' | 'DESKTOP';
       speed?: number;
       movementStatus?: 'MOVING' | 'STOPPED' | 'PARKED';
       recordedAt?: string;
@@ -235,13 +236,27 @@ export class TrackingService {
     const recordedAt = payload.recordedAt ? new Date(payload.recordedAt) : new Date();
     const validRecordedAt = Number.isNaN(recordedAt.getTime()) ? new Date() : recordedAt;
 
-    // Lọc sai số GPS vượt ngưỡng cho phép (> 100m — loại bỏ định vị IP/trạm BTS sai số xa)
+    // Lọc sai số GPS thích ứng 2 hệ (Điện thoại & Laptop/PC):
+    // - Chặn tuyệt đối định vị IP/trạm BTS sai số xa (> 1.500m).
+    // - Điện thoại: chấp nhận tầng khởi tạo <= 500m khi chưa có tọa độ tươi (< 5 phút); sau khi đã có GPS tươi thì chỉ nhận <= 100m.
+    // - Laptop/PC (Windows Location / Wi-Fi): chấp nhận <= 1.500m (vẫn chặn IP lệch tỉnh/thành phố).
     const rawAccuracy =
       typeof payload.accuracy === 'number' && Number.isFinite(payload.accuracy) && payload.accuracy >= 0
         ? payload.accuracy
         : undefined;
-    const MAX_ACCEPTABLE_GPS_ACCURACY_M = 100;
-    if (rawAccuracy !== undefined && rawAccuracy > MAX_ACCEPTABLE_GPS_ACCURACY_M) {
+    const isMobilePlatform = payload.sourcePlatform === 'MOBILE';
+    const hasFreshValidFix =
+      isValidGpsCoord(vehicle.lastLatitude, vehicle.lastLongitude) &&
+      Boolean(vehicle.lastSeenAt) &&
+      validRecordedAt.getTime() - (vehicle.lastSeenAt as Date).getTime() <= 5 * 60 * 1000;
+
+    const maxAcceptableAccuracyM = isMobilePlatform
+      ? hasFreshValidFix
+        ? 100
+        : 500
+      : 1500;
+
+    if (rawAccuracy !== undefined && rawAccuracy > maxAcceptableAccuracyM) {
       return {
         vehicleId: vehicle.id,
         plateNumber: vehicle.licensePlate,
@@ -255,7 +270,8 @@ export class TrackingService {
       };
     }
 
-    // Chặn điểm nhảy tọa độ bất thường (teleport > 1km với vận tốc suy luận > 220km/h trong < 60s khi độ chính xác kém)
+    // Chặn điểm nhảy tọa độ bất thường (teleport > 1km với vận tốc suy luận > 250km/h trong < 60s khi độ chính xác kém),
+    // không chặn nhầm quá trình hội tụ bình thường 150–400m từ định vị Wi-Fi sang GPS vệ tinh.
     if (
       isValidGpsCoord(vehicle.lastLatitude, vehicle.lastLongitude) &&
       vehicle.lastSeenAt &&
@@ -271,7 +287,7 @@ export class TrackingService {
         );
         const impliedKmh = jumpKm / (elapsedSec / 3600);
         const isHighPrecisionSatellite = rawAccuracy !== undefined && rawAccuracy <= 35;
-        if (jumpKm > 0.15 && impliedKmh > 220 && !isHighPrecisionSatellite) {
+        if (jumpKm > 1.0 && impliedKmh > 250 && !isHighPrecisionSatellite) {
           return {
             vehicleId: vehicle.id,
             plateNumber: vehicle.licensePlate,

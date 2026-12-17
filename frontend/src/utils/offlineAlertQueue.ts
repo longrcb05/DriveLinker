@@ -38,6 +38,7 @@ export interface OfflineCameraGpsPayload {
   latitude: number;
   longitude: number;
   accuracy?: number;
+  sourcePlatform?: 'MOBILE' | 'DESKTOP';
   speed?: number;
   movementStatus?: 'MOVING' | 'STOPPED' | 'PARKED';
   recordedAt: string;
