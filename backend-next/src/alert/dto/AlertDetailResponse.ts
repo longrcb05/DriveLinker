@@ -69,6 +69,7 @@ export class AlertDetailResponse {
       this.warningTier = 'RED';
     } else if (
       sevUpper === 'ORANGE' ||
+      sevUpper === 'DANGER' ||
       typeUpper.includes('DEEP_YAWN') ||
       typeUpper.includes('REPEATED') ||
       score >= 75
