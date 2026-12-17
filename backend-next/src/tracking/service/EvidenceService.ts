@@ -511,6 +511,8 @@ export class EvidenceService {
     vehicleId?: number;
     licensePlate?: string;
     folderFilter?: 'YELLOW' | 'ORANGE' | 'RED' | 'UNKNOWN' | 'ALL';
+    fromDate?: Date;
+    toDate?: Date;
   }) {
     const localAiDeviceCode = (process.env.LOCAL_AI_DEVICE_CODE || process.env.DEFAULT_DEVICE_CODE || 'PI-001').trim();
     const orgDevice = options?.organizationId
@@ -810,12 +812,11 @@ export class EvidenceService {
         })
       );
 
+      const fromMs = options?.fromDate ? options.fromDate.getTime() : null;
+      const toMs = options?.toDate ? options.toDate.getTime() : null;
+
       for (const entry of resolvedEntries) {
         if (!entry) continue;
-        if (fConfig.key === 'YELLOW') yellowCount++;
-        else if (fConfig.key === 'ORANGE') orangeCount++;
-        else if (fConfig.key === 'RED') redCount++;
-        else if (fConfig.key === 'UNKNOWN') unknownCount++;
 
         if (
           !latestOverall ||
@@ -833,6 +834,14 @@ export class EvidenceService {
             sizeBytes: entry.sizeBytes,
           };
         }
+
+        if (fromMs !== null && entry.timestamp < fromMs) continue;
+        if (toMs !== null && entry.timestamp > toMs) continue;
+
+        if (fConfig.key === 'YELLOW') yellowCount++;
+        else if (fConfig.key === 'ORANGE') orangeCount++;
+        else if (fConfig.key === 'RED') redCount++;
+        else if (fConfig.key === 'UNKNOWN') unknownCount++;
 
         if (isActiveFolder) {
           allItems.push(
@@ -872,9 +881,14 @@ export class EvidenceService {
           vehicleId: options?.vehicleId,
           licensePlate: options?.licensePlate,
           folderFilter: 'ALL',
+          fromDate: options?.fromDate,
+          toDate: options?.toDate,
         },
         orgDevice?.deviceCode
       );
+      if (dbEvidence.recent && (!latestMerged || dbEvidence.recent.timestamp > latestMerged.timestamp)) {
+        latestMerged = dbEvidence.recent;
+      }
       for (const dbItem of dbEvidence.items) {
         const key = String(dbItem.fileName || '').toLowerCase();
         if (key && existingDiskNames.has(key)) continue;
@@ -884,9 +898,6 @@ export class EvidenceService {
         else if (dbItem.alertLevel === 'RED') redCount++;
         else if (dbItem.alertLevel === 'UNKNOWN') unknownCount++;
 
-        if (!latestMerged || dbItem.timestamp > latestMerged.timestamp) {
-          latestMerged = dbItem;
-        }
         const matchesFilter =
           !options?.folderFilter ||
           options.folderFilter === 'ALL' ||
@@ -900,9 +911,9 @@ export class EvidenceService {
     }
 
     // Sắp xếp giảm dần theo thời gian (mới nhất lên đầu, cùng giây xét theo mtimeMs)
-    // và giới hạn 80 ảnh mới nhất cho payload nhẹ, render tức thì (counts vẫn đếm đủ toàn bộ)
+    const maxItems = options?.fromDate || options?.toDate ? 200 : 80;
     allItems.sort((a, b) => (b.timestamp - a.timestamp) || ((b.mtimeMs || 0) - (a.mtimeMs || 0)));
-    const slicedItems = allItems.slice(0, 80);
+    const slicedItems = allItems.slice(0, maxItems);
 
     // Luôn trả về ảnh mới nhất trên toàn bộ thư mục để khung chính tự động đẩy cảnh báo mới nhất lên ngay lập tức
     const recent = latestMerged;
@@ -930,6 +941,8 @@ export class EvidenceService {
       vehicleId?: number;
       licensePlate?: string;
       folderFilter?: 'YELLOW' | 'ORANGE' | 'RED' | 'UNKNOWN' | 'ALL';
+      fromDate?: Date;
+      toDate?: Date;
     },
     deviceCode?: string
   ) {
@@ -972,7 +985,7 @@ export class EvidenceService {
         };
       }
 
-      const baseWhere: Record<string, unknown> = {
+      const overallWhere: Record<string, unknown> = {
         organizationId: options.organizationId,
         ...(targetVehicleIdsFilter && targetVehicleIdsFilter.length === 1
           ? { vehicleId: targetVehicleIdsFilter[0] }
@@ -980,6 +993,15 @@ export class EvidenceService {
             ? { vehicleId: { in: targetVehicleIdsFilter } }
             : {}),
       };
+
+      const hasDateRange = Boolean(options?.fromDate || options?.toDate);
+      const capturedAtRange: Record<string, Date> = {};
+      if (options?.fromDate) capturedAtRange.gte = options.fromDate;
+      if (options?.toDate) capturedAtRange.lte = options.toDate;
+
+      const baseWhere: Record<string, unknown> = hasDateRange
+        ? { ...overallWhere, capturedAt: capturedAtRange }
+        : overallWhere;
 
       const folderFilterMap: Record<string, Record<string, unknown>> = {
         RED: { OR: [{ alertLevel: 'RED' }, { folder: 'CanhBaoDo' }] },
@@ -1021,11 +1043,11 @@ export class EvidenceService {
           where: listWhere as any,
           select: selectFields,
           orderBy: { capturedAt: 'desc' },
-          take: 100,
+          take: hasDateRange ? 200 : 100,
         }),
-        activeFolderCondition
+        activeFolderCondition || hasDateRange
           ? prisma.aiEvidenceImage.findFirst({
-              where: baseWhere as any,
+              where: overallWhere as any,
               select: selectFields,
               orderBy: { capturedAt: 'desc' },
             })

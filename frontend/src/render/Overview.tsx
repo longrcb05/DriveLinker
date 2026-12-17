@@ -154,6 +154,25 @@ function MapViewportController({
     map.flyTo([focusTarget.lat, focusTarget.lng], 15, { duration: 0.6 });
   }, [focusTarget, map]);
 
+  // Tự động cập nhật kích thước bản đồ Leaflet khi cửa sổ hoặc khung chứa co giãn theo màn hình
+  useEffect(() => {
+    const container = map.getContainer();
+    if (!container || typeof ResizeObserver === 'undefined') return;
+    let rafId: number | null = null;
+    const observer = new ResizeObserver(() => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        map.invalidateSize({ animate: false });
+      });
+    });
+    observer.observe(container);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
+  }, [map]);
+
   return null;
 }
 
@@ -1050,7 +1069,7 @@ export default function Overview() {
       `}</style>
 
       {/* ================= KHU VỰC CHÍNH ================= */}
-      <div className="flex-1 overflow-auto p-3.5 sm:p-6 pb-8 space-y-4 sm:space-y-6 relative min-w-0">
+      <div className="flex-1 flex flex-col overflow-auto p-3.5 sm:p-6 pb-5 space-y-4 sm:space-y-5 relative min-w-0">
 
         {/* HEADER BREADCRUMB & LIVE CONTROLS */}
         <div className="flex flex-col sm:flex-row justify-between sm:items-end gap-3 sm:gap-4">
@@ -1148,11 +1167,11 @@ export default function Overview() {
           </div>
         </div>
 
-        {/* HÀNG 2: BẢN ĐỒ GOOGLE MAPS LIVE TRACKING & HIỆU SUẤT DOANH THU GỌN GÀNG */}
-        <div className="flex flex-col lg:flex-row gap-4 sm:gap-6 lg:h-[530px]">
+        {/* HÀNG 2: BẢN ĐỒ GOOGLE MAPS LIVE TRACKING & HIỆU SUẤT DOANH THU — TỰ PHỦ KÍN CHIỀU CAO MÀN HÌNH LỚN */}
+        <div className="flex flex-col lg:flex-row gap-4 sm:gap-6 lg:flex-1 lg:min-h-[30rem]">
 
           {/* Bản đồ Live Tracking Tích Hợp Google Maps API */}
-          <div className="flex-[2] bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden flex flex-col relative z-0 min-h-[420px] lg:min-h-0">
+          <div className="flex-[2] bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden flex flex-col relative z-0 min-h-[26rem] lg:min-h-0">
 
             {/* Header của Bản Đồ - Thiết kế 2 tầng chuẩn Mobile & Desktop, tuyệt đối không chồng lấn */}
             <div className="p-3 sm:px-4 sm:py-3 bg-white border-b border-slate-100 flex flex-col gap-2.5 shrink-0 z-10">
@@ -1449,7 +1468,7 @@ export default function Overview() {
           </div>
 
           {/* Module Phân quyền: Hiệu suất Doanh thu (Thiết kế Tinh tế, Đầy đặn & Cao cấp) */}
-          <div className="flex-[1] bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between overflow-hidden min-h-[420px] lg:min-h-0">
+          <div className="flex-[1] bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between overflow-hidden min-h-[26rem] lg:min-h-0">
             {/* Header Doanh Thu - Linh hoạt trên màn hình điện thoại, không đè bộ chọn tháng */}
             <div className="px-3.5 py-3 sm:px-5 sm:py-3.5 border-b border-slate-100 bg-gradient-to-r from-slate-50/90 via-white to-slate-50/50 flex flex-wrap items-center justify-between shrink-0 gap-2">
               <div className="flex items-center gap-2.5 min-w-0">

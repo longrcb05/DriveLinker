@@ -14,6 +14,7 @@ import { useLanguage } from '../context/languageStore';
 import { recordAdminAction } from '../render/admin/adminAudit';
 import { hasAllowedRole, isManagerRole, isActiveImpersonationSession } from '../utils/roleUtils';
 import authService, { clearTenantSession } from '../api/authService';
+import tenantService from '../api/tenantService';
 import { hasRealTenantToken } from '../api/axiosClient';
 import { getErrorMessage } from '../utils/errorUtils';
 import LogoutConfirmModal from '../components/LogoutConfirmModal';
@@ -157,6 +158,11 @@ export default function DashboardLayout() {
       window.removeEventListener('storage', syncSessionState);
       window.removeEventListener('dl_tenant_changed', syncSessionState);
     };
+  }, [location.pathname]);
+
+  // Tự động ghi nhận lịch sử truy cập từng hạng mục trong ứng dụng vào Nhật ký thao tác
+  useEffect(() => {
+    void tenantService.recordModuleAccess(location.pathname);
   }, [location.pathname]);
 
   const menuItems = [
@@ -419,7 +425,7 @@ export default function DashboardLayout() {
         </div>
       </dialog>
 
-      <aside className="hidden lg:flex w-[260px] bg-[#0F172A] text-slate-300 flex-col justify-between shrink-0 z-50">
+      <aside className="hidden lg:flex w-[var(--dl-sidebar-width,16.25rem)] bg-[#0F172A] text-slate-300 flex-col justify-between shrink-0 z-50">
         <div className="flex-1 overflow-auto overflow-x-hidden">
           <div className="h-16 flex items-center px-6 border-b border-slate-800 shrink-0">
             <div className="flex items-center gap-3 group cursor-pointer" onClick={() => navigate('/overview')}>

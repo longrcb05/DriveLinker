@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import axiosClient, { hasRealTenantToken } from '../api/axiosClient';
 import { trackingService } from '../api/trackingService';
+import tenantService from '../api/tenantService';
 import { getErrorMessage } from '../utils/errorUtils';
 import {
   MobileAdaptiveController,
@@ -42,6 +43,7 @@ const MOBILE_INITIAL_MAX_ACCURACY_M = 500;  // Điện thoại cold-start / tron
 const DESKTOP_MAX_ACCURACY_M = 1500;        // Laptop/PC (Windows Location / Wi-Fi): nhận <= 1.500m (vẫn chặn IP lệch thành phố)
 const GOOD_GPS_ACCURACY_M = 35;             // Ngưỡng khóa vệ tinh GNSS chuẩn (1-2 số nhà)
 const STRICT_OVERWRITE_MAX_ACCURACY_M = 65; // Khi đã khóa vệ tinh tốt (<= 35m), không cho tín hiệu > 65m ghi đè trong 3 phút
+const GPS_ACTIVE_REFRESH_INTERVAL_MS = 8000; // Chủ động làm mới & đồng bộ định vị mỗi 8 giây khi bật camera nhận diện
 
 function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371000;
@@ -50,9 +52,9 @@ function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number)
   const a =
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLng / 2) *
-      Math.sin(dLng / 2);
+    Math.cos((lat2 * Math.PI) / 180) *
+    Math.sin(dLng / 2) *
+    Math.sin(dLng / 2);
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
@@ -468,6 +470,8 @@ export default function DriverCamera() {
   const sessionLockedStrictGpsRef = useRef<boolean>(false);
   const geoHighAccuracyFallbackRef = useRef<boolean>(false);
   const geoHighAccRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const geoPollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const geoPollInFlightRef = useRef<boolean>(false);
   const lastAcceptedAccuracyRef = useRef<number | null>(
     typeof initialCachedGps?.accuracy === 'number' ? initialCachedGps.accuracy : null
   );
@@ -738,14 +742,14 @@ export default function DriverCamera() {
       const pattern: Array<{ freq: number; duration: number; gapAfter: number }> =
         kind === 'OFFLINE'
           ? [
-              { freq: 2950, duration: 0.105, gapAfter: 0.085 },
-              { freq: 2850, duration: 0.105, gapAfter: 0.085 },
-              { freq: 2700, duration: 0.12, gapAfter: 0 },
-            ]
+            { freq: 2950, duration: 0.105, gapAfter: 0.085 },
+            { freq: 2850, duration: 0.105, gapAfter: 0.085 },
+            { freq: 2700, duration: 0.12, gapAfter: 0 },
+          ]
           : [
-              { freq: 2750, duration: 0.085, gapAfter: 0.075 },
-              { freq: 3150, duration: 0.21, gapAfter: 0 },
-            ];
+            { freq: 2750, duration: 0.085, gapAfter: 0.075 },
+            { freq: 3150, duration: 0.21, gapAfter: 0 },
+          ];
 
       let cursor = ctx.currentTime + 0.015;
       for (const step of pattern) {
@@ -946,6 +950,11 @@ export default function DriverCamera() {
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, []);
+
+  // Ghi nhận lịch sử truy cập hạng mục Camera AI giả lập
+  useEffect(() => {
+    void tenantService.recordModuleAccess('/camera');
   }, []);
 
   // Tải danh sách xe & thiết bị thuộc doanh nghiệp đang đăng nhập
@@ -1189,7 +1198,7 @@ export default function DriverCamera() {
     hudRafRef.current = requestAnimationFrame(renderTick);
   };
 
-  const stopGeolocation = () => {
+  const clearGeoWatchOnly = () => {
     if (geoHighAccRetryTimerRef.current) {
       clearTimeout(geoHighAccRetryTimerRef.current);
       geoHighAccRetryTimerRef.current = null;
@@ -1198,6 +1207,15 @@ export default function DriverCamera() {
       navigator.geolocation.clearWatch(geoWatchIdRef.current);
       geoWatchIdRef.current = null;
     }
+  };
+
+  const stopGeolocation = () => {
+    clearGeoWatchOnly();
+    if (geoPollTimerRef.current) {
+      clearInterval(geoPollTimerRef.current);
+      geoPollTimerRef.current = null;
+    }
+    geoPollInFlightRef.current = false;
   };
 
   const hydrateCachedGpsIfEmpty = (targetPlate?: string) => {
@@ -1262,8 +1280,8 @@ export default function DriverCamera() {
           ? MOBILE_LOCKED_MAX_ACCURACY_M
           : MOBILE_INITIAL_MAX_ACCURACY_M
         : sessionLockedStrictGpsRef.current &&
-            lastGoodGpsAtRef.current > 0 &&
-            now - lastGoodGpsAtRef.current < 3 * 60 * 1000
+          lastGoodGpsAtRef.current > 0 &&
+          now - lastGoodGpsAtRef.current < 3 * 60 * 1000
           ? MOBILE_LOCKED_MAX_ACCURACY_M
           : DESKTOP_MAX_ACCURACY_M;
 
@@ -1403,11 +1421,11 @@ export default function DriverCamera() {
       // để định vị cuối cùng bám sát từng số nhà trên trục đường thực tế (tự xếp hàng IndexedDB khi ngoại tuyến).
       const movedMetersSinceSync = lastBeSyncedCoordsRef.current
         ? haversineMeters(
-            lastBeSyncedCoordsRef.current.lat,
-            lastBeSyncedCoordsRef.current.lng,
-            lat,
-            lng
-          )
+          lastBeSyncedCoordsRef.current.lat,
+          lastBeSyncedCoordsRef.current.lng,
+          lat,
+          lng
+        )
         : Infinity;
       const gridKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
       if (
@@ -1451,7 +1469,7 @@ export default function DriverCamera() {
     };
 
     const beginWatch = (useHighAccuracy: boolean) => {
-      stopGeolocation();
+      clearGeoWatchOnly();
       try {
         geoWatchIdRef.current = navigator.geolocation.watchPosition(
           handlePositionFix,
@@ -1462,7 +1480,7 @@ export default function DriverCamera() {
             if (err.code === 1) {
               setGpsDiagnostic({
                 kind: 'ERROR',
-                message: 'Chưa cấp quyền Vị trí — Hãy bật Quyền Vị trí (Location) cho trình duyệt rồi bấm Định vị lại.',
+                message: 'Chưa cấp quyền Vị trí — Hãy bật Quyền Vị trí (Location) cho trình duyệt.',
               });
               return;
             }
@@ -1513,23 +1531,80 @@ export default function DriverCamera() {
     };
 
     // Gọi mồi getCurrentPosition ngay trong user gesture để bật popup xin quyền tức thì trên iOS/Android & lấy nhanh điểm đầu trên Laptop
-    try {
-      navigator.geolocation.getCurrentPosition(
-        handlePositionFix,
-        () => {
-          // watchPosition bên dưới sẽ xử lý fallback & thông báo lỗi chi tiết
-        },
-        {
-          enableHighAccuracy: isMobileDevice,
-          maximumAge: 15000,
-          timeout: 8000,
-        }
-      );
-    } catch {
-      // Bỏ qua lỗi gọi mồi
-    }
+    const runSingleGpsRefresh = (isBootstrap: boolean) => {
+      if (geoPollInFlightRef.current) return;
+      geoPollInFlightRef.current = true;
 
+      const syncHeartbeatFallback = () => {
+        const now = nowEpochMs();
+        const coordsNow = currentCoordsRef.current;
+        const activePlate = (activePlateRef.current || currentPlateStateRef.current || '')
+          .trim()
+          .toUpperCase();
+        if (
+          !isBootstrap &&
+          isRunningRef.current &&
+          coordsNow &&
+          isValidGpsCoords(coordsNow.lat, coordsNow.lng) &&
+          hasRealTenantToken() &&
+          activePlate &&
+          now - lastBeGpsSyncAtRef.current >= GPS_ACTIVE_REFRESH_INTERVAL_MS
+        ) {
+          lastBeGpsSyncAtRef.current = now;
+          void dispatchOrQueueOfflineGps({
+            gpsPayload: {
+              vehiclePlate: activePlate,
+              latitude: coordsNow.lat,
+              longitude: coordsNow.lng,
+              accuracy: lastAcceptedAccuracyRef.current ?? undefined,
+              sourcePlatform,
+              movementStatus: 'MOVING',
+              recordedAt: new Date(now).toISOString(),
+            },
+            clientTimestampMs: now,
+          });
+        }
+      };
+
+      try {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            geoPollInFlightRef.current = false;
+            handlePositionFix(pos);
+          },
+          () => {
+            geoPollInFlightRef.current = false;
+            syncHeartbeatFallback();
+          },
+          {
+            enableHighAccuracy: isBootstrap ? isMobileDevice : !geoHighAccuracyFallbackRef.current,
+            maximumAge: isBootstrap ? 15000 : 0,
+            timeout: 7000,
+          }
+        );
+      } catch {
+        geoPollInFlightRef.current = false;
+      }
+    };
+
+    runSingleGpsRefresh(true);
     beginWatch(true);
+
+    // Chủ động nạp lại & đồng bộ định vị định kỳ mỗi 8 giây khi camera nhận diện đang bật
+    if (geoPollTimerRef.current) {
+      clearInterval(geoPollTimerRef.current);
+      geoPollTimerRef.current = null;
+    }
+    geoPollTimerRef.current = setInterval(() => {
+      if (!isRunningRef.current) {
+        if (geoPollTimerRef.current) {
+          clearInterval(geoPollTimerRef.current);
+          geoPollTimerRef.current = null;
+        }
+        return;
+      }
+      runSingleGpsRefresh(false);
+    }, GPS_ACTIVE_REFRESH_INTERVAL_MS);
   };
 
   const clearFrameLoop = () => {
@@ -2677,66 +2752,43 @@ export default function DriverCamera() {
                 className="mt-2 pt-2 border-t border-current/10 flex flex-col gap-1 text-[11px] opacity-90"
                 title={
                   currentCoords
-                    ? `Tọa độ GPS lưu trữ: ${currentCoords.lat.toFixed(5)}, ${currentCoords.lng.toFixed(5)} (${
-                        gpsSourceMode === 'SATELLITE'
-                          ? `Tín hiệu vệ tinh trực tiếp${gpsAccuracyMeters !== null ? ` ±${gpsAccuracyMeters}m` : ''}`
-                          : gpsSourceMode === 'WIFI_OS'
-                            ? `Định vị Wi-Fi / Hệ thống${gpsAccuracyMeters !== null ? ` ±${gpsAccuracyMeters}m` : ''}`
-                            : 'Vị trí lưu cục bộ gần nhất'
-                      })`
+                    ? `Tọa độ GPS lưu trữ: ${currentCoords.lat.toFixed(5)}, ${currentCoords.lng.toFixed(5)} (${gpsSourceMode === 'SATELLITE'
+                      ? `Tín hiệu vệ tinh trực tiếp${gpsAccuracyMeters !== null ? ` ±${gpsAccuracyMeters}m` : ''}`
+                      : gpsSourceMode === 'WIFI_OS'
+                        ? `Định vị Wi-Fi / Hệ thống${gpsAccuracyMeters !== null ? ` ±${gpsAccuracyMeters}m` : ''}`
+                        : 'Vị trí lưu cục bộ gần nhất'
+                    })`
                     : 'Chưa có tọa độ GPS'
                 }
               >
-                <div className="flex items-center justify-between gap-1.5 min-w-0">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <MapPin className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">
-                      {resolvedAddress
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <MapPin className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    {resolvedAddress
+                      ? !isOnline
+                        ? `${resolvedAddress} (${gpsSourceMode === 'SATELLITE'
+                          ? 'GPS vệ tinh ngoại tuyến'
+                          : 'Vị trí gần nhất'
+                        })`
+                        : resolvedAddress
+                      : currentCoords
                         ? !isOnline
-                          ? `${resolvedAddress} (${
-                              gpsSourceMode === 'SATELLITE'
-                                ? 'GPS vệ tinh ngoại tuyến'
-                                : gpsSourceMode === 'WIFI_OS'
-                                  ? 'Định vị thiết bị'
-                                  : 'Vị trí gần nhất'
-                            })`
-                          : `${resolvedAddress}${
-                              gpsAccuracyMeters !== null
-                                ? ` (${gpsSourceMode === 'SATELLITE' ? 'Vệ tinh' : 'Wi-Fi'} ±${gpsAccuracyMeters}m)`
-                                : ''
-                            }`
-                        : currentCoords
-                          ? !isOnline
-                            ? `${
-                                gpsSourceMode === 'SATELLITE'
-                                  ? 'GPS vệ tinh ngoại tuyến'
-                                  : 'Vị trí gần nhất'
-                              }: ${currentCoords.lat.toFixed(5)}, ${currentCoords.lng.toFixed(5)}`
-                            : `Đang xác định địa chỉ (${currentCoords.lat.toFixed(4)}, ${currentCoords.lng.toFixed(4)}${
-                                gpsAccuracyMeters !== null ? ` ±${gpsAccuracyMeters}m` : ''
-                              })`
-                          : gpsDiagnostic
-                            ? gpsDiagnostic.message
-                            : !isOnline
-                              ? 'Ngoại tuyến — Đang dò tín hiệu GPS vệ tinh...'
-                              : 'Chưa xác định vị trí GPS'}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => startGeolocation(true)}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/70 hover:bg-white border border-current/20 text-[10px] font-semibold shrink-0 cursor-pointer transition-colors"
-                    title="Kích hoạt dò lại định vị GPS / Wi-Fi"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                    <span>Định vị lại</span>
-                  </button>
+                          ? `${gpsSourceMode === 'SATELLITE'
+                            ? 'GPS vệ tinh ngoại tuyến'
+                            : 'Vị trí gần nhất'
+                          }: ${currentCoords.lat.toFixed(5)}, ${currentCoords.lng.toFixed(5)}`
+                          : `Đang xác định địa chỉ (${currentCoords.lat.toFixed(4)}, ${currentCoords.lng.toFixed(4)})`
+                        : gpsDiagnostic
+                          ? gpsDiagnostic.message
+                          : !isOnline
+                            ? 'Ngoại tuyến — Đang dò tín hiệu GPS vệ tinh...'
+                            : 'Chưa xác định vị trí GPS'}
+                  </span>
                 </div>
                 {gpsDiagnostic && currentCoords && (
                   <div
-                    className={`text-[10px] leading-snug ${
-                      gpsDiagnostic.kind === 'ERROR' ? 'text-red-700 font-semibold' : 'opacity-80'
-                    }`}
+                    className={`text-[10px] leading-snug ${gpsDiagnostic.kind === 'ERROR' ? 'text-red-700 font-semibold' : 'opacity-80'
+                      }`}
                   >
                     {gpsDiagnostic.message}
                   </div>

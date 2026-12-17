@@ -50,7 +50,7 @@ import {
 } from '../utils/reverseGeocode';
 import {
   ChevronRight, Search, Camera,
-  AlertTriangle, Clock, X,
+  AlertTriangle, Clock, X, Calendar, RotateCcw,
   ZoomIn, Download, Truck, User,
   History, MapPin, Phone, BellRing,
   Flame, ShieldCheck, Siren, Power, Loader2,
@@ -712,6 +712,77 @@ const resolveImageUrl = (imgUrl?: string | null): string => {
   return `${BACKEND_ORIGIN}${imgUrl.startsWith('/') ? '' : '/'}${imgUrl}`;
 };
 
+const EMPTY_EVIDENCE: AiEvidenceItem = {
+  id: 'EV-NONE',
+  image: '',
+  time: '--:--:--',
+  date: 'Hôm nay',
+  type: 'SLOW_BLINK',
+  typeName: 'Chưa có cảnh báo',
+  severity: 'LOW',
+  alertLevel: 'SAFE',
+  ear: 0.3,
+  mar: 0.16,
+  speed: '0 km/h',
+  location: 'Chưa cập nhật GPS',
+  actionTaken: 'Đang theo dõi',
+};
+
+const formatVnInputDate = (offsetDays = 0, referenceMs?: number): string => {
+  const baseMs = typeof referenceMs === 'number' ? referenceMs : Date.now();
+  const vnNow = new Date(baseMs + 7 * 3600 * 1000 - offsetDays * 86400 * 1000);
+  const y = vnNow.getUTCFullYear();
+  const m = String(vnNow.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(vnNow.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const isUnknownEvidence = (e: AiEvidenceItem): boolean => {
+  const typeUpper = ((e.type || '') + ' ' + (e.typeName || '') + ' ' + (e.fileName || '')).toUpperCase();
+  return (
+    e.alertLevel === 'UNKNOWN' ||
+    e.folder === 'UNKNOWN' ||
+    (e.folderName || '').toLowerCase() === 'unknown' ||
+    e.type === 'NO_FACE' ||
+    typeUpper.includes('KHONG_THAY_KHUON_MAT') ||
+    typeUpper.includes('KHÔNG THẤY KHUÔN MẶT')
+  );
+};
+
+const getEvidenceItemTimestamp = (item: AiEvidenceItem): number => {
+  if (typeof item.timestamp === 'number' && Number.isFinite(item.timestamp) && item.timestamp > 0) {
+    return item.timestamp;
+  }
+  if (typeof item.mtimeMs === 'number' && Number.isFinite(item.mtimeMs) && item.mtimeMs > 0) {
+    return item.mtimeMs;
+  }
+  const dMatch = String(item.date || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  const tMatch = String(item.time || '').match(/^(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (dMatch) {
+    const [, dd, mm, yyyy] = dMatch;
+    const hh = tMatch ? tMatch[1] : '00';
+    const mi = tMatch ? tMatch[2] : '00';
+    const ss = tMatch && tMatch[3] ? tMatch[3] : '00';
+    const parsed = new Date(`${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}+07:00`).getTime();
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return 0;
+};
+
+const getEvidenceVnDateKey = (item: AiEvidenceItem, language: string): string => {
+  const rawDate = String(item.date || '').trim();
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(rawDate)) return rawDate;
+  const ts = getEvidenceItemTimestamp(item);
+  if (ts > 0) {
+    const vn = new Date(ts + 7 * 3600 * 1000);
+    const dd = String(vn.getUTCDate()).padStart(2, '0');
+    const mm = String(vn.getUTCMonth() + 1).padStart(2, '0');
+    const yyyy = vn.getUTCFullYear();
+    return `${dd}/${mm}/${yyyy}`;
+  }
+  return language === 'vi' ? 'Không rõ ngày' : 'Unknown date';
+};
+
 export default function LiveTracking() {
   const { language, t } = useLanguage();
   const [searchParams] = useSearchParams();
@@ -887,22 +958,6 @@ export default function LiveTracking() {
       }
     }
     return action;
-  };
-
-  const EMPTY_EVIDENCE: AiEvidenceItem = {
-    id: 'EV-NONE',
-    image: '',
-    time: '--:--:--',
-    date: 'Hôm nay',
-    type: 'SLOW_BLINK',
-    typeName: 'Chưa có cảnh báo',
-    severity: 'LOW',
-    alertLevel: 'SAFE',
-    ear: 0.3,
-    mar: 0.16,
-    speed: '0 km/h',
-    location: 'Chưa cập nhật GPS',
-    actionTaken: 'Đang theo dõi',
   };
 
   const tenantId = localStorage.getItem('tenantId') || 'COMPANY_A';
@@ -1212,6 +1267,96 @@ export default function LiveTracking() {
 
   // Lọc lịch sử ảnh theo 4 Folder: VÀNG, CAM, ĐỎ, UNKNOWN (hoặc TẤT CẢ)
   const [evidenceFolder, setEvidenceFolder] = useState<'YELLOW' | 'ORANGE' | 'RED' | 'UNKNOWN' | 'ALL'>('ALL');
+
+  // Bộ lọc lịch sử chụp ảnh theo ngày & khung giờ tự chọn (hỗ trợ lọc nhanh + tự chọn Từ ngày/giờ → Đến ngày/giờ)
+  const [evidenceDatePreset, setEvidenceDatePreset] = useState<'ALL' | 'TODAY' | 'YESTERDAY' | 'LAST_7_DAYS' | 'CUSTOM'>('ALL');
+  const [evidenceStartDate, setEvidenceStartDate] = useState<string>('');
+  const [evidenceEndDate, setEvidenceEndDate] = useState<string>('');
+  const [evidenceStartTime, setEvidenceStartTime] = useState<string>('00:00');
+  const [evidenceEndTime, setEvidenceEndTime] = useState<string>('23:59');
+
+  const applyEvidenceDatePreset = (preset: 'ALL' | 'TODAY' | 'YESTERDAY' | 'LAST_7_DAYS' | 'CUSTOM') => {
+    setEvidenceDatePreset(preset);
+    if (preset === 'ALL') {
+      setEvidenceStartDate('');
+      setEvidenceEndDate('');
+      setEvidenceStartTime('00:00');
+      setEvidenceEndTime('23:59');
+    } else if (preset === 'TODAY') {
+      const todayStr = formatVnInputDate(0, nowTick);
+      setEvidenceStartDate(todayStr);
+      setEvidenceEndDate(todayStr);
+      setEvidenceStartTime('00:00');
+      setEvidenceEndTime('23:59');
+    } else if (preset === 'YESTERDAY') {
+      const yestStr = formatVnInputDate(1, nowTick);
+      setEvidenceStartDate(yestStr);
+      setEvidenceEndDate(yestStr);
+      setEvidenceStartTime('00:00');
+      setEvidenceEndTime('23:59');
+    } else if (preset === 'LAST_7_DAYS') {
+      setEvidenceStartDate(formatVnInputDate(6, nowTick));
+      setEvidenceEndDate(formatVnInputDate(0, nowTick));
+      setEvidenceStartTime('00:00');
+      setEvidenceEndTime('23:59');
+    } else if (preset === 'CUSTOM') {
+      const todayStr = formatVnInputDate(0, nowTick);
+      if (!evidenceStartDate) setEvidenceStartDate(todayStr);
+      if (!evidenceEndDate) setEvidenceEndDate(todayStr);
+    }
+  };
+
+  const evidenceTimeRange = useMemo<{
+    fromIso?: string;
+    toIso?: string;
+    fromMs?: number;
+    toMs?: number;
+    isFiltered: boolean;
+    error: string | null;
+  }>(() => {
+    const hasStartDate = Boolean(evidenceStartDate.trim());
+    const hasEndDate = Boolean(evidenceEndDate.trim());
+    const hasCustomTime = evidenceStartTime !== '00:00' || evidenceEndTime !== '23:59';
+
+    if (!hasStartDate && !hasEndDate && !hasCustomTime) {
+      return { isFiltered: false, error: null };
+    }
+
+    const fallbackDate = formatVnInputDate(0, mountTimestamp);
+    const resolvedStartDate = hasStartDate ? evidenceStartDate : (hasEndDate ? evidenceEndDate : fallbackDate);
+    const resolvedEndDate = hasEndDate ? evidenceEndDate : (hasStartDate ? evidenceStartDate : fallbackDate);
+    const safeStartTime = /^\d{2}:\d{2}$/.test(evidenceStartTime) ? evidenceStartTime : '00:00';
+    const safeEndTime = /^\d{2}:\d{2}$/.test(evidenceEndTime) ? evidenceEndTime : '23:59';
+
+    const fromDt = new Date(`${resolvedStartDate}T${safeStartTime}:00+07:00`);
+    const toDt = new Date(`${resolvedEndDate}T${safeEndTime}:59.999+07:00`);
+
+    if (Number.isNaN(fromDt.getTime()) || Number.isNaN(toDt.getTime())) {
+      return {
+        isFiltered: true,
+        error: language === 'vi' ? 'Định dạng ngày hoặc giờ không hợp lệ.' : 'Invalid date or time format.',
+      };
+    }
+
+    if (fromDt.getTime() > toDt.getTime()) {
+      return {
+        isFiltered: true,
+        error:
+          language === 'vi'
+            ? 'Thời điểm bắt đầu phải nhỏ hơn hoặc bằng thời điểm kết thúc.'
+            : 'Start date/time must be earlier than or equal to end date/time.',
+      };
+    }
+
+    return {
+      fromIso: fromDt.toISOString(),
+      toIso: toDt.toISOString(),
+      fromMs: fromDt.getTime(),
+      toMs: toDt.getTime(),
+      isFiltered: true,
+      error: null,
+    };
+  }, [evidenceStartDate, evidenceEndDate, evidenceStartTime, evidenceEndTime, language, mountTimestamp]);
 
   // Dữ liệu hình ảnh bằng chứng quét trực tiếp từ 4 thư mục gốc của DriverLinkerAI
   const [realAiEvidence, setRealAiEvidence] = useState<{
@@ -1820,10 +1965,14 @@ export default function LiveTracking() {
             // Giữ trạng thái hiện tại nếu gói status tạm thời lỗi
           });
 
-        const evidencePromise = trackingService
+        const evidencePromise = evidenceTimeRange.error
+          ? Promise.resolve()
+          : trackingService
           .getAiEvidence({
             plate: currentPlate,
-            folder: evidenceFolder
+            folder: evidenceFolder,
+            from: evidenceTimeRange.fromIso,
+            to: evidenceTimeRange.toIso,
           })
           .then((res) => {
             if (!isMounted || !res?.data) return;
@@ -1839,9 +1988,9 @@ export default function LiveTracking() {
               isCurrentMonitored && latestMonitoredHasLiveTelemetry
             );
 
-            // Chống re-render thừa toàn bộ gallery mỗi 500ms nếu danh sách & ảnh mới nhất chưa đổi
+            // Chống re-render thừa toàn bộ gallery mỗi 1.5s nếu danh sách & ảnh mới nhất chưa đổi
             const counts = evData.counts || { total: 0, yellow: 0, orange: 0, red: 0, unknown: 0 };
-            const fingerprint = `${evidenceFolder}|${incomingRecent?.id || ''}|${incomingRecent?.mtimeMs || 0}|${counts.total}|${counts.yellow}|${counts.orange}|${counts.red}|${counts.unknown ?? 0}|${evData.items?.length || 0}`;
+            const fingerprint = `${evidenceFolder}|${evidenceTimeRange.fromIso || ''}|${evidenceTimeRange.toIso || ''}|${incomingRecent?.id || ''}|${incomingRecent?.mtimeMs || 0}|${counts.total}|${counts.yellow}|${counts.orange}|${counts.red}|${counts.unknown ?? 0}|${evData.items?.length || 0}`;
             if (fingerprint !== lastEvidenceFingerprint) {
               lastEvidenceFingerprint = fingerprint;
               setRealAiEvidence(evData);
@@ -1904,7 +2053,15 @@ export default function LiveTracking() {
       unsubscribeAlertSync();
       window.removeEventListener('dl_offline_sync_completed', handleSyncRefresh);
     };
-  }, [activeVehicle?.plate, activeVehicle?.backendId, activeVehicle?.deviceCode, evidenceFolder]);
+  }, [
+    activeVehicle?.plate,
+    activeVehicle?.backendId,
+    activeVehicle?.deviceCode,
+    evidenceFolder,
+    evidenceTimeRange.fromIso,
+    evidenceTimeRange.toIso,
+    evidenceTimeRange.error,
+  ]);
 
   // Dọn dẹp timer thông báo khi unmount
   useEffect(() => {
@@ -2071,52 +2228,111 @@ export default function LiveTracking() {
       : [];
   }, [realAiEvidence, activeVehicle]);
 
-  const isUnknownEvidence = (e: AiEvidenceItem) => {
-    const typeUpper = ((e.type || '') + ' ' + (e.typeName || '') + ' ' + (e.fileName || '')).toUpperCase();
-    return (
-      e.alertLevel === 'UNKNOWN' ||
-      e.folder === 'UNKNOWN' ||
-      (e.folderName || '').toLowerCase() === 'unknown' ||
-      e.type === 'NO_FACE' ||
-      typeUpper.includes('KHONG_THAY_KHUON_MAT') ||
-      typeUpper.includes('KHÔNG THẤY KHUÔN MẶT')
-    );
-  };
-
-  // Thống kê số lượng ảnh trong từng Folder (Vàng, Cam, Đỏ, Unknown) đồng bộ trực tiếp từ AI
+  // Thống kê số lượng ảnh trong từng Folder (Vàng, Cam, Đỏ, Unknown) đồng bộ theo bộ lọc ngày/giờ
   const historyCounts = useMemo(() => {
+    if (evidenceTimeRange.error) {
+      return { yellow: 0, orange: 0, red: 0, unknown: 0, total: 0 };
+    }
     if (realAiEvidence?.counts) {
       return {
         ...realAiEvidence.counts,
         unknown: realAiEvidence.counts.unknown ?? 0,
       };
     }
+    const timeScopedList = !evidenceTimeRange.isFiltered
+      ? historyList
+      : historyList.filter((e) => {
+          const ts = getEvidenceItemTimestamp(e);
+          if (ts <= 0) return false;
+          if (typeof evidenceTimeRange.fromMs === 'number' && ts < evidenceTimeRange.fromMs) return false;
+          if (typeof evidenceTimeRange.toMs === 'number' && ts > evidenceTimeRange.toMs) return false;
+          return true;
+        });
     return {
-      yellow: historyList.filter(e => !isUnknownEvidence(e) && (e.alertLevel === 'YELLOW' || e.folder === 'YELLOW' || e.severity === 'LOW' || e.type === 'SLOW_BLINK')).length,
-      orange: historyList.filter(e => !isUnknownEvidence(e) && (e.alertLevel === 'ORANGE' || e.folder === 'ORANGE' || (e.mar && e.mar >= 0.85) || e.typeName.includes('Ngáp sâu'))).length,
-      red: historyList.filter(e => !isUnknownEvidence(e) && (e.alertLevel === 'RED' || e.folder === 'RED' || e.severity === 'HIGH' || e.type === 'DROWSY' || e.type === 'HEAD_DROP')).length,
-      unknown: historyList.filter(isUnknownEvidence).length,
-      total: historyList.length
+      yellow: timeScopedList.filter(e => !isUnknownEvidence(e) && (e.alertLevel === 'YELLOW' || e.folder === 'YELLOW' || e.severity === 'LOW' || e.type === 'SLOW_BLINK')).length,
+      orange: timeScopedList.filter(e => !isUnknownEvidence(e) && (e.alertLevel === 'ORANGE' || e.folder === 'ORANGE' || (e.mar && e.mar >= 0.85) || e.typeName.includes('Ngáp sâu'))).length,
+      red: timeScopedList.filter(e => !isUnknownEvidence(e) && (e.alertLevel === 'RED' || e.folder === 'RED' || e.severity === 'HIGH' || e.type === 'DROWSY' || e.type === 'HEAD_DROP')).length,
+      unknown: timeScopedList.filter(isUnknownEvidence).length,
+      total: timeScopedList.length
     };
-  }, [realAiEvidence, historyList]);
+  }, [realAiEvidence, historyList, evidenceTimeRange]);
 
-  // Lọc danh sách ảnh theo Folder được chọn (Đảm bảo phân loại độc lập đúng 4 thư mục gốc)
+  // Lọc danh sách ảnh theo Folder + khoảng Ngày/Giờ tự chọn
   const folderFilteredHistory = useMemo(() => {
-    if (evidenceFolder === 'ALL') return historyList;
-    if (evidenceFolder === 'UNKNOWN') {
-      return historyList.filter(isUnknownEvidence);
+    if (evidenceTimeRange.error) return [];
+
+    const matchesFolder = (e: AiEvidenceItem): boolean => {
+      if (evidenceFolder === 'ALL') return true;
+      if (evidenceFolder === 'UNKNOWN') return isUnknownEvidence(e);
+      if (evidenceFolder === 'YELLOW') {
+        return !isUnknownEvidence(e) && (e.alertLevel === 'YELLOW' || e.folder === 'YELLOW' || e.severity === 'LOW' || e.type === 'SLOW_BLINK');
+      }
+      if (evidenceFolder === 'ORANGE') {
+        return !isUnknownEvidence(e) && (e.alertLevel === 'ORANGE' || e.folder === 'ORANGE' || Boolean(e.mar && e.mar >= 0.85) || e.typeName.includes('Ngáp sâu'));
+      }
+      if (evidenceFolder === 'RED') {
+        return !isUnknownEvidence(e) && (e.alertLevel === 'RED' || e.folder === 'RED' || e.severity === 'HIGH' || e.type === 'DROWSY' || e.type === 'HEAD_DROP');
+      }
+      return true;
+    };
+
+    const matchesTimeRange = (e: AiEvidenceItem): boolean => {
+      if (!evidenceTimeRange.isFiltered) return true;
+      const ts = getEvidenceItemTimestamp(e);
+      if (ts <= 0) return false;
+      if (typeof evidenceTimeRange.fromMs === 'number' && ts < evidenceTimeRange.fromMs) return false;
+      if (typeof evidenceTimeRange.toMs === 'number' && ts > evidenceTimeRange.toMs) return false;
+      return true;
+    };
+
+    return historyList.filter((e) => matchesFolder(e) && matchesTimeRange(e));
+  }, [historyList, evidenceFolder, evidenceTimeRange]);
+
+  // Chia nhóm ảnh bằng chứng theo từng ngày (DD/MM/YYYY — ngày mới nhất lên trên)
+  const groupedEvidenceByDate = useMemo(() => {
+    const todayIso = formatVnInputDate(0, mountTimestamp);
+    const yesterdayIso = formatVnInputDate(1, mountTimestamp);
+    const toDisplay = (iso: string) => {
+      const [y, m, d] = iso.split('-');
+      return `${d}/${m}/${y}`;
+    };
+    const todayKey = toDisplay(todayIso);
+    const yesterdayKey = toDisplay(yesterdayIso);
+
+    const groups = new Map<string, { dateKey: string; sortTs: number; items: AiEvidenceItem[] }>();
+    for (const item of folderFilteredHistory) {
+      const dateKey = getEvidenceVnDateKey(item, language);
+      const ts = getEvidenceItemTimestamp(item);
+      const existing = groups.get(dateKey);
+      if (existing) {
+        existing.items.push(item);
+        if (ts > existing.sortTs) existing.sortTs = ts;
+      } else {
+        groups.set(dateKey, { dateKey, sortTs: ts, items: [item] });
+      }
     }
-    if (evidenceFolder === 'YELLOW') {
-      return historyList.filter(e => !isUnknownEvidence(e) && (e.alertLevel === 'YELLOW' || e.folder === 'YELLOW' || e.severity === 'LOW' || e.type === 'SLOW_BLINK'));
-    }
-    if (evidenceFolder === 'ORANGE') {
-      return historyList.filter(e => !isUnknownEvidence(e) && (e.alertLevel === 'ORANGE' || e.folder === 'ORANGE' || (e.mar && e.mar >= 0.85) || e.typeName.includes('Ngáp sâu')));
-    }
-    if (evidenceFolder === 'RED') {
-      return historyList.filter(e => !isUnknownEvidence(e) && (e.alertLevel === 'RED' || e.folder === 'RED' || e.severity === 'HIGH' || e.type === 'DROWSY' || e.type === 'HEAD_DROP'));
-    }
-    return historyList;
-  }, [historyList, evidenceFolder]);
+
+    return Array.from(groups.values())
+      .sort((a, b) => b.sortTs - a.sortTs)
+      .map((g) => {
+        const label =
+          g.dateKey === todayKey
+            ? (language === 'vi' ? `Hôm nay · ${g.dateKey}` : `Today · ${g.dateKey}`)
+            : g.dateKey === yesterdayKey
+              ? (language === 'vi' ? `Hôm qua · ${g.dateKey}` : `Yesterday · ${g.dateKey}`)
+              : g.dateKey;
+        const times = g.items.map((it) => it.time).filter(Boolean);
+        const earliest = times.length > 0 ? times[times.length - 1] : '';
+        const latest = times.length > 0 ? times[0] : '';
+        const timeSpan =
+          earliest && latest && earliest !== latest ? `${earliest} – ${latest}` : latest || '';
+        return {
+          ...g,
+          label,
+          timeSpan,
+        };
+      });
+  }, [folderFilteredHistory, language, mountTimestamp]);
 
   // Lọc danh sách xe theo từ khóa và trạng thái
   const filteredVehicles = useMemo(() => {
@@ -2838,13 +3054,13 @@ export default function LiveTracking() {
                 {/* CỘT TRÁI: HÌNH ẢNH BẰNG CHỨNG */}
                 <div className="lg:col-span-7 flex flex-col">
                   {currentEvidence && currentEvidence.image ? (
-                    <div className="relative rounded-xl overflow-hidden bg-slate-950 border border-slate-200/80 group flex-1 min-h-[290px] flex items-center justify-center">
+                    <div className="relative rounded-xl overflow-hidden bg-slate-950 border border-slate-200/80 group flex-1 min-h-[18rem] flex items-center justify-center">
                       <img
                         src={resolveImageUrl(currentEvidence.image)}
                         alt={formatEvidenceTypeName(currentEvidence.typeName)}
                         fetchPriority="high"
                         decoding="sync"
-                        className="w-full h-full max-h-[360px] object-contain bg-black cursor-pointer"
+                        className="w-full h-full max-h-[min(32rem,48dvh)] object-contain bg-black cursor-pointer"
                         onClick={() => setLightboxImage(resolveImageUrl(currentEvidence.image))}
                         onError={(e) => {
                           const target = e.currentTarget;
@@ -2866,7 +3082,7 @@ export default function LiveTracking() {
                       </button>
                     </div>
                   ) : (
-                    <div className="rounded-xl bg-slate-900 flex-1 min-h-[290px] flex flex-col items-center justify-center p-8 text-center space-y-2.5">
+                    <div className="rounded-xl bg-slate-900 flex-1 min-h-[18rem] flex flex-col items-center justify-center p-8 text-center space-y-2.5">
                       <div className="w-12 h-12 rounded-xl bg-emerald-500/15 flex items-center justify-center text-emerald-400">
                         <ShieldCheck className="w-6 h-6" />
                       </div>
@@ -3176,115 +3392,272 @@ export default function LiveTracking() {
                 </div>
               </div>
 
-              {/* Lưới ảnh bằng chứng tối giản */}
+              {/* Bộ lọc chia ảnh theo Ngày & Khung giờ tự lựa chọn */}
+              <div className="mb-4 p-2.5 sm:p-3 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 uppercase tracking-wide mr-1">
+                      <Calendar className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                      <span>{language === 'vi' ? 'Lọc theo ngày:' : 'Filter by date:'}</span>
+                    </span>
+                    {(
+                      [
+                        { key: 'ALL', label: language === 'vi' ? 'Tất cả ngày' : 'All dates' },
+                        { key: 'TODAY', label: language === 'vi' ? 'Hôm nay' : 'Today' },
+                        { key: 'YESTERDAY', label: language === 'vi' ? 'Hôm qua' : 'Yesterday' },
+                        { key: 'LAST_7_DAYS', label: language === 'vi' ? '7 ngày' : 'Last 7 days' },
+                        { key: 'CUSTOM', label: language === 'vi' ? 'Tự chọn' : 'Custom' },
+                      ] as const
+                    ).map((preset) => (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        onClick={() => applyEvidenceDatePreset(preset.key)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer whitespace-nowrap ${
+                          evidenceDatePreset === preset.key
+                            ? 'bg-sky-600 border-sky-600 text-white shadow-2xs'
+                            : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-2 ml-auto">
+                    <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                      {language === 'vi'
+                        ? `${groupedEvidenceByDate.length} ngày · ${folderFilteredHistory.length} ảnh`
+                        : `${groupedEvidenceByDate.length} days · ${folderFilteredHistory.length} photos`}
+                    </span>
+
+                    {evidenceTimeRange.isFiltered && (
+                      <button
+                        type="button"
+                        onClick={() => applyEvidenceDatePreset('ALL')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-[11px] font-semibold text-slate-600 hover:text-rose-700 transition cursor-pointer whitespace-nowrap"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>{language === 'vi' ? 'Đặt lại' : 'Reset'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Chỉ hiển thị khung tự chọn Từ ngày/giờ → Đến ngày/giờ khi ấn nút "Tự chọn" */}
+                {evidenceDatePreset === 'CUSTOM' && (
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-slate-500 uppercase whitespace-nowrap">
+                        {language === 'vi' ? 'Từ:' : 'From:'}
+                      </span>
+                      <input
+                        type="date"
+                        value={evidenceStartDate}
+                        onChange={(e) => setEvidenceStartDate(e.target.value)}
+                        aria-label={language === 'vi' ? 'Từ ngày' : 'From date'}
+                        className={`h-8 px-2 rounded-lg border text-xs font-mono font-semibold bg-white focus:outline-none focus:ring-2 cursor-pointer ${
+                          evidenceTimeRange.error
+                            ? 'border-rose-400 text-rose-700 focus:ring-rose-300'
+                            : 'border-slate-200 text-slate-700 focus:ring-sky-400'
+                        }`}
+                      />
+                      <input
+                        type="time"
+                        value={evidenceStartTime}
+                        onChange={(e) => setEvidenceStartTime(e.target.value || '00:00')}
+                        aria-label={language === 'vi' ? 'Từ giờ' : 'From time'}
+                        className={`h-8 px-2 rounded-lg border text-xs font-mono font-semibold bg-white focus:outline-none focus:ring-2 cursor-pointer ${
+                          evidenceTimeRange.error
+                            ? 'border-rose-400 text-rose-700 focus:ring-rose-300'
+                            : 'border-slate-200 text-slate-700 focus:ring-sky-400'
+                        }`}
+                      />
+                    </div>
+
+                    <span className="text-slate-400 text-xs font-bold select-none">→</span>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-slate-500 uppercase whitespace-nowrap">
+                        {language === 'vi' ? 'Đến:' : 'To:'}
+                      </span>
+                      <input
+                        type="date"
+                        value={evidenceEndDate}
+                        onChange={(e) => setEvidenceEndDate(e.target.value)}
+                        aria-label={language === 'vi' ? 'Đến ngày' : 'To date'}
+                        className={`h-8 px-2 rounded-lg border text-xs font-mono font-semibold bg-white focus:outline-none focus:ring-2 cursor-pointer ${
+                          evidenceTimeRange.error
+                            ? 'border-rose-400 text-rose-700 focus:ring-rose-300'
+                            : 'border-slate-200 text-slate-700 focus:ring-sky-400'
+                        }`}
+                      />
+                      <input
+                        type="time"
+                        value={evidenceEndTime}
+                        onChange={(e) => setEvidenceEndTime(e.target.value || '23:59')}
+                        aria-label={language === 'vi' ? 'Đến giờ' : 'To time'}
+                        className={`h-8 px-2 rounded-lg border text-xs font-mono font-semibold bg-white focus:outline-none focus:ring-2 cursor-pointer ${
+                          evidenceTimeRange.error
+                            ? 'border-rose-400 text-rose-700 focus:ring-rose-300'
+                            : 'border-slate-200 text-slate-700 focus:ring-sky-400'
+                        }`}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {evidenceTimeRange.error && (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{evidenceTimeRange.error}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Lưới ảnh bằng chứng chia rõ theo từng ngày */}
               {folderFilteredHistory.length === 0 ? (
                 <div className="py-10 px-4 flex flex-col items-center justify-center text-center bg-slate-50 rounded-xl border border-dashed border-slate-200">
                   <Camera className="w-6 h-6 text-slate-400 mb-2" />
-                  <h4 className="text-sm font-semibold text-slate-700">{t('tracking.emptyFolderTitle')}</h4>
-                  <p className="text-xs text-slate-400 max-w-sm mt-1">{t('tracking.emptyFolderDesc')}</p>
+                  <h4 className="text-sm font-semibold text-slate-700">
+                    {evidenceTimeRange.isFiltered
+                      ? (language === 'vi' ? 'Không có ảnh sự cố trong khoảng thời gian đã chọn' : 'No incident photos in selected time range')
+                      : t('tracking.emptyFolderTitle')}
+                  </h4>
+                  <p className="text-xs text-slate-400 max-w-sm mt-1">
+                    {evidenceTimeRange.isFiltered
+                      ? (language === 'vi' ? 'Hãy mở rộng khoảng ngày/giờ hoặc bấm Đặt lại để xem toàn bộ lịch sử.' : 'Try expanding the date/time range or click Reset to view all history.')
+                      : t('tracking.emptyFolderDesc')}
+                  </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-                  {folderFilteredHistory.map((item, idx) => {
-                    const isUnknown = isUnknownEvidence(item);
-                    const isRed = !isUnknown && (item.alertLevel === 'RED' || item.severity === 'HIGH');
-                    const isOrange = !isUnknown && !isRed && (item.alertLevel === 'ORANGE' || (item.mar && item.mar >= 0.85));
-                    const isActivePreview = previewEvidence?.id === item.id;
-
-                    return (
-                      <div
-                        key={`evidence-${item.id}-${idx}`}
-                        onClick={() => {
-                          setIsNewAlertFlash(false);
-                          setPreviewEvidence(item);
-                        }}
-                        className={`bg-white rounded-xl border overflow-hidden transition cursor-pointer group flex flex-col ${
-                          isActivePreview
-                            ? 'border-sky-500 ring-2 ring-sky-200'
-                            : 'border-slate-200/80 hover:border-slate-300'
-                        }`}
-                      >
-                        <div className="relative h-36 bg-slate-900 overflow-hidden">
-                          <img
-                            src={resolveImageUrl(item.image)}
-                            alt={item.typeName}
-                            loading="lazy"
-                            decoding="async"
-                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                            onError={(e) => {
-                              const target = e.currentTarget;
-                              if (!target.src.startsWith('data:image')) {
-                                target.src = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='1.5'><rect width='18' height='18' x='3' y='3' rx='2'/><circle cx='8.5' cy='8.5' r='1.5'/><path d='m21 15-5-5L5 21'/></svg>";
-                              }
-                            }}
-                          />
-
-                          {/* Nhãn mức độ nhỏ gọn */}
-                          <span
-                            className={`absolute top-2 left-2 text-[10px] font-semibold px-2 py-0.5 rounded-md ${
-                              isUnknown
-                                ? 'bg-slate-600/90 text-white'
-                                : isRed
-                                  ? 'bg-rose-600/90 text-white'
-                                  : isOrange
-                                    ? 'bg-orange-500/90 text-white'
-                                    : 'bg-amber-500/90 text-white'
-                            }`}
-                          >
-                            {isUnknown
-                              ? 'Unknown'
-                              : isRed
-                                ? (language === 'vi' ? 'Đỏ' : 'Red')
-                                : isOrange
-                                  ? (language === 'vi' ? 'Cam' : 'Orange')
-                                  : (language === 'vi' ? 'Vàng' : 'Yellow')}
+                <div className="space-y-5">
+                  {groupedEvidenceByDate.map((group) => (
+                    <div key={`ev-day-${group.dateKey}`} className="space-y-2.5">
+                      {/* Thanh phân tách nhóm ảnh theo từng ngày */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200/70">
+                        <div className="flex items-center gap-2">
+                          <Calendar className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                          <span className="text-xs font-bold text-slate-800">{group.label}</span>
+                          <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600 tabular-nums">
+                            {group.items.length} {language === 'vi' ? 'ảnh' : 'photos'}
                           </span>
-
-                          {/* Nút phóng to khi hover */}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setIsNewAlertFlash(false);
-                              setPreviewEvidence(item);
-                              setLightboxImage(resolveImageUrl(item.image));
-                            }}
-                            className="absolute top-2 right-2 p-1.5 bg-slate-900/75 hover:bg-slate-900 rounded-md text-white opacity-0 group-hover:opacity-100 transition cursor-pointer"
-                            title={t('tracking.zoom')}
-                            aria-label={t('tracking.zoom')}
-                          >
-                            <ZoomIn className="w-3.5 h-3.5" />
-                          </button>
                         </div>
-
-                        <div className="p-2.5 flex flex-col gap-1.5">
-                          <p className="font-semibold text-slate-800 text-xs truncate">
-                            {formatEvidenceTypeName(item.typeName)}
-                          </p>
-                          <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 tabular-nums">
-                            <span>{item.time}</span>
-                            <span>{item.duration || '—'}</span>
-                          </div>
-                          <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
-                            {isUnknown ? (
-                              <span className="text-slate-500">
-                                {language === 'vi' ? 'Không phát hiện khuôn mặt' : 'No face detected'}
-                              </span>
-                            ) : (
-                              <>
-                                <span>
-                                  EAR <strong className={item.ear && item.ear < 0.25 ? 'text-rose-600' : 'text-slate-700'}>{item.ear?.toFixed(2) || '0.28'}</strong>
-                                </span>
-                                <span>
-                                  MAR <strong className={item.mar && item.mar >= 0.85 ? 'text-orange-600' : 'text-slate-700'}>{item.mar?.toFixed(2) || '0.18'}</strong>
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </div>
+                        {group.timeSpan && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-500 tabular-nums">
+                            <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span>{group.timeSpan}</span>
+                          </span>
+                        )}
                       </div>
-                    );
-                  })}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                        {group.items.map((item, idx) => {
+                          const isUnknown = isUnknownEvidence(item);
+                          const isRed = !isUnknown && (item.alertLevel === 'RED' || item.severity === 'HIGH');
+                          const isOrange = !isUnknown && !isRed && (item.alertLevel === 'ORANGE' || (item.mar && item.mar >= 0.85));
+                          const isActivePreview = previewEvidence?.id === item.id;
+
+                          return (
+                            <div
+                              key={`evidence-${group.dateKey}-${item.id}-${idx}`}
+                              onClick={() => {
+                                setIsNewAlertFlash(false);
+                                setPreviewEvidence(item);
+                              }}
+                              className={`bg-white rounded-xl border overflow-hidden transition cursor-pointer group flex flex-col ${
+                                isActivePreview
+                                  ? 'border-sky-500 ring-2 ring-sky-200'
+                                  : 'border-slate-200/80 hover:border-slate-300'
+                              }`}
+                            >
+                              <div className="relative h-36 bg-slate-900 overflow-hidden">
+                                <img
+                                  src={resolveImageUrl(item.image)}
+                                  alt={item.typeName}
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                                  onError={(e) => {
+                                    const target = e.currentTarget;
+                                    if (!target.src.startsWith('data:image')) {
+                                      target.src = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='1.5'><rect width='18' height='18' x='3' y='3' rx='2'/><circle cx='8.5' cy='8.5' r='1.5'/><path d='m21 15-5-5L5 21'/></svg>";
+                                    }
+                                  }}
+                                />
+
+                                {/* Nhãn mức độ nhỏ gọn */}
+                                <span
+                                  className={`absolute top-2 left-2 text-[10px] font-semibold px-2 py-0.5 rounded-md ${
+                                    isUnknown
+                                      ? 'bg-slate-600/90 text-white'
+                                      : isRed
+                                        ? 'bg-rose-600/90 text-white'
+                                        : isOrange
+                                          ? 'bg-orange-500/90 text-white'
+                                          : 'bg-amber-500/90 text-white'
+                                  }`}
+                                >
+                                  {isUnknown
+                                    ? 'Unknown'
+                                    : isRed
+                                      ? (language === 'vi' ? 'Đỏ' : 'Red')
+                                      : isOrange
+                                        ? (language === 'vi' ? 'Cam' : 'Orange')
+                                        : (language === 'vi' ? 'Vàng' : 'Yellow')}
+                                </span>
+
+                                {/* Nút phóng to khi hover */}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setIsNewAlertFlash(false);
+                                    setPreviewEvidence(item);
+                                    setLightboxImage(resolveImageUrl(item.image));
+                                  }}
+                                  className="absolute top-2 right-2 p-1.5 bg-slate-900/75 hover:bg-slate-900 rounded-md text-white opacity-0 group-hover:opacity-100 transition cursor-pointer"
+                                  title={t('tracking.zoom')}
+                                  aria-label={t('tracking.zoom')}
+                                >
+                                  <ZoomIn className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+
+                              <div className="p-2.5 flex flex-col gap-1.5">
+                                <p className="font-semibold text-slate-800 text-xs truncate">
+                                  {formatEvidenceTypeName(item.typeName)}
+                                </p>
+                                <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 tabular-nums">
+                                  <span>{item.time}</span>
+                                  <span>{item.duration || '—'}</span>
+                                </div>
+                                <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
+                                  {isUnknown ? (
+                                    <span className="text-slate-500">
+                                      {language === 'vi' ? 'Không phát hiện khuôn mặt' : 'No face detected'}
+                                    </span>
+                                  ) : (
+                                    <>
+                                      <span>
+                                        EAR <strong className={item.ear && item.ear < 0.25 ? 'text-rose-600' : 'text-slate-700'}>{item.ear?.toFixed(2) || '0.28'}</strong>
+                                      </span>
+                                      <span>
+                                        MAR <strong className={item.mar && item.mar >= 0.85 ? 'text-orange-600' : 'text-slate-700'}>{item.mar?.toFixed(2) || '0.18'}</strong>
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </section>
