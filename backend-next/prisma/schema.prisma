@@ -339,14 +339,15 @@ model UserAccessDevice {
 }
 
 model CoreAdmin {
-  id           Int      @id @default(autoincrement()) @map("adminid")
-  username     String   @unique @map("username") @db.VarChar(50)
-  passwordHash String   @map("passwordhash") @db.VarChar(255)
-  fullName     String   @map("fullname") @db.VarChar(100)
-  email        String   @unique @map("email") @db.VarChar(100)
-  role         String   @default("SUPER_ADMIN") @map("role") @db.VarChar(30)
-  status       String   @default("ACTIVE") @map("status") @db.VarChar(20)
-  createdAt    DateTime @default(now()) @map("createdat")
+  id           Int       @id @default(autoincrement()) @map("adminid")
+  username     String    @unique @map("username") @db.VarChar(50)
+  passwordHash String    @map("passwordhash") @db.VarChar(255)
+  fullName     String    @map("fullname") @db.VarChar(100)
+  email        String    @unique @map("email") @db.VarChar(100)
+  role         String    @default("SUPER_ADMIN") @map("role") @db.VarChar(30)
+  status       String    @default("ACTIVE") @map("status") @db.VarChar(20)
+  lastLoginAt  DateTime? @map("lastloginat")
+  createdAt    DateTime  @default(now()) @map("createdat")
 
   @@map("coreadmins")
 }

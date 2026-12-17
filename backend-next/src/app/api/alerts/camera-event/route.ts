@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
 import RoleGuard from '@/common/security/RoleGuard';
+import PlanGuard from '@/common/security/PlanGuard';
 import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import AlertService from '@/alert/service/AlertService';
 
@@ -15,6 +16,7 @@ export async function POST(request: NextRequest) {
   try {
     const user = await RoleGuard.requireAuth(request);
     RoleGuard.requireWriteAccess(user);
+    await PlanGuard.requireAiFeature(user.organizationId);
     const body = await request.json();
 
     const result = await AlertService.saveCameraAlertForOrg(user.organizationId, body);

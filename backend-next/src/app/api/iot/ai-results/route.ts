@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import ApiResponse from '@/common/response/ApiResponse';
 import DeviceAuthenticationFilter from '@/common/security/DeviceAuthenticationFilter';
+import PlanGuard from '@/common/security/PlanGuard';
 import { handleApiError } from '@/common/errors/ApiErrorHandler';
 import AiResultService from '@/ai/service/AiResultService';
 
@@ -11,6 +12,7 @@ import AiResultService from '@/ai/service/AiResultService';
 export async function POST(request: NextRequest) {
   try {
     const deviceContext = await DeviceAuthenticationFilter.authenticate(request);
+    await PlanGuard.requireAiFeature(deviceContext.organizationId);
     const body = await request.json();
 
     await AiResultService.saveAiResult(body, deviceContext);
