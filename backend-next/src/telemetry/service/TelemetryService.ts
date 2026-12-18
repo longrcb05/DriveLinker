@@ -10,6 +10,11 @@ import { AppError } from '@/common/errors/ApiErrorHandler';
  * Tương ứng 1:1 với com.drivelinker.telemetry.service.TelemetryService trong Java.
  */
 export class TelemetryService {
+  /**
+   * Tiếp nhận và lưu tọa độ GPS từ thiết bị IoT:
+   * - Chặn tọa độ lỗi (0, 0) và kiểm tra Idempotency theo eventId.
+   * - Dùng prisma.$transaction ghi đồng thời vào GpsLog (lịch sử) và Vehicle (vị trí hiện tại).
+   */
   public static async saveGpsLog(request: GpsLogRequest, deviceId: number): Promise<void> {
     const parsed = telemetryPayloadSchema.parse(request);
     if (parsed.latitude === 0 && parsed.longitude === 0) {

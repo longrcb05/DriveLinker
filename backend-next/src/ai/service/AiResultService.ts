@@ -11,6 +11,11 @@ import AiLiveStateManager from '@/ai/service/AiLiveStateManager';
  * Tương ứng 1:1 với com.drivelinker.ai.service.AiResultService trong Java.
  */
 export class AiResultService {
+  /**
+   * Lưu kết quả phân tích hành vi AI (buồn ngủ, EAR, MAR, tư thế đầu) từ thiết bị IoT:
+   * - Đồng bộ trạng thái live qua AiLiveStateManager (và persist DB trên Cloud Serverless).
+   * - Chống ghi trùng gói tin bằng Idempotency check theo eventId.
+   */
   public static async saveAiResult(
     request: AiResultRequest,
     deviceOrId: number | AuthenticatedDeviceContext

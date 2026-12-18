@@ -34,6 +34,10 @@ function buildDayRange(dateStr: string): { gte: Date; lte: Date } {
   };
 }
 
+/**
+ * Xây dựng bộ lọc khoảng thời gian (gte / lte) theo múi giờ Việt Nam (UTC+7),
+ * hỗ trợ lọc 1 ngày đơn lẻ (date) hoặc khoảng từ ngày -> đến ngày (startDate, endDate).
+ */
 export function buildDateRangeFilter(params: {
   date?: string;
   startDate?: string;

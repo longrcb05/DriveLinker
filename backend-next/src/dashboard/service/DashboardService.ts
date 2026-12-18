@@ -25,6 +25,9 @@ const MAX_JOURNEY_SPAN_MS = 90 * 24 * 60 * 60 * 1000; // Tối đa 90 ngày mỗ
  * Tương ứng 1:1 với com.drivelinker.dashboard.service.DashboardService trong Java.
  */
 export class DashboardService {
+  /**
+   * Chuẩn hóa khung thời gian xem lại lộ trình (1h, 4h, 8h, 24h hoặc custom tối đa 90 ngày).
+   */
   public static resolveJourneyTimeRange(
     rangeParam?: string | null,
     fromParam?: string | null,
@@ -70,6 +73,9 @@ export class DashboardService {
     return { range: 'custom', from, to };
   }
 
+  /**
+   * Thống kê tổng quan KPI trang Tổng quan (/overview): tổng xe, xe sẵn sàng/đang thuê/bảo trì, hợp đồng ACTIVE và cảnh báo mở.
+   */
   public static async getSummary(orgId: number): Promise<DashboardSummaryResponse> {
     const [
       totalVehicles,
@@ -114,6 +120,9 @@ export class DashboardService {
     return res;
   }
 
+  /**
+   * Truy xuất lịch sử hành trình chi tiết của phương tiện từ GpsLog, tính tổng quãng đường (Haversine) và đổi tên đường (ReverseGeocode).
+   */
   public static async getVehicleJourneyDetailed(
     vehicleId: number,
     organizationId: number,
@@ -265,6 +274,9 @@ export class DashboardService {
     };
   }
 
+  /**
+   * Lấy danh sách các điểm tọa độ lộ trình (JourneyPointDto) của phương tiện trong khoảng thời gian yêu cầu.
+   */
   public static async getVehicleJourney(
     vehicleId: number,
     organizationId: number,

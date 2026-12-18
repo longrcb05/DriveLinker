@@ -30,6 +30,9 @@ export class CustomerService {
     }
   }
 
+  /**
+   * Thêm khách hàng thuê xe mới thuộc doanh nghiệp (kiểm tra trùng SĐT và CCCD trong cùng organizationId).
+   */
   public static async createCustomer(
     request: CustomerRequest,
     organizationId: number
@@ -82,6 +85,9 @@ export class CustomerService {
     return new CustomerResponse(newCustomer);
   }
 
+  /**
+   * Lấy danh sách toàn bộ khách hàng thuộc doanh nghiệp hiện tại.
+   */
   public static async getAllCustomer(orgId: number): Promise<CustomerResponse[]> {
     const listFromDB = await prisma.customer.findMany({
       where: { organizationId: orgId },
@@ -92,6 +98,9 @@ export class CustomerService {
     return listFromDB.map((cus) => new CustomerResponse(cus));
   }
 
+  /**
+   * Lấy thông tin chi tiết một khách hàng theo ID (đảm bảo cô lập dữ liệu đúng doanh nghiệp).
+   */
   public static async getCustomerById(customerId: number, orgId: number): Promise<CustomerResponse> {
     const customer = await prisma.customer.findFirst({
       where: {
@@ -107,6 +116,9 @@ export class CustomerService {
     return new CustomerResponse(customer);
   }
 
+  /**
+   * Cập nhật thông tin khách hàng (kiểm tra trùng SĐT/CCCD trong nội bộ doanh nghiệp).
+   */
   public static async updateCustomer(
     customerId: number,
     orgId: number,
@@ -184,6 +196,9 @@ export class CustomerService {
     return new CustomerResponse(updated);
   }
 
+  /**
+   * Xóa hồ sơ khách hàng (chặn xóa nếu khách đang có hợp đồng thuê xe liên kết).
+   */
   public static async deleteCustomer(customerId: number, orgId: number): Promise<void> {
     const existing = await prisma.customer.findFirst({
       where: { id: customerId, organizationId: orgId },

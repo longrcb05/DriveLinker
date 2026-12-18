@@ -126,6 +126,9 @@ export class VehicleService {
     }
   }
 
+  /**
+   * Thêm phương tiện mới vào đội xe của doanh nghiệp (kiểm tra định dạng biển số, trùng biển số và thông số kỹ thuật).
+   */
   public static async createVehicle(
     request: VehicleRequest,
     organizationId: number
@@ -193,6 +196,9 @@ export class VehicleService {
     },
   };
 
+  /**
+   * Lấy toàn bộ danh sách phương tiện thuộc doanh nghiệp kèm thiết bị GPS / Camera AI đang gắn trên xe.
+   */
   public static async getAllVehicle(orgId: number): Promise<VehicleResponse[]> {
     // Nguồn dữ liệu chuẩn duy nhất cho tài xế phụ trách phương tiện nằm trực tiếp tại bảng vehicles (Fleet Management)
     const listFromDB = await prisma.vehicle.findMany({
@@ -205,6 +211,9 @@ export class VehicleService {
     return listFromDB.map((v) => new VehicleResponse(v));
   }
 
+  /**
+   * Lấy thông tin chi tiết một phương tiện theo ID (đảm bảo cô lập dữ liệu đúng doanh nghiệp).
+   */
   public static async getVehicleById(vehicleId: number, orgId: number): Promise<VehicleResponse> {
     const vehicle = await prisma.vehicle.findFirst({
       where: {
@@ -221,6 +230,9 @@ export class VehicleService {
     return new VehicleResponse(vehicle);
   }
 
+  /**
+   * Cập nhật thông tin phương tiện (chặn đổi trạng thái khi có hợp đồng ACTIVE/CONFIRMED và cấm gán tay RENTED).
+   */
   public static async updateVehicle(
     vehicleId: number,
     orgId: number,
@@ -321,6 +333,9 @@ export class VehicleService {
     return new VehicleResponse(updated);
   }
 
+  /**
+   * Xóa phương tiện khỏi hệ thống (chặn xóa nếu xe đang có hợp đồng ACTIVE hoặc CONFIRMED).
+   */
   public static async deleteVehicle(vehicleId: number, orgId: number): Promise<void> {
     const existing = await prisma.vehicle.findFirst({
       where: { id: vehicleId, organizationId: orgId },
@@ -339,6 +354,9 @@ export class VehicleService {
     await prisma.vehicle.delete({ where: { id: vehicleId } });
   }
 
+  /**
+   * Nghiệm thu phương tiện sau thu hồi hoặc bảo trì (chỉ nhận xe PENDING_INSPECTION / MAINTENANCE -> AVAILABLE hoặc MAINTENANCE).
+   */
   public static async inspectVehicle(
     vehicleId: number,
     orgId: number,

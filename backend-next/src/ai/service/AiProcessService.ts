@@ -146,6 +146,9 @@ function isPidAlive(pid: number | null): boolean {
  * Service quản lý tiến trình DriverLinkerAI cục bộ (start/stop/status).
  */
 export class AiProcessService {
+  /**
+   * Lấy trạng thái tiến trình Camera AI cục bộ (local Python) đang lưu trong bộ nhớ cache.
+   */
   static getCachedLocalStatus(): { isRunning: boolean; pid: number | null } {
     const cached = getOsProcessCache();
     if (Date.now() - cached.checkedAt < 4000) {
@@ -159,6 +162,9 @@ export class AiProcessService {
     return { isRunning, pid };
   }
 
+  /**
+   * Khởi chạy tiến trình Python DriverLinkerAI cục bộ (local) gắn với mã thiết bị deviceCode.
+   */
   static async startLocalCamera(deviceCode: string) {
     const existingPids = findRunningMainPyPids();
     if (existingPids.length > 0) {
@@ -237,6 +243,9 @@ export class AiProcessService {
     };
   }
 
+  /**
+   * Dừng tiến trình Python DriverLinkerAI cục bộ đang chạy theo deviceCode.
+   */
   static stopLocalCamera(deviceCode: string) {
     const pidsToKill = new Set<number>(findRunningMainPyPids());
     if (globalForAiProcess.__driverLinkerAiPid) {

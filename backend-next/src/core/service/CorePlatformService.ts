@@ -58,6 +58,9 @@ export class CorePlatformService {
   // ========================
   // 1. CORE ADMIN ACCOUNTS
   // ========================
+  /**
+   * Lấy danh sách tài khoản Core Admin (tự động dọn chuỗi trong ngoặc đơn và trả kèm lastLoginAt / lastLogin).
+   */
   static async getCoreAccounts() {
     const list = await prisma.coreAdmin.findMany({
       orderBy: { createdAt: 'desc' },
@@ -90,6 +93,9 @@ export class CorePlatformService {
     });
   }
 
+  /**
+   * Tạo tài khoản quản trị viên nền tảng lõi (CoreAdmin) mới với mật khẩu băm bcrypt.
+   */
   static async createCoreAccount(data: {
     username: string;
     password: string;
@@ -140,6 +146,9 @@ export class CorePlatformService {
     };
   }
 
+  /**
+   * Cập nhật trạng thái (ACTIVE/LOCKED), vai trò hoặc đổi mật khẩu tài khoản Core Admin (chặn tự khóa chính mình).
+   */
   static async updateCoreAccountStatus(
     targetId: number,
     actorId: number,
@@ -197,6 +206,9 @@ export class CorePlatformService {
   // ========================
   // 2. HARDWARE DEVICE INVENTORY
   // ========================
+  /**
+   * Lấy danh sách toàn bộ thiết bị phần cứng (GPS / Camera AI) trong kho và lịch sử gắn/tháo gần nhất.
+   */
   static async getDevices() {
     const devices = await prisma.device.findMany({
       include: {
@@ -233,6 +245,9 @@ export class CorePlatformService {
     }));
   }
 
+  /**
+   * Nhập thiết bị phần cứng mới vào kho (kiểm tra IMEI 15 chữ số, chống trùng mã thiết bị/IMEI/Serial).
+   */
   static async createDevice(data: {
     deviceCode: string;
     deviceType: string;
@@ -290,6 +305,9 @@ export class CorePlatformService {
     };
   }
 
+  /**
+   * Cập nhật trạng thái kho/hoạt động hoặc thông tin IMEI/Serial của thiết bị và xóa cache xác thực ngay lập tức.
+   */
   static async updateDevice(
     deviceId: number,
     data: { inventoryStatus?: string; status?: string; imei?: string; serialNumber?: string }
@@ -321,6 +339,11 @@ export class CorePlatformService {
     return safeDevice;
   }
 
+  /**
+   * Gắn thiết bị vào doanh nghiệp/phương tiện hoặc tháo về kho IN_STOCK:
+   * - Chặn gắn trùng loại (tối đa 1 Camera AI + 1 GPS/xe), chặn thiết bị FAULTY.
+   * - Lưu lịch sử DeviceLinkHistory và xóa cache xác thực DeviceAuthenticationFilter.
+   */
   static async assignDevice(
     deviceId: number,
     adminId: number,
@@ -472,6 +495,9 @@ export class CorePlatformService {
   // ========================
   // 3. TENANTS & BILLING
   // ========================
+  /**
+   * Cập nhật thông tin doanh nghiệp (Tenant), hạng gói SaaS (STARTER/ENTERPRISE), ngày hết hạn và trạng thái hoạt động.
+   */
   static async updateTenant(
     tenantId: number,
     data: {
@@ -555,6 +581,9 @@ export class CorePlatformService {
     };
   }
 
+  /**
+   * Xóa doanh nghiệp an toàn trong Transaction: tháo toàn bộ phần cứng về kho IN_STOCK (không xóa thiết bị vật lý) rồi xóa dữ liệu phụ thuộc theo thứ tự khóa ngoại.
+   */
   static async deleteTenant(tenantId: number) {
     const org = await prisma.organization.findUnique({ where: { id: tenantId } });
     if (!org) throw new Error('Không tìm thấy doanh nghiệp cần xóa.');
@@ -732,6 +761,9 @@ export class CorePlatformService {
     });
   }
 
+  /**
+   * Lấy danh sách hóa đơn cước phí SaaS kèm thông tin dư nợ, kỳ hạn 6T/12T và ảnh minh chứng VietQR từ AuditLog.
+   */
   static async getBillingInvoices() {
     await this.migrateLegacyMonthlySeedInvoices();
 
@@ -832,6 +864,9 @@ export class CorePlatformService {
     });
   }
 
+  /**
+   * Tạo hóa đơn cước phí SaaS mới, tự động đẩy ảnh biên lai VietQR lên Cloudinary (BillingProofs) và gia hạn gói doanh nghiệp.
+   */
   static async createBillingInvoice(data: {
     organizationId?: number;
     companyCode?: string;
@@ -973,6 +1008,9 @@ export class CorePlatformService {
     };
   }
 
+  /**
+   * Xóa hóa đơn cước phí và dọn sạch bản ghi metadata liên quan trong AuditLog.
+   */
   static async deleteBillingInvoice(invoiceId: number) {
     const existing = await prisma.billingInvoice.findUnique({
       where: { id: BigInt(invoiceId) },
@@ -991,6 +1029,9 @@ export class CorePlatformService {
     return { id: Number(existing.id), invoiceCode: existing.invoiceCode, deleted: true };
   }
 
+  /**
+   * Thanh toán / gạch nợ hóa đơn theo từng đợt (PENDING -> PARTIAL -> PAID), chặn trả vượt dư nợ và tự đẩy ảnh biên lai lên Cloudinary.
+   */
   static async settleBillingInvoice(data: {
     invoiceId?: number;
     invoiceCode?: string;
@@ -1170,6 +1211,9 @@ export class CorePlatformService {
   // ========================
   // 4. SYSTEM AUDIT LOGS
   // ========================
+  /**
+   * Truy xuất nhật ký hệ thống (AuditLog) toàn nền tảng cho Core Admin theo bộ lọc doanh nghiệp và hành động.
+   */
   static async getSystemAuditLogs(filters: {
     organizationId?: number;
     action?: string;
