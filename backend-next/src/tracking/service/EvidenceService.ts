@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import prisma from '@/lib/prisma';
 import AiLiveStateManager from '@/ai/service/AiLiveStateManager';
+import JwtService from '@/common/security/JwtService';
 import { AppError } from '@/common/errors/ApiErrorHandler';
 import { uploadEvidenceToCloudinary } from '@/lib/cloudinaryStorage';
 
@@ -405,6 +406,16 @@ export class EvidenceService {
       take: 200,
     });
 
+    const evidenceToken = await JwtService.signEvidenceToken(organizationId);
+    const signEvidenceUrl = (url?: string | null): string | null => {
+      if (!url) return null;
+      if (url.startsWith('/api/tracking/ai-evidence/file') && !/[?&]token=/.test(url)) {
+        const sep = url.includes('?') ? '&' : '?';
+        return `${url}${sep}token=${encodeURIComponent(evidenceToken)}`;
+      }
+      return url;
+    };
+
     return {
       contractId: contract.id,
       status: contract.status,
@@ -419,7 +430,7 @@ export class EvidenceService {
         alertType: a.alertType,
         severityLevel: a.severityLevel,
         drowsinessScore: a.drowsinessScore,
-        evidenceImageUrl: a.evidenceImageUrl,
+        evidenceImageUrl: signEvidenceUrl(a.evidenceImageUrl),
         latitude: a.latitude,
         longitude: a.longitude,
         resolutionStatus: a.resolutionStatus,
