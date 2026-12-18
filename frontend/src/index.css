@@ -56,7 +56,7 @@ body,
 }
 
 .MobileDrawer::backdrop {
-  background: #020617;
+  background: var(--dl-mobile-backdrop, #020617);
   opacity: calc(var(--drawer-backdrop) * 0.55);
 }
 
@@ -90,8 +90,8 @@ body,
   display: flex;
   flex-direction: column;
   height: 100svh;
-  background: #0f172a;
-  color: #cbd5e1;
+  background: var(--dl-sidebar-bg, #0f172a);
+  color: var(--dl-sidebar-text, #cbd5e1);
   overflow-y: auto;
   scroll-snap-align: start;
   scrollbar-width: none;

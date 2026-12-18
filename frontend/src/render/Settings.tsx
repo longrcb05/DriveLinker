@@ -1195,7 +1195,7 @@ export default function Settings() {
   // --- Kiểm tra quyền truy cập trang ---
   if (!isAdminImpersonating && !isManagerRole(userRole)) {
     return (
-      <div className="flex-1 bg-[#F8FAFC] flex flex-col items-center justify-center p-6 text-center">
+      <div className="flex-1 bg-[var(--dl-page-bg)] flex flex-col items-center justify-center p-6 text-center">
         <ShieldAlert className="w-16 h-16 mx-auto mb-4 text-slate-300" />
         <h2 className="text-2xl font-bold text-slate-700">
           {language === 'vi' ? 'Khu vực Giới hạn' : 'Restricted Area'}
@@ -1210,7 +1210,7 @@ export default function Settings() {
   }
 
   return (
-    <div className="flex-1 overflow-auto bg-[#F8FAFC] p-6 pb-28 font-sans relative">
+    <div className="flex-1 overflow-auto bg-[var(--dl-page-bg)] p-6 pb-28 font-sans relative">
       {/* Toast thông báo góc trên bên phải */}
       {toast && (
         <div
@@ -1263,7 +1263,7 @@ export default function Settings() {
             onClick={() => setActiveTab('GENERAL')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
               activeTab === 'GENERAL'
-                ? 'bg-slate-900 text-white shadow-sm'
+                ? 'bg-[var(--dl-settings-tab-active-bg)] text-[var(--dl-settings-tab-active-text)] shadow-sm'
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
@@ -1276,7 +1276,7 @@ export default function Settings() {
             onClick={() => setActiveTab('ACCOUNTS')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
               activeTab === 'ACCOUNTS'
-                ? 'bg-slate-900 text-white shadow-sm'
+                ? 'bg-[var(--dl-settings-tab-active-bg)] text-[var(--dl-settings-tab-active-text)] shadow-sm'
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
@@ -1298,7 +1298,7 @@ export default function Settings() {
             onClick={() => setActiveTab('DEVICES')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
               activeTab === 'DEVICES'
-                ? 'bg-slate-900 text-white shadow-sm'
+                ? 'bg-[var(--dl-settings-tab-active-bg)] text-[var(--dl-settings-tab-active-text)] shadow-sm'
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
@@ -1316,7 +1316,7 @@ export default function Settings() {
             onClick={() => setActiveTab('LOGS')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
               activeTab === 'LOGS'
-                ? 'bg-slate-900 text-white shadow-sm'
+                ? 'bg-[var(--dl-settings-tab-active-bg)] text-[var(--dl-settings-tab-active-text)] shadow-sm'
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
@@ -1438,7 +1438,7 @@ export default function Settings() {
                       <button
                         type="button"
                         onClick={handleSaveCode}
-                        className="bg-slate-900 text-white px-5 py-2 rounded-lg text-sm font-semibold hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                        className="bg-[var(--dl-settings-btn-bg)] text-white px-5 py-2 rounded-lg text-sm font-semibold hover:bg-[var(--dl-settings-btn-hover)] flex items-center gap-2 cursor-pointer"
                       >
                         <Key className="w-4 h-4" /> {t('settings.saveCodeBtn')}
                       </button>
@@ -1519,7 +1519,7 @@ export default function Settings() {
                       disabled={!isAdminImpersonating}
                       className={`w-11 h-6 rounded-full relative transition-colors shrink-0 ${
                         !isAdminImpersonating ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
-                      } ${coreServices.gpsTracking ? 'bg-sky-500' : 'bg-slate-300'}`}
+                      } ${coreServices.gpsTracking ? 'bg-[var(--dl-settings-toggle-on)]' : 'bg-slate-300'}`}
                     >
                       <span
                         className={`absolute top-1 w-4 h-4 rounded-full bg-white shadow transition-all ${
@@ -1556,7 +1556,7 @@ export default function Settings() {
                       disabled={!isAdminImpersonating}
                       className={`w-11 h-6 rounded-full relative transition-colors shrink-0 ${
                         !isAdminImpersonating ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
-                      } ${coreServices.aiCamera ? 'bg-indigo-600' : 'bg-slate-300'}`}
+                      } ${coreServices.aiCamera ? 'bg-[var(--dl-settings-toggle-on)]' : 'bg-slate-300'}`}
                     >
                       <span
                         className={`absolute top-1 w-4 h-4 rounded-full bg-white shadow transition-all ${

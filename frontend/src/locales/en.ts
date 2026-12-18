@@ -1,3 +1,4 @@
+// [SỬA NỘI DUNG TIẾNG ANH TOÀN HỆ THỐNG] Đổi toàn bộ chữ hiển thị khi chuyển sang chế độ EN ở file này
 export const en = {
   "common": {
     "save": "Save Changes",

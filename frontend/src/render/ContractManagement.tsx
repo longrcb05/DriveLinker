@@ -1060,7 +1060,7 @@ export default function ContractManagement() {
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-[#F8FAFC] relative overflow-hidden">
+    <div className="flex-1 flex flex-col h-full bg-[var(--dl-page-bg)] relative overflow-hidden">
       <style>{`
         .a4-page {
           width: 210mm;
@@ -1141,7 +1141,7 @@ export default function ContractManagement() {
             </h2>
             <button
               onClick={() => navigate('/create-contract')}
-              className="bg-[#0EA5E9] hover:bg-sky-600 text-white px-4 sm:px-5 py-2.5 rounded-lg text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-sm cursor-pointer shrink-0"
+              className="bg-[var(--dl-contract-btn-bg)] hover:bg-[var(--dl-contract-btn-hover)] text-white px-4 sm:px-5 py-2.5 rounded-lg text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-sm cursor-pointer shrink-0"
             >
               <User className="w-4 h-4" /> {t('contracts.createContract')}
             </button>

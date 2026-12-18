@@ -206,6 +206,7 @@ export interface UnifiedPlatformMetrics {
   gpsCount: number;
 }
 
+// [SỬA NỘI DUNG GÓI DỊCH VỤ & BẢNG GIÁ] Đổi tên gói (Cơ bản / Cao cấp), mô tả tính năng & giá 6 tháng / 12 tháng
 export const SERVICE_TIERS: Record<ServiceTier, ServiceTierOption> = {
   BASIC: {
     key: 'BASIC',

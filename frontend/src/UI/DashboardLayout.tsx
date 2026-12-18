@@ -300,7 +300,7 @@ export default function DashboardLayout() {
   };
 
   return (
-    <div className="flex h-dvh bg-[#F1F5F9] font-sans overflow-hidden relative print:bg-white print:h-auto print:overflow-visible">
+    <div className="flex h-dvh bg-[var(--dl-page-bg)] font-sans overflow-hidden relative print:bg-white print:h-auto print:overflow-visible">
       <style>{`
         @media print {
           aside, header, .core-toolbar, .no-print { display: none !important; }
@@ -326,7 +326,7 @@ export default function DashboardLayout() {
                     navigate('/overview');
                   }}
                 >
-                  <div className="w-9 h-9 bg-gradient-to-tr from-[#0284C7] to-[#0EA5E9] rounded-xl flex items-center justify-center shadow-md shadow-sky-500/20">
+                  <div className="w-9 h-9 bg-gradient-to-tr from-[var(--dl-logo-from)] to-[var(--dl-logo-to)] rounded-xl flex items-center justify-center shadow-md shadow-sky-500/20">
                     <Truck className="w-5 h-5 text-white" />
                   </div>
                   <div>
@@ -364,11 +364,10 @@ export default function DashboardLayout() {
                               closeMobileDrawer();
                               handleSwitchCompany(item);
                             }}
-                            className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
-                              isActive
-                                ? 'bg-sky-500/20 text-sky-300 font-bold border border-sky-500/30'
-                                : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
-                            }`}
+                            className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${isActive
+                              ? 'bg-sky-500/20 text-sky-300 font-bold border border-sky-500/30'
+                              : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                              }`}
                           >
                             <span className="flex items-center gap-2 min-w-0">
                               <Building2 className="w-3.5 h-3.5 shrink-0 text-sky-400" />
@@ -393,11 +392,10 @@ export default function DashboardLayout() {
                       onClick={closeMobileDrawer}
                       className={({ isActive }) => {
                         const active = isActive || isCurrent;
-                        return `w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium transition-colors ${
-                          active
-                            ? 'bg-sky-500/20 text-sky-400 font-bold'
-                            : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
-                        }`;
+                        return `w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium transition-colors ${active
+                          ? 'bg-[var(--dl-menu-active-bg)] text-[var(--dl-menu-active-text)] font-bold'
+                          : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+                          }`;
                       }}
                     >
                       <Icon className="w-5 h-5 shrink-0" />
@@ -425,13 +423,14 @@ export default function DashboardLayout() {
         </div>
       </dialog>
 
-      <aside className="hidden lg:flex w-[var(--dl-sidebar-width,16.25rem)] bg-[#0F172A] text-slate-300 flex-col justify-between shrink-0 z-50">
+      <aside className="hidden lg:flex w-[var(--dl-sidebar-width,16.25rem)] bg-[var(--dl-sidebar-bg)] text-[var(--dl-sidebar-text)] flex-col justify-between shrink-0 z-50">
         <div className="flex-1 overflow-auto overflow-x-hidden">
           <div className="h-16 flex items-center px-6 border-b border-slate-800 shrink-0">
             <div className="flex items-center gap-3 group cursor-pointer" onClick={() => navigate('/overview')}>
-              <div className="w-9 h-9 bg-gradient-to-tr from-[#0284C7] to-[#0EA5E9] rounded-xl flex items-center justify-center shadow-md shadow-sky-500/20 transition-all duration-300 group-hover:scale-105 group-hover:shadow-sky-500/40">
+              <div className="w-9 h-9 bg-gradient-to-tr from-[var(--dl-logo-from)] to-[var(--dl-logo-to)] rounded-xl flex items-center justify-center shadow-md shadow-sky-500/20 transition-all duration-300 group-hover:scale-105 group-hover:shadow-sky-500/40">
                 <Truck className="w-5 h-5 text-white transition-transform duration-300 group-hover:translate-x-0.5" />
               </div>
+              {/* [SỬA NỘI DUNG TÊN THƯƠNG HIỆU & SLOGAN] Đổi chữ DriveLinker và slogan bên dưới (tương tự ở Mobile Drawer phía trên) */}
               <div>
                 <h1 className="text-white font-bold text-lg leading-tight tracking-wide flex items-center gap-1.5">
                   DriveLinker
@@ -478,11 +477,10 @@ export default function DashboardLayout() {
                     to={item.path}
                     className={({ isActive }) => {
                       const active = isActive || isCurrent;
-                      return `group w-full flex items-center justify-between px-3.5 py-3 font-medium transition-all duration-300 rounded-xl relative overflow-hidden select-none ${
-                        active
-                          ? 'bg-gradient-to-r from-sky-500/20 via-sky-500/10 to-transparent text-sky-400 font-bold shadow-sm'
-                          : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-                      }`;
+                      return `group w-full flex items-center justify-between px-3.5 py-3 font-medium transition-all duration-300 rounded-xl relative overflow-hidden select-none ${active
+                        ? 'bg-[var(--dl-menu-active-bg)] text-[var(--dl-menu-active-text)] font-bold shadow-sm'
+                        : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+                        }`;
                     }}
                   >
                     {({ isActive }) => {
@@ -490,12 +488,14 @@ export default function DashboardLayout() {
                       return (
                         <>
                           {active && (
-                            <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1.5 h-6 bg-[#0EA5E9] rounded-r-full shadow-[0_0_10px_#0EA5E9]" />
+                            <span
+                              className="absolute left-0 top-1/2 -translate-y-1/2 w-1.5 h-6 bg-[var(--dl-menu-active-bar)] rounded-r-full"
+                              style={{ boxShadow: '0 0 10px var(--dl-menu-active-bar)' }}
+                            />
                           )}
                           <div className="flex items-center gap-3">
-                            <div className={`p-1.5 rounded-lg transition-all duration-300 ${
-                              active ? 'bg-sky-500/20 text-sky-400' : 'text-slate-400 group-hover:text-white group-hover:bg-slate-800'
-                            }`}>
+                            <div className={`p-1.5 rounded-lg transition-all duration-300 ${active ? 'bg-[var(--dl-menu-active-bg)] text-[var(--dl-menu-active-text)]' : 'text-slate-400 group-hover:text-white group-hover:bg-slate-800'
+                              }`}>
                               <Icon className={`w-5 h-5 transition-transform duration-300 ease-out ${getIconAnimation(item.id)}`} />
                             </div>
                             <span className="text-sm tracking-wide">{item.label}</span>
@@ -528,7 +528,7 @@ export default function DashboardLayout() {
       </aside>
 
       <main className="flex-1 flex flex-col h-dvh min-w-0 overflow-hidden relative">
-        <header className="h-14 sm:h-16 bg-white border-b border-slate-200 flex items-center justify-between lg:justify-end gap-2 px-3 sm:px-6 shrink-0 z-40 shadow-sm">
+        <header className="h-14 sm:h-16 bg-[var(--dl-header-bg)] border-b border-[var(--dl-header-border)] flex items-center justify-between lg:justify-end gap-2 px-3 sm:px-6 shrink-0 z-40 shadow-sm">
           {/* Nút mở Menu Mobile + Logo gọn trên điện thoại (< 1024px) */}
           <div className="flex lg:hidden items-center gap-2 min-w-0 shrink-0">
             <button
@@ -583,11 +583,10 @@ export default function DashboardLayout() {
                             key={item.id}
                             type="button"
                             onClick={() => handleSwitchCompany(item)}
-                            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                              isActive
-                                ? 'bg-sky-50 text-sky-800 font-bold'
-                                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                            }`}
+                            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${isActive
+                              ? 'bg-sky-50 text-sky-800 font-bold'
+                              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                              }`}
                           >
                             <div className="flex items-center gap-2 min-w-0">
                               <Building2 className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-sky-600' : 'text-slate-400'}`} />

@@ -688,7 +688,7 @@ export default function FleetManagement() {
   };
 
   return (
-    <div className="flex-1 overflow-auto bg-[#F8FAFC] p-6 space-y-6 font-sans">
+    <div className="flex-1 overflow-auto bg-[var(--dl-page-bg)] p-6 space-y-6 font-sans">
       {/* 1. HEADER & ACTIONS */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -717,7 +717,7 @@ export default function FleetManagement() {
           {isManager && (
             <button
               onClick={handleOpenAddModal}
-              className="bg-gradient-to-r from-sky-500 to-sky-600 hover:from-sky-600 hover:to-sky-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 shadow-md shadow-sky-500/20 transition active:scale-95 cursor-pointer"
+              className="bg-gradient-to-r from-[var(--dl-fleet-btn-from)] to-[var(--dl-fleet-btn-to)] hover:brightness-95 text-white px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 shadow-md shadow-sky-500/20 transition active:scale-95 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>{t('fleet.addVehicle')}</span>
@@ -733,7 +733,7 @@ export default function FleetManagement() {
           onClick={() => setSelectedStatus('ALL')}
           className={`p-4 rounded-xl border transition-all cursor-pointer select-none ${
             selectedStatus === 'ALL'
-              ? 'bg-slate-900 text-white border-slate-900 shadow-md ring-2 ring-slate-400'
+              ? 'bg-[var(--dl-fleet-tab-all-bg)] text-white border-[var(--dl-fleet-tab-all-bg)] shadow-md ring-2 ring-slate-400'
               : 'bg-white hover:border-slate-300 text-slate-700 hover:shadow-xs'
           }`}
         >
@@ -756,7 +756,7 @@ export default function FleetManagement() {
           onClick={() => setSelectedStatus('AVAILABLE')}
           className={`p-4 rounded-xl border transition-all cursor-pointer select-none ${
             selectedStatus === 'AVAILABLE'
-              ? 'bg-emerald-600 text-white border-emerald-600 shadow-md shadow-emerald-600/20 ring-2 ring-emerald-300'
+              ? 'bg-[var(--dl-fleet-tab-available-bg)] text-white border-[var(--dl-fleet-tab-available-bg)] shadow-md shadow-emerald-600/20 ring-2 ring-emerald-300'
               : 'bg-white hover:border-emerald-300 text-slate-700 hover:shadow-xs'
           }`}
         >
@@ -779,7 +779,7 @@ export default function FleetManagement() {
           onClick={() => setSelectedStatus('RENTED')}
           className={`p-4 rounded-xl border transition-all cursor-pointer select-none ${
             selectedStatus === 'RENTED'
-              ? 'bg-sky-600 text-white border-sky-600 shadow-md shadow-sky-600/20 ring-2 ring-sky-300'
+              ? 'bg-[var(--dl-fleet-tab-rented-bg)] text-white border-[var(--dl-fleet-tab-rented-bg)] shadow-md shadow-sky-600/20 ring-2 ring-sky-300'
               : 'bg-white hover:border-sky-300 text-slate-700 hover:shadow-xs'
           }`}
         >
@@ -802,7 +802,7 @@ export default function FleetManagement() {
           onClick={() => setSelectedStatus('RESERVED')}
           className={`p-4 rounded-xl border transition-all cursor-pointer select-none ${
             selectedStatus === 'RESERVED'
-              ? 'bg-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-600/20 ring-2 ring-indigo-300'
+              ? 'bg-[var(--dl-fleet-tab-reserved-bg)] text-white border-[var(--dl-fleet-tab-reserved-bg)] shadow-md shadow-indigo-600/20 ring-2 ring-indigo-300'
               : 'bg-white hover:border-indigo-300 text-slate-700 hover:shadow-xs'
           }`}
         >
@@ -825,7 +825,7 @@ export default function FleetManagement() {
           onClick={() => setSelectedStatus('MAINTENANCE')}
           className={`p-4 rounded-xl border transition-all cursor-pointer select-none ${
             selectedStatus === 'MAINTENANCE'
-              ? 'bg-amber-600 text-white border-amber-600 shadow-md shadow-amber-600/20 ring-2 ring-amber-300'
+              ? 'bg-[var(--dl-fleet-tab-maintenance-bg)] text-white border-[var(--dl-fleet-tab-maintenance-bg)] shadow-md shadow-amber-600/20 ring-2 ring-amber-300'
               : 'bg-white hover:border-amber-300 text-slate-700 hover:shadow-xs'
           }`}
         >
@@ -848,7 +848,7 @@ export default function FleetManagement() {
           onClick={() => setSelectedStatus('PENDING_INSPECTION')}
           className={`p-4 rounded-xl border transition-all cursor-pointer select-none ${
             selectedStatus === 'PENDING_INSPECTION'
-              ? 'bg-rose-600 text-white border-rose-600 shadow-md shadow-rose-600/20 ring-2 ring-rose-300'
+              ? 'bg-[var(--dl-fleet-tab-inactive-bg)] text-white border-[var(--dl-fleet-tab-inactive-bg)] shadow-md shadow-rose-600/20 ring-2 ring-rose-300'
               : 'bg-white hover:border-rose-300 text-slate-700 hover:shadow-xs'
           }`}
         >

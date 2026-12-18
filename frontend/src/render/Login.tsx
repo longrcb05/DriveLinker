@@ -345,9 +345,9 @@ export default function Login() {
         }
         setError(
           parsedErr.response?.data?.message ||
-            (language === 'vi'
-              ? 'Đăng nhập thất bại. Vui lòng kiểm tra lại mã doanh nghiệp, tài khoản và mật khẩu.'
-              : 'Login failed. Please check your enterprise code, username, and password.')
+          (language === 'vi'
+            ? 'Đăng nhập thất bại. Vui lòng kiểm tra lại mã doanh nghiệp, tài khoản và mật khẩu.'
+            : 'Login failed. Please check your enterprise code, username, and password.')
         );
         setIsLoading(false);
         return;
@@ -527,7 +527,13 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-between bg-[radial-gradient(ellipse_65%_55%_at_50%_42%,#dff2fe_0%,#f3f9fe_48%,#ffffff_100%)] text-slate-900 font-sans selection:bg-sky-100">
+    <div
+      className="min-h-screen flex flex-col justify-between text-slate-900 font-sans selection:bg-sky-100"
+      style={{
+        backgroundImage:
+          'radial-gradient(ellipse 65% 55% at 50% 42%, var(--dl-login-bg-center) 0%, var(--dl-login-bg-mid) 48%, var(--dl-login-bg-outer) 100%)',
+      }}
+    >
 
       {/* Thanh trên cùng */}
       <header className="w-full px-6 py-4 flex items-center justify-end">
@@ -546,7 +552,7 @@ export default function Login() {
       <main className="flex-1 flex flex-col items-center justify-center px-4 py-6">
         <div className="w-full max-w-[420px] rounded-2xl border border-slate-100 bg-white px-8 py-9 shadow-[0_14px_45px_-12px_rgba(15,23,42,0.10)]">
 
-          {/* Tiêu đề & Mô tả căn giữa */}
+          {/* [SỬA NỘI DUNG TIÊU ĐỀ TRANG ĐĂNG NHẬP] Đổi tên hệ thống & dòng mô tả song ngữ VI/EN */}
           <div className="text-center">
             <h1 className="text-[22px] font-bold tracking-tight text-slate-900">
               {language === 'vi' ? 'Đăng nhập vào DriveLinker' : 'Sign in to DriveLinker'}
@@ -712,11 +718,10 @@ export default function Login() {
               </span>
             </label>
 
-            {/* Nút đăng nhập màu xanh sky chuẩn theo mẫu */}
             <button
               type="submit"
               disabled={isLoading || lockoutSeconds > 0}
-              className="mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#0ea5e9] px-5 text-sm font-semibold text-white shadow-sm shadow-sky-500/25 transition hover:bg-[#0284c7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+              className="mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[var(--dl-login-btn-bg)] px-5 text-sm font-semibold text-white shadow-sm shadow-sky-500/25 transition hover:bg-[var(--dl-login-btn-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
             >
               {isLoading ? (
                 <>
@@ -746,6 +751,7 @@ export default function Login() {
       {/* Thanh Footer dưới cùng */}
       <footer className="w-full border-t border-slate-100 bg-white/80 px-6 py-3.5 text-[11px] text-slate-400">
         <div className="mx-auto flex flex-col items-center justify-between gap-2 sm:flex-row">
+          {/* [SỬA NỘI DUNG FOOTER & HOTLINE] Đổi bản quyền nhóm, số điện thoại hỗ trợ và nội dung Điều khoản/Bảo mật bên dưới */}
           <span>
             {language === 'vi'
               ? '© 2026 DriveLinker Telematics. Sản phẩm được phát triển bởi nhóm C1SE.69.'

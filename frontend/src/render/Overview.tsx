@@ -72,8 +72,14 @@ const createVehicleIcon = (safetyStatus: string, plate: string, gpsStatus: Vehic
   const isOrange = safetyStatus === 'ORANGE';
   const isWarning = safetyStatus === 'YELLOW' || safetyStatus === 'WARNING';
   const isStale = gpsStatus === 'STALE';
-  const color = isAlert ? '#EF4444' : isOrange ? '#F97316' : isWarning ? '#EAB308' : '#10B981';
-  const shadow = isAlert ? 'rgba(239, 68, 68, 0.55)' : isOrange ? 'rgba(249, 115, 22, 0.5)' : isWarning ? 'rgba(234, 179, 8, 0.5)' : 'rgba(16, 185, 129, 0.45)';
+  const color = isAlert
+    ? 'var(--dl-map-pin-red)'
+    : isOrange
+      ? 'var(--dl-map-pin-orange)'
+      : isWarning
+        ? 'var(--dl-map-pin-yellow)'
+        : 'var(--dl-map-pin-safe)';
+  const shadow = `color-mix(in srgb, ${color} 48%, transparent)`;
   const pulse = isAlert && !isStale ? 'animate-pulse' : '';
   const opacityStyle = isStale ? 'opacity: 0.78;' : '';
 
@@ -1060,7 +1066,7 @@ export default function Overview() {
   }, [vehicles, activePanel, searchTerm]);
 
   return (
-    <div className="flex-1 flex overflow-hidden bg-[#F8FAFC]">
+    <div className="flex-1 flex overflow-hidden bg-[var(--dl-page-bg)]">
       {/* CSS làm sạch viền trắng mặc định của Leaflet divIcon */}
       <style>{`
         .custom-vehicle-marker {
@@ -1744,7 +1750,7 @@ export default function Overview() {
             </div>
 
             {/* Drawer Body List */}
-            <div className="flex-1 overflow-auto p-4 space-y-3 bg-[#F8FAFC]">
+            <div className="flex-1 overflow-auto p-4 space-y-3 bg-[var(--dl-page-bg)]">
               {activePanel === 'ALERTS' ? (() => {
                 const matchedAlerts = alerts.filter(
                   (a) =>
@@ -1883,45 +1889,57 @@ export default function Overview() {
   );
 }
 
-          /**
-           * Component Tái sử dụng: Thẻ Thống Kê KPI với Icon chuyển động tinh tế khi Hover
-           */
-          const StatCard = ({title, value, icon: Icon, color, onClick, active, desc, badge }: StatCardProps) => {
-  const colorMap: Record<string, {border: string; bg: string; text: string; iconBg: string; activeRing: string }> = {
-            sky: {border: 'border-sky-500', bg: 'bg-sky-50/80', text: 'text-sky-700', iconBg: 'bg-sky-100 text-sky-600', activeRing: 'ring-sky-200' },
-          emerald: {border: 'border-emerald-500', bg: 'bg-emerald-50/80', text: 'text-emerald-700', iconBg: 'bg-emerald-100 text-emerald-600', activeRing: 'ring-emerald-200' },
-          indigo: {border: 'border-indigo-500', bg: 'bg-indigo-50/80', text: 'text-indigo-700', iconBg: 'bg-indigo-100 text-indigo-600', activeRing: 'ring-indigo-200' },
-          amber: {border: 'border-amber-500', bg: 'bg-amber-50/80', text: 'text-amber-700', iconBg: 'bg-amber-100 text-amber-600', activeRing: 'ring-amber-200' },
+/**
+ * Component Tái sử dụng: Thẻ Thống Kê KPI với Icon chuyển động tinh tế khi Hover
+ */
+const StatCard = ({ title, value, icon: Icon, color, onClick, active, desc, badge }: StatCardProps) => {
+  const colorMap: Record<string, { accent: string; iconBg: string }> = {
+    sky: { accent: 'var(--dl-kpi-fleet)', iconBg: 'var(--dl-kpi-fleet-bg)' },
+    emerald: { accent: 'var(--dl-kpi-rented)', iconBg: 'var(--dl-kpi-rented-bg)' },
+    indigo: { accent: 'var(--dl-kpi-available)', iconBg: 'var(--dl-kpi-available-bg)' },
+    amber: { accent: 'var(--dl-kpi-maintenance)', iconBg: 'var(--dl-kpi-maintenance-bg)' },
   };
 
-          const scheme = colorMap[color] || colorMap.sky;
+  const scheme = colorMap[color] || colorMap.sky;
 
-          return (
-          <div
-            onClick={onClick}
-            className={`group p-3.5 sm:p-5 rounded-2xl border cursor-pointer transition-all duration-300 flex flex-col justify-between select-none relative overflow-hidden ${active
-              ? `${scheme.border} ${scheme.bg} shadow-md ring-2 ${scheme.activeRing} scale-[1.01] sm:scale-[1.02]`
-              : 'border-slate-200/80 bg-white hover:border-slate-300 hover:shadow-xs hover:-translate-y-0.5'
-              }`}
-          >
-            <div className="flex justify-between items-start gap-2 mb-2">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">{title}</span>
-              <div className={`p-1.5 sm:p-2 rounded-xl transition-all duration-300 group-hover:scale-110 shrink-0 ${scheme.iconBg}`}>
-                <Icon className="w-4 h-4 transition-transform duration-300" />
-              </div>
-            </div>
+  return (
+    <div
+      onClick={onClick}
+      style={
+        active
+          ? {
+            borderColor: scheme.accent,
+            backgroundColor: `color-mix(in srgb, ${scheme.iconBg} 55%, white)`,
+            boxShadow: `0 0 0 2px color-mix(in srgb, ${scheme.accent} 25%, transparent)`,
+          }
+          : undefined
+      }
+      className={`group p-3.5 sm:p-5 rounded-2xl border cursor-pointer transition-all duration-300 flex flex-col justify-between select-none relative overflow-hidden ${active
+        ? 'shadow-md scale-[1.01] sm:scale-[1.02]'
+        : 'border-slate-200/80 bg-white hover:border-slate-300 hover:shadow-xs hover:-translate-y-0.5'
+        }`}
+    >
+      <div className="flex justify-between items-start gap-2 mb-2">
+        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-snug">{title}</span>
+        <div
+          style={{ backgroundColor: scheme.iconBg, color: scheme.accent }}
+          className="p-1.5 sm:p-2 rounded-xl transition-all duration-300 group-hover:scale-110 shrink-0"
+        >
+          <Icon className="w-4 h-4 transition-transform duration-300" />
+        </div>
+      </div>
 
-            <div>
-              <div className="flex items-baseline justify-between gap-1.5 flex-wrap">
-                <h3 className="text-2xl sm:text-4xl font-black text-slate-800 tracking-tight leading-none">{value}</h3>
-                {badge && (
-                  <span className="text-[10px] font-semibold text-slate-500 bg-slate-50 px-1.5 sm:px-2 py-0.5 rounded border border-slate-100 whitespace-nowrap">
-                    {badge}
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] font-medium text-slate-400 mt-1.5 leading-snug line-clamp-2">{desc}</p>
-            </div>
-          </div>
-          );
+      <div>
+        <div className="flex items-baseline justify-between gap-1.5 flex-wrap">
+          <h3 className="text-2xl sm:text-4xl font-black text-slate-800 tracking-tight leading-none">{value}</h3>
+          {badge && (
+            <span className="text-[10px] font-semibold text-slate-500 bg-slate-50 px-1.5 sm:px-2 py-0.5 rounded border border-slate-100 whitespace-nowrap">
+              {badge}
+            </span>
+          )}
+        </div>
+        <p className="text-[11px] font-medium text-slate-400 mt-1.5 leading-snug line-clamp-2">{desc}</p>
+      </div>
+    </div>
+  );
 };

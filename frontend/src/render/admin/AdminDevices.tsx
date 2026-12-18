@@ -536,7 +536,7 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
                         <button
                             type="button"
                             onClick={() => { setAdding(true); setError(''); setNotice(''); }}
-                            className="flex items-center gap-2 rounded-xl bg-[#0284C7] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#0369A1] shadow-xs shadow-sky-500/20 cursor-pointer active:scale-95 transition-all"
+                            className="flex items-center gap-2 rounded-xl bg-[var(--dl-admin-primary)] px-4 py-2.5 text-xs font-bold text-white hover:bg-[var(--dl-admin-primary-hover)] shadow-xs shadow-sky-500/20 cursor-pointer active:scale-95 transition-all"
                         >
                             <Plus className="h-4 w-4" /> {isEn ? 'Add Device' : 'Thêm thiết bị'}
                         </button>
@@ -547,7 +547,7 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
                     <button
                         type="button"
                         onClick={() => { setAdding(true); setError(''); setNotice(''); }}
-                        className="h-9 px-4 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-xs shadow-sky-500/20 active:scale-95"
+                        className="h-9 px-4 rounded-xl bg-[var(--dl-admin-primary)] hover:bg-[var(--dl-admin-primary-hover)] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-xs shadow-sky-500/20 active:scale-95"
                     >
                         <Plus className="h-3.5 w-3.5" /> {isEn ? 'Add Device' : 'Thêm thiết bị'}
                     </button>
@@ -733,7 +733,7 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
                             <label className="text-sm font-semibold">{isEn ? 'Status' : 'Trạng thái'}<select className={`${input} mt-1`} value={form.status} onChange={e => setForm({ ...form, status: e.target.value as Status })}>{statuses.map(s => <option key={s} value={s}>{formatStatusLabel(s)}</option>)}</select></label>
                         </div>
                         <div className="mt-6 flex gap-3">
-                            <button className="rounded-xl bg-[#0284C7] hover:bg-[#0369A1] px-4 py-2.5 text-xs font-bold text-white cursor-pointer shadow-xs">{isEn ? 'Save Device' : 'Lưu thiết bị'}</button>
+                            <button className="rounded-xl bg-[var(--dl-admin-primary)] hover:bg-[var(--dl-admin-primary-hover)] px-4 py-2.5 text-xs font-bold text-white cursor-pointer shadow-xs">{isEn ? 'Save Device' : 'Lưu thiết bị'}</button>
                             <button type="button" className="rounded-lg border border-slate-300 px-4 py-2.5 cursor-pointer" onClick={() => { setAdding(false); setError(''); }}>{isEn ? 'Cancel' : 'Hủy'}</button>
                         </div>
                     </form>
@@ -754,7 +754,7 @@ export default function AdminDevices({ embedded = false }: AdminDevicesProps) {
                             <label className="block text-sm font-semibold">{isEn ? 'Vehicle License Plate' : 'Biển số phương tiện'}<input disabled={!linkTenant} className={`${input} mt-1 disabled:bg-slate-100`} value={linkVehicle} onChange={e => setLinkVehicle(e.target.value)} placeholder={isEn ? 'e.g. 29A-111.11' : 'Ví dụ: 29A-111.11'} /></label>
                         </div>
                         <div className="mt-6 flex gap-3">
-                            <button className="rounded-xl bg-[#0284C7] hover:bg-[#0369A1] px-4 py-2.5 text-xs font-bold text-white cursor-pointer shadow-xs">{isEn ? 'Save Link' : 'Lưu liên kết'}</button>
+                            <button className="rounded-xl bg-[var(--dl-admin-primary)] hover:bg-[var(--dl-admin-primary-hover)] px-4 py-2.5 text-xs font-bold text-white cursor-pointer shadow-xs">{isEn ? 'Save Link' : 'Lưu liên kết'}</button>
                             <button type="button" onClick={() => { setLinkTarget(null); setError(''); }} className="rounded-lg border border-slate-300 px-4 py-2.5 cursor-pointer">{isEn ? 'Cancel' : 'Hủy'}</button>
                         </div>
                     </form>

@@ -75,6 +75,7 @@ import type {
 // 3. SHARED RENEWAL MODAL
 // ==========================================
 
+// [SỬA NỘI DUNG TÀI KHOẢN NGÂN HÀNG VIETQR] Đổi mã ngân hàng, STK, tên chủ tài khoản & thời gian hết hạn QR (giây)
 const VIETQR_BANK_ID = 'MB';
 const VIETQR_BANK_NAME = 'MBBank';
 const VIETQR_ACCOUNT_NO = '9777887777';
@@ -708,7 +709,7 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
                 <button
                   type="button"
                   onClick={handleGoToPortal}
-                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0284C7] text-white hover:bg-[#0369A1] inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--dl-admin-primary)] text-white hover:bg-[var(--dl-admin-primary-hover)] inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
                 >
                   <span>{tr('common.confirm')}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -984,7 +985,7 @@ export const SharedRenewalModal: React.FC<SharedRenewalModalProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0284C7] text-white hover:bg-[#0369A1] cursor-pointer shadow-2xs"
+                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--dl-admin-primary)] text-white hover:bg-[var(--dl-admin-primary-hover)] cursor-pointer shadow-2xs"
                 >
                   {tr('common.save')}
                 </button>
@@ -1778,7 +1779,7 @@ export const AdminBillingManagement: React.FC = () => {
         <button
           type="button"
           onClick={handleOpenCreateModal}
-          className="h-9 px-4 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-xs shadow-sky-500/20 active:scale-95"
+          className="h-9 px-4 rounded-xl bg-[var(--dl-admin-primary)] hover:bg-[var(--dl-admin-primary-hover)] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-xs shadow-sky-500/20 active:scale-95"
         >
           <Plus className="w-4 h-4" />
           <span>
@@ -2384,7 +2385,7 @@ export const AdminBillingManagement: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0284C7] text-white hover:bg-[#0369A1] cursor-pointer shadow-2xs"
+                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--dl-admin-primary)] text-white hover:bg-[var(--dl-admin-primary-hover)] cursor-pointer shadow-2xs"
                 >
                   {tr('common.save')}
                 </button>

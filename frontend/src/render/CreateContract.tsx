@@ -1936,7 +1936,7 @@ export default function CreateContract() {
     return (
         <div
             ref={topContainerRef}
-            className="flex-1 overflow-auto bg-[#F8FAFC] p-6 pb-28 relative h-full"
+            className="flex-1 overflow-auto bg-[var(--dl-page-bg)] p-6 pb-28 relative h-full"
         >
             <style>{`
                 @media screen {
@@ -2047,7 +2047,7 @@ export default function CreateContract() {
                         </button>
                         <button
                             onClick={() => navigate(returnToPath)}
-                            className="px-5 py-2.5 bg-[#0EA5E9] hover:bg-sky-600 text-white text-sm font-bold rounded-xl transition-colors shadow-sm flex items-center gap-2 cursor-pointer"
+                            className="px-5 py-2.5 bg-[var(--dl-contract-btn-bg)] hover:bg-[var(--dl-contract-btn-hover)] text-white text-sm font-bold rounded-xl transition-colors shadow-sm flex items-center gap-2 cursor-pointer"
                         >
                             <List className="w-4 h-4" />{' '}
                             {returnToPath === '/approvals'
@@ -2873,7 +2873,7 @@ export default function CreateContract() {
                             onClick={() => {
                                 if (validateForm()) setIsContractModalOpen(true);
                             }}
-                            className="shrink-0 px-6 py-2.5 bg-slate-800 hover:bg-slate-900 text-white text-sm font-bold rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm cursor-pointer"
+                            className="shrink-0 px-6 py-2.5 bg-[var(--dl-contract-submit-bg)] hover:bg-[var(--dl-contract-submit-hover)] text-white text-sm font-bold rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm cursor-pointer"
                         >
                             <FileText className="w-4 h-4" /> {t('createContract.viewSignBtn')}
                         </button>

@@ -1,3 +1,4 @@
+// [SỬA NỘI DUNG TIẾNG VIỆT TOÀN HỆ THỐNG] Đổi tên menu (nav), tiêu đề trang, nút bấm, nhãn KPI, cổng Admin... ở file này
 export const vi = {
   "common": {
     "save": "Lưu thay đổi",

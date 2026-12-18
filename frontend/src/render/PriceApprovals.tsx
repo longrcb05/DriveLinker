@@ -482,7 +482,7 @@ export default function PriceApprovals() {
 
     if (!isManager) {
         return (
-            <div className="flex-1 flex items-center justify-center p-6 bg-[#F8FAFC] min-h-[500px]">
+            <div className="flex-1 flex items-center justify-center p-6 bg-[var(--dl-page-bg)] min-h-[500px]">
                 <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200/90 shadow-sm p-8 text-center space-y-4">
                     <div className="w-14 h-14 bg-rose-50 text-rose-600 rounded-2xl flex items-center justify-center mx-auto shadow-inner">
                         <ShieldAlert className="w-8 h-8" />
@@ -507,7 +507,7 @@ export default function PriceApprovals() {
     }
 
     return (
-        <div className="flex-1 overflow-auto bg-[#F8FAFC] p-6 relative">
+        <div className="flex-1 overflow-auto bg-[var(--dl-page-bg)] p-6 relative">
             {/* Toast Notification không chặn thao tác */}
             {toast && (
                 <div
@@ -670,7 +670,7 @@ export default function PriceApprovals() {
                                                         <button
                                                             type="button"
                                                             onClick={() => openProcessModal(req)}
-                                                            className="bg-sky-500 hover:bg-sky-600 active:scale-95 text-white px-4 py-2 rounded-lg text-xs font-bold transition-all shadow-sm cursor-pointer"
+                                                            className="bg-[var(--dl-approval-process-bg)] hover:bg-[var(--dl-approval-process-hover)] active:scale-95 text-white px-4 py-2 rounded-lg text-xs font-bold transition-all shadow-sm cursor-pointer"
                                                         >
                                                             {t('approvals.processBtn')}
                                                         </button>
@@ -846,14 +846,14 @@ export default function PriceApprovals() {
                             <button
                                 type="button"
                                 onClick={() => submitAction('REJECTED')}
-                                className="px-5 py-2.5 text-sm font-bold text-rose-600 bg-rose-50 border border-rose-200 hover:bg-rose-500 hover:text-white rounded-xl transition-all"
+                                className="px-5 py-2.5 text-sm font-bold text-[var(--dl-approval-reject-text)] bg-[var(--dl-approval-reject-bg)] border border-rose-200 hover:bg-[var(--dl-approval-reject-hover)] hover:text-white rounded-xl transition-all"
                             >
                                 {t('approvals.rejectBtn')}
                             </button>
                             <button
                                 type="button"
                                 onClick={() => submitAction('APPROVED')}
-                                className="px-6 py-2.5 text-sm font-bold text-white bg-emerald-500 hover:bg-emerald-600 rounded-xl flex items-center gap-2 transition-all active:scale-95 shadow-sm"
+                                className="px-6 py-2.5 text-sm font-bold text-white bg-[var(--dl-approval-approve-bg)] hover:bg-[var(--dl-approval-approve-hover)] rounded-xl flex items-center gap-2 transition-all active:scale-95 shadow-sm"
                             >
                                 <CheckCircle2 className="w-4 h-4" /> {t('approvals.approveUpdateBtn')}
                             </button>
