@@ -904,7 +904,7 @@ export default function Analytics() {
   };
 
   return (
-    <div className="flex-1 flex flex-col overflow-auto bg-[#F8FAFC]">
+    <div className="flex-1 flex flex-col overflow-auto bg-[var(--dl-page-bg)]">
 
       {/* KHU VỰC 1: HEADER & THANH CÔNG CỤ LỌC NGÀY (BỐ CỤC 2 TẦNG CÂN ĐỐI MỌI KÍCH THƯỚC MÀN HÌNH) */}
       <div className="px-4 sm:px-6 pt-5 pb-4 space-y-3.5">
@@ -939,7 +939,7 @@ export default function Analytics() {
               type="button"
               onClick={handleExportExcel}
               disabled={isExporting || Boolean(dateRangeError)}
-              className="h-9 bg-emerald-600 text-white px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 hover:bg-emerald-700 transition-all shadow-xs cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed active:scale-95"
+              className="h-9 bg-[var(--dl-analytics-export-bg)] text-white px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 hover:bg-[var(--dl-analytics-export-hover)] transition-all shadow-xs cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed active:scale-95"
             >
               {isExporting ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : <FileSpreadsheet className="w-4 h-4 shrink-0" />}
               <span>
@@ -995,7 +995,7 @@ export default function Analytics() {
                   window.dispatchEvent(new Event('dl_vehicles_updated'));
                 }
               }}
-              className="h-8 px-3.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold cursor-pointer transition whitespace-nowrap shadow-2xs"
+              className="h-8 px-3.5 rounded-lg bg-[var(--dl-analytics-filter-bg)] hover:bg-[var(--dl-analytics-filter-hover)] text-white text-xs font-bold cursor-pointer transition whitespace-nowrap shadow-2xs"
             >
               {language === 'vi' ? 'Áp dụng' : 'Apply'}
             </button>
@@ -1158,21 +1158,21 @@ export default function Analytics() {
               <defs>
                 {/* Gradient nền diện tích của Burndown */}
                 <linearGradient id="burnAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#0EA5E9" stopOpacity="0.25" />
-                  <stop offset="60%" stopColor="#0EA5E9" stopOpacity="0.08" />
-                  <stop offset="100%" stopColor="#0EA5E9" stopOpacity="0.0" />
+                  <stop offset="0%" stopColor="var(--dl-analytics-chart-area)" stopOpacity="0.25" />
+                  <stop offset="60%" stopColor="var(--dl-analytics-chart-area)" stopOpacity="0.08" />
+                  <stop offset="100%" stopColor="var(--dl-analytics-chart-area)" stopOpacity="0.0" />
                 </linearGradient>
 
                 {/* Gradient cho cột Bar Chart tiêu chuẩn */}
                 <linearGradient id="barSkyGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#38BDF8" />
-                  <stop offset="100%" stopColor="#0284C7" />
+                  <stop offset="0%" stopColor="var(--dl-analytics-bar-normal-top)" />
+                  <stop offset="100%" stopColor="var(--dl-analytics-bar-normal-bottom)" />
                 </linearGradient>
 
                 {/* Gradient cho cột Bar Chart nguy cơ cao */}
                 <linearGradient id="barRoseGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#FB7185" />
-                  <stop offset="100%" stopColor="#E11D48" />
+                  <stop offset="0%" stopColor="var(--dl-analytics-bar-risk-top)" />
+                  <stop offset="100%" stopColor="var(--dl-analytics-bar-risk-bottom)" />
                 </linearGradient>
               </defs>
 
@@ -1217,7 +1217,7 @@ export default function Analytics() {
                   <path
                     d={burnLinePath}
                     fill="none"
-                    stroke="#0284C7"
+                    stroke="var(--dl-analytics-chart-line)"
                     strokeWidth="3.5"
                     strokeLinecap="round"
                     strokeLinejoin="round"

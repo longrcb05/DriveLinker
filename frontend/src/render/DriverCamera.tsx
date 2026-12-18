@@ -2445,16 +2445,16 @@ export default function DriverCamera() {
   };
 
   return (
-    <div className="min-h-dvh bg-slate-50 text-slate-900 flex flex-col font-sans pb-[env(safe-area-inset-bottom)]">
+    <div className="min-h-dvh bg-[var(--dl-camera-page-bg)] text-slate-900 flex flex-col font-sans pb-[env(safe-area-inset-bottom)]">
       {/* Header đồng bộ logo hệ thống bên trái + nút Quay lại & Âm thanh gọn gàng bên phải */}
-      <header className="bg-white border-b border-slate-200 px-3 sm:px-6 h-16 flex items-center sticky top-0 z-30">
+      <header className="bg-[var(--dl-camera-header-bg)] border-b border-[var(--dl-header-border)] px-3 sm:px-6 h-16 flex items-center sticky top-0 z-30">
         <div className="max-w-6xl w-full mx-auto flex items-center justify-between gap-2 sm:gap-4">
           <div
             className="flex items-center gap-2.5 sm:gap-3 group cursor-pointer min-w-0"
             onClick={handleReturnTracking}
             title="Quay về Theo dõi & AI"
           >
-            <div className="w-9 h-9 bg-gradient-to-tr from-[#0284C7] to-[#0EA5E9] rounded-xl flex items-center justify-center shadow-md shadow-sky-500/20 shrink-0 transition-transform duration-200 group-hover:scale-105">
+            <div className="w-9 h-9 bg-gradient-to-tr from-[var(--dl-logo-from)] to-[var(--dl-logo-to)] rounded-xl flex items-center justify-center shadow-md shadow-sky-500/20 shrink-0 transition-transform duration-200 group-hover:scale-105">
               <Truck className="w-5 h-5 text-white" />
             </div>
             <div className="min-w-0">
@@ -2589,8 +2589,8 @@ export default function DriverCamera() {
             }}
             disabled={isConnecting}
             className={`w-full sm:w-auto justify-center px-4 py-2.5 sm:py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-60 ${isRunning
-              ? 'bg-red-600 hover:bg-red-700 text-white'
-              : 'bg-blue-600 hover:bg-blue-700 text-white'
+              ? 'bg-[var(--dl-camera-stop-bg)] hover:bg-[var(--dl-camera-stop-hover)] text-white'
+              : 'bg-[var(--dl-camera-start-bg)] hover:bg-[var(--dl-camera-start-hover)] text-white'
               }`}
           >
             {isRunning ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
@@ -2601,7 +2601,7 @@ export default function DriverCamera() {
         </div>
 
         {remoteAlarmBanner && (
-          <div className="px-4 py-3 rounded-xl bg-rose-600 text-white text-xs font-semibold flex items-center justify-between gap-3 shadow-md animate-pulse">
+          <div className="px-4 py-3 rounded-xl bg-[var(--dl-camera-alarm-bg)] text-white text-xs font-semibold flex items-center justify-between gap-3 shadow-md animate-pulse">
             <div className="flex items-center gap-2 min-w-0">
               <Siren className="w-4 h-4 shrink-0" />
               <span className="truncate">{remoteAlarmBanner}</span>

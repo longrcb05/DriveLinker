@@ -33,7 +33,7 @@ import {
   setLockoutFromServer,
 } from '../../utils/loginRateLimit';
 
-// Danh sách ảnh ô tô cho thuê độ phân giải cao (tự động chuyển ảnh kế tiếp nếu lỗi mạng)
+// [SỬA NỘI DUNG ẢNH NỀN ĐĂNG NHẬP ADMIN] Thay link ảnh ô tô nền toàn màn hình ở mảng bên dưới
 const CAR_RENTAL_IMAGES = [
   'https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?auto=format&fit=crop&w=1920&q=85',
   'https://images.unsplash.com/photo-1580273916550-e323be2ae537?auto=format&fit=crop&w=1920&q=85',
@@ -254,7 +254,7 @@ export default function AdminLogin() {
   };
 
   return (
-    <div className="min-h-screen w-full relative flex flex-col justify-between bg-[#0B1324] font-sans overflow-x-hidden selection:bg-sky-600 selection:text-white">
+    <div className="min-h-screen w-full relative flex flex-col justify-between bg-[var(--dl-admin-login-bg)] font-sans overflow-x-hidden selection:bg-sky-600 selection:text-white">
       {/* 1. ẢNH NỀN XE Ô TÔ TRÀN TOÀN MÀN HÌNH */}
       <div className="fixed inset-0 z-0">
         <img
@@ -302,6 +302,7 @@ export default function AdminLogin() {
       {/* 3. KHUNG XÁC THỰC ĐĂNG NHẬP CĂN CHÍNH GIỮA MÀN HÌNH */}
       <main className="relative z-10 flex-1 flex items-center justify-center px-6 py-6">
         <div className="w-full max-w-[400px] bg-white/95 backdrop-blur-md rounded-xl shadow-2xl border border-white/40 p-7 sm:p-8 text-slate-900">
+          {/* [SỬA NỘI DUNG TIÊU ĐỀ ĐĂNG NHẬP ADMIN] Đổi tiêu đề & mô tả cổng System Admin song ngữ VI/EN */}
           <div className="mb-6 text-center">
             <h1 className="text-xl font-bold tracking-tight text-slate-900">
               {language === 'vi' ? 'Xác thực System Admin' : 'System Admin Login'}
@@ -401,7 +402,7 @@ export default function AdminLogin() {
             <button
               type="submit"
               disabled={isLoading || lockoutSeconds > 0}
-              className="w-full h-10 mt-2 bg-[#0B1324] hover:bg-slate-800 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+              className="w-full h-10 mt-2 bg-[var(--dl-admin-login-bg)] hover:bg-[var(--dl-admin-login-btn-hover)] text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
             >
               {isLoading && <Loader2 className="w-4 h-4 animate-spin" />}
               {!isLoading && lockoutSeconds > 0 && <Clock className="w-4 h-4" />}

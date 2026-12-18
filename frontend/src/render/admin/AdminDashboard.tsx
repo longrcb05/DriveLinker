@@ -653,7 +653,7 @@ export default function AdminDashboard({ onNavigateSection }: AdminDashboardProp
                 <button
                     type="button"
                     onClick={() => handleGoToSection('billing')}
-                    className="h-9 px-4 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-xs shadow-sky-500/20 active:scale-95"
+                    className="h-9 px-4 rounded-xl bg-[var(--dl-admin-primary)] hover:bg-[var(--dl-admin-primary-hover)] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-xs shadow-sky-500/20 active:scale-95"
                 >
                     <span>{tr('admin.tabBilling')}</span>
                     <ArrowRight className="w-3.5 h-3.5" />

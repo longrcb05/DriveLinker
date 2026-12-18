@@ -1120,8 +1120,8 @@ export default function LiveTracking() {
               const latestEvCaptureTs = latestEv ? Math.max(latestEv.timestamp || 0, latestEv.mtimeMs || 0) : 0;
               const useEvidenceOverAlert = Boolean(
                 latestEv?.status &&
-                  latestEvCaptureTs > 0 &&
-                  (!foundAlert || latestEvCaptureTs >= foundAlert.occurredMs - 5000)
+                latestEvCaptureTs > 0 &&
+                (!foundAlert || latestEvCaptureTs >= foundAlert.occurredMs - 5000)
               );
               const nextStatus: LiveVehicle['status'] = hasActiveLiveHold && liveHold
                 ? liveHold.status
@@ -2031,15 +2031,15 @@ export default function LiveTracking() {
               const isCurrentMonitored =
                 normalizePlateKey(currentPlate) === normalizePlateKey(latestMonitoredPlate);
 
-            const isUnfilteredGallery =
-              evidenceFolder === 'ALL' && !evidenceTimeRange.fromIso && !evidenceTimeRange.toIso;
-            syncVehicleCardWithEvidence(
-              currentPlate,
-              incomingRecent,
-              true,
-              isCurrentMonitored && latestMonitoredHasLiveTelemetry,
-              isUnfilteredGallery
-            );
+              const isUnfilteredGallery =
+                evidenceFolder === 'ALL' && !evidenceTimeRange.fromIso && !evidenceTimeRange.toIso;
+              syncVehicleCardWithEvidence(
+                currentPlate,
+                incomingRecent,
+                true,
+                isCurrentMonitored && latestMonitoredHasLiveTelemetry,
+                isUnfilteredGallery
+              );
 
               // Chống re-render thừa toàn bộ gallery mỗi 1.5s nếu danh sách & ảnh mới nhất chưa đổi
               const counts = evData.counts || { total: 0, yellow: 0, orange: 0, red: 0, unknown: 0 };
@@ -2588,7 +2588,7 @@ export default function LiveTracking() {
   }, [lightboxImage]);
 
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden bg-slate-50 font-sans">
+    <div className="flex-1 flex flex-col h-full overflow-hidden bg-[var(--dl-page-bg)] font-sans">
 
       {/* =========================================================================
           1. HEADER TỔNG (TỐI GIẢN, GỌN GÀNG TRÊN CẢ MOBILE & DESKTOP)
@@ -2602,8 +2602,8 @@ export default function LiveTracking() {
 
         {/* Trạng thái tổng quan Camera + Nút bật/tắt nhanh ngay trên thanh tiêu đề */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <div className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200/80 text-[10px] sm:text-[11px] font-mono text-slate-700">
-            <span className={`w-2 h-2 rounded-full shrink-0 ${aiServiceStatus?.online ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+          <div className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-[var(--dl-tracking-cam-pill-bg)] border border-slate-200/80 text-[10px] sm:text-[11px] font-mono text-[var(--dl-tracking-cam-pill-text)]">
+            <span className={`w-2 h-2 rounded-full shrink-0 ${aiServiceStatus?.online ? 'bg-[var(--dl-tracking-cam-dot-online)]' : 'bg-[var(--dl-tracking-cam-dot-offline)]'}`} />
             <span className="hidden sm:inline">{aiServiceStatus?.online ? 'CAMERA ONLINE' : 'CAMERA OFFLINE'}</span>
             <span className="sm:hidden">{aiServiceStatus?.online ? 'ONLINE' : 'OFFLINE'}</span>
           </div>
@@ -2614,7 +2614,7 @@ export default function LiveTracking() {
               target={CAMERA_WINDOW_NAME}
               rel="opener"
               title={language === 'vi' ? 'Mở tab giả lập Camera song song' : 'Open parallel Camera Simulator tab'}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition cursor-pointer bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-700"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition cursor-pointer bg-[var(--dl-tracking-cam-on-bg)] hover:brightness-95 border-[var(--dl-tracking-cam-on-border)] text-[var(--dl-tracking-cam-on-text)]"
             >
               <Power className="w-3 h-3" />
               <span>{language === 'vi' ? 'Bật Camera' : 'Start Camera'}</span>
@@ -2630,8 +2630,8 @@ export default function LiveTracking() {
                   : (language === 'vi' ? 'Bật Camera giám sát' : 'Start Monitoring Camera')
               }
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${aiServiceStatus?.online
-                ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
-                : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-700'
+                ? 'bg-[var(--dl-tracking-cam-off-bg)] hover:brightness-95 border-[var(--dl-tracking-cam-off-border)] text-[var(--dl-tracking-cam-off-text)]'
+                : 'bg-[var(--dl-tracking-cam-on-bg)] hover:brightness-95 border-[var(--dl-tracking-cam-on-border)] text-[var(--dl-tracking-cam-on-text)]'
                 }`}
             >
               {isTogglingCamera ? (
@@ -3012,17 +3012,16 @@ export default function LiveTracking() {
                     </button>
                   </div>
 
-                  {/* 1 Huy hiệu trạng thái thời gian thực đồng bộ 100% với danh sách xe bên trái */}
                   <span
                     className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border whitespace-nowrap shrink-0 transition-colors ${activeVehicleLiveAlertLevel === 'RED'
-                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      ? 'bg-[var(--dl-alert-red-bg)] text-[var(--dl-alert-red-text)] border-[var(--dl-alert-red-border)]'
                       : activeVehicleLiveAlertLevel === 'ORANGE'
-                        ? 'bg-orange-50 text-orange-700 border-orange-200'
+                        ? 'bg-[var(--dl-alert-orange-bg)] text-[var(--dl-alert-orange-text)] border-[var(--dl-alert-orange-border)]'
                         : activeVehicleLiveAlertLevel === 'YELLOW'
-                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          ? 'bg-[var(--dl-alert-yellow-bg)] text-[var(--dl-alert-yellow-text)] border-[var(--dl-alert-yellow-border)]'
                           : activeVehicleLiveAlertLevel === 'UNKNOWN'
-                            ? 'bg-purple-50 text-purple-700 border-purple-200'
-                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            ? 'bg-[var(--dl-alert-unknown-bg)] text-[var(--dl-alert-unknown-text)] border-[var(--dl-alert-unknown-border)]'
+                            : 'bg-[var(--dl-alert-safe-bg)] text-[var(--dl-alert-safe-text)] border-[var(--dl-alert-safe-border)]'
                       }`}
                   >
                     {activeVehicleLiveAlertLevel === 'RED' ? (
@@ -3290,8 +3289,8 @@ export default function LiveTracking() {
                             type="button"
                             onClick={handleTriggerCabinAlarm}
                             className={`w-full py-2.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${currentAlertLevel === 'RED'
-                              ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                              : 'bg-slate-900 hover:bg-slate-800 text-white'
+                              ? 'bg-[var(--dl-tracking-alarm-red-bg)] hover:brightness-95 text-white'
+                              : 'bg-[var(--dl-tracking-alarm-bg)] hover:brightness-110 text-white'
                               }`}
                           >
                             <Siren className="w-4 h-4" />
@@ -3302,7 +3301,7 @@ export default function LiveTracking() {
                             {activeVehicle.driverPhone && /\d{6,}/.test(activeVehicle.driverPhone) ? (
                               <a
                                 href={`tel:${activeVehicle.driverPhone.replace(/[^\d+]/g, '')}`}
-                                className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                                className="flex-1 py-2 px-3 bg-[var(--dl-tracking-call-bg)] hover:bg-[var(--dl-tracking-call-hover)] text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
                               >
                                 <Phone className="w-3.5 h-3.5" />
                                 <span>{t('tracking.callDriver')} · {activeVehicle.driverPhone}</span>

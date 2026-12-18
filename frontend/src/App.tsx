@@ -24,7 +24,7 @@ const AdminAccountList = lazy(() => import('./render/admin/AdminAccountList'));
 const AdminDevices = lazy(() => import('./render/admin/AdminDevices'));
 
 const RouteLoadingFallback = () => (
-  <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[#F8FAFC] text-slate-500 gap-3">
+  <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[var(--dl-page-bg)] text-slate-500 gap-3">
     <div className="w-8 h-8 rounded-full border-3 border-sky-200 border-t-sky-600 animate-spin" />
     <span className="text-xs font-semibold tracking-wide text-slate-400">DriveLinker...</span>
   </div>

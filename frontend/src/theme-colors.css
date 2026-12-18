@@ -1,0 +1,162 @@
+/* ============================================================================
+ * BẢNG MÀU TỔNG TOÀN BỘ GIAO DIỆN DRIVELINKER (11 HẠNG MỤC)
+ * Cách đổi màu: Nhấn vào ô vuông màu [■] ngay bên cạnh -> Chọn màu -> Ctrl + S
+ * ============================================================================ */
+
+:root {
+  /* --------------------------------------------------------------------------
+   * 1. KHUNG CỔNG DOANH NGHIỆP
+   *    (Áp dụng chung cho Tổng quan, Đội xe, Theo dõi & AI, Phân tích, Hợp đồng, Duyệt đơn giá, Cài đặt)
+   * -------------------------------------------------------------------------- */
+  --dl-page-bg: #f8fafc;                         /* Nền tổng toàn bộ các trang Doanh nghiệp */
+  --dl-header-bg: #ffffff;                       /* Nền thanh Header trên cùng */
+  --dl-header-border: #e2e8f0;                   /* Đường viền dưới thanh Header */
+  --dl-sidebar-bg: #0f172a;                      /* Nền thanh Menu trái (Desktop & Mobile) */
+  --dl-sidebar-text: #cbd5e1;                    /* Màu chữ thanh Menu trái */
+  --dl-mobile-backdrop: #020617;                 /* Lớp phủ tối mờ sau Menu trượt Mobile */
+  --dl-logo-from: #0284c7;                       /* Màu đầu gradient ô Logo DriveLinker */
+  --dl-logo-to: #0ea5e9;                         /* Màu cuối gradient ô Logo DriveLinker */
+  --dl-menu-active-bg: rgba(14, 165, 233, 0.16); /* Nền mục Menu đang chọn */
+  --dl-menu-active-text: #38bdf8;                /* Màu chữ & icon mục Menu đang chọn */
+  --dl-menu-active-bar: #0ea5e9;                 /* Vạch dọc phát sáng bên trái mục đang chọn */
+
+  /* --------------------------------------------------------------------------
+   * 2. TRANG ĐĂNG NHẬP DOANH NGHIỆP (/login)
+   * -------------------------------------------------------------------------- */
+  --dl-login-bg-center: #dff2fe;                 /* Màu tâm nền loang trang Đăng nhập */
+  --dl-login-bg-mid: #f3f9fe;                    /* Màu giữa nền loang trang Đăng nhập */
+  --dl-login-bg-outer: #ffffff;                  /* Màu ngoài nền loang trang Đăng nhập */
+  --dl-login-btn-bg: #0ea5e9;                    /* Màu nút bấm "Đăng nhập" */
+  --dl-login-btn-hover: #0284c7;                 /* Màu nút "Đăng nhập" khi rê chuột */
+
+  /* --------------------------------------------------------------------------
+   * 3. TRANG TỔNG QUAN — BẢN ĐỒ & 4 THẺ KPI (/overview)
+   * -------------------------------------------------------------------------- */
+  --dl-map-pin-red: #ef4444;                     /* Ghim xe trên bản đồ — Cảnh báo đỏ */
+  --dl-map-pin-orange: #f97316;                  /* Ghim xe trên bản đồ — Cảnh báo cam */
+  --dl-map-pin-yellow: #eab308;                  /* Ghim xe trên bản đồ — Cảnh báo vàng */
+  --dl-map-pin-safe: #10b981;                    /* Ghim xe trên bản đồ — An toàn */
+
+  --dl-kpi-fleet: #0284c7;                       /* Thẻ KPI 1: Tổng đội xe (viền + icon) */
+  --dl-kpi-fleet-bg: #e0f2fe;                    /* Thẻ KPI 1: Nền ô icon Tổng đội xe */
+  --dl-kpi-rented: #059669;                      /* Thẻ KPI 2: Đang cho thuê (viền + icon) */
+  --dl-kpi-rented-bg: #d1fae5;                   /* Thẻ KPI 2: Nền ô icon Đang cho thuê */
+  --dl-kpi-available: #4f46e5;                   /* Thẻ KPI 3: Trống lịch (viền + icon) */
+  --dl-kpi-available-bg: #e0e7ff;                /* Thẻ KPI 3: Nền ô icon Trống lịch */
+  --dl-kpi-maintenance: #d97706;                 /* Thẻ KPI 4: Bảo dưỡng (viền + icon) */
+  --dl-kpi-maintenance-bg: #fef3c7;              /* Thẻ KPI 4: Nền ô icon Bảo dưỡng */
+
+  /* --------------------------------------------------------------------------
+   * 4. TRANG QUẢN LÝ ĐỘI XE (/fleet)
+   * -------------------------------------------------------------------------- */
+  --dl-fleet-btn-from: #0ea5e9;                  /* Nút "Thêm phương tiện mới" — Màu đầu gradient */
+  --dl-fleet-btn-to: #0284c7;                    /* Nút "Thêm phương tiện mới" — Màu cuối gradient */
+  --dl-fleet-tab-all-bg: #0f172a;                /* Thẻ lọc "Tổng phương tiện" khi đang chọn */
+  --dl-fleet-tab-available-bg: #059669;          /* Thẻ lọc "Sẵn sàng cho thuê" khi đang chọn */
+  --dl-fleet-tab-rented-bg: #0284c7;             /* Thẻ lọc "Đang cho thuê" khi đang chọn */
+  --dl-fleet-tab-reserved-bg: #4f46e5;           /* Thẻ lọc "Đã đặt trước" khi đang chọn */
+  --dl-fleet-tab-maintenance-bg: #d97706;        /* Thẻ lọc "Đang bảo dưỡng" khi đang chọn */
+  --dl-fleet-tab-inactive-bg: #e11d48;           /* Thẻ lọc "Tạm ngừng / Chờ kiểm tra" khi đang chọn */
+
+  /* --------------------------------------------------------------------------
+   * 5. TRANG THEO DÕI & AI — CAMERA, CÒI BÁO ĐỘNG & 5 MỨC CẢNH BÁO (/tracking)
+   * -------------------------------------------------------------------------- */
+  --dl-tracking-cam-pill-bg: #f1f5f9;            /* Nhãn "CAMERA OFFLINE / ONLINE" — Nền */
+  --dl-tracking-cam-pill-text: #334155;          /* Nhãn "CAMERA OFFLINE / ONLINE" — Chữ */
+  --dl-tracking-cam-dot-online: #10b981;         /* Chấm tròn khi CAMERA ONLINE */
+  --dl-tracking-cam-dot-offline: #94a3b8;        /* Chấm tròn khi CAMERA OFFLINE */
+  --dl-tracking-cam-on-bg: #ecfdf5;              /* Nút "Bật Camera" — Nền */
+  --dl-tracking-cam-on-text: #047857;            /* Nút "Bật Camera" — Chữ */
+  --dl-tracking-cam-on-border: #a7f3d0;          /* Nút "Bật Camera" — Viền */
+  --dl-tracking-cam-off-bg: #fff1f2;             /* Nút "Tắt Camera" — Nền */
+  --dl-tracking-cam-off-text: #be123c;           /* Nút "Tắt Camera" — Chữ */
+  --dl-tracking-cam-off-border: #fecdd3;         /* Nút "Tắt Camera" — Viền */
+  --dl-tracking-alarm-bg: #0f172a;               /* Nút "Phát còi cabin khẩn cấp" (trạng thái thường) */
+  --dl-tracking-alarm-red-bg: #e11d48;           /* Nút "Phát còi cabin khẩn cấp" (khi xe Cảnh báo đỏ) */
+  --dl-tracking-call-bg: #059669;                /* Nút "Gọi tài xế" — Nền */
+  --dl-tracking-call-hover: #047857;             /* Nút "Gọi tài xế" — Khi rê chuột */
+
+  --dl-alert-red-bg: #fff1f2;                    /* Cảnh báo đỏ — Nền */
+  --dl-alert-red-text: #be123c;                  /* Cảnh báo đỏ — Chữ */
+  --dl-alert-red-border: #fecdd3;                /* Cảnh báo đỏ — Viền */
+
+  --dl-alert-orange-bg: #fff7ed;                 /* Cảnh báo cam — Nền */
+  --dl-alert-orange-text: #c2410c;               /* Cảnh báo cam — Chữ */
+  --dl-alert-orange-border: #fed7aa;             /* Cảnh báo cam — Viền */
+
+  --dl-alert-yellow-bg: #fffbeb;                 /* Cảnh báo vàng — Nền */
+  --dl-alert-yellow-text: #92400e;               /* Cảnh báo vàng — Chữ */
+  --dl-alert-yellow-border: #fde68a;             /* Cảnh báo vàng — Viền */
+
+  --dl-alert-unknown-bg: #faf5ff;                /* Không thấy mặt — Nền */
+  --dl-alert-unknown-text: #7e22ce;              /* Không thấy mặt — Chữ */
+  --dl-alert-unknown-border: #e9d5ff;            /* Không thấy mặt — Viền */
+
+  --dl-alert-safe-bg: #ecfdf5;                   /* An toàn — Nền */
+  --dl-alert-safe-text: #047857;                 /* An toàn — Chữ */
+  --dl-alert-safe-border: #a7f3d0;               /* An toàn — Viền */
+
+  /* --------------------------------------------------------------------------
+   * 6. TRANG PHÂN TÍCH — BIỂU ĐỒ & NÚT LỌC (/analytics)
+   * -------------------------------------------------------------------------- */
+  --dl-analytics-export-bg: #059669;             /* Nút "Xuất báo cáo Excel" */
+  --dl-analytics-export-hover: #047857;          /* Nút "Xuất báo cáo Excel" khi rê chuột */
+  --dl-analytics-filter-bg: #0284c7;             /* Nút "Áp dụng bộ lọc" */
+  --dl-analytics-filter-hover: #0369a1;          /* Nút "Áp dụng bộ lọc" khi rê chuột */
+  --dl-analytics-chart-line: #0284c7;            /* Đường vẽ biểu đồ xu hướng */
+  --dl-analytics-chart-area: #0ea5e9;            /* Vùng đổ bóng dưới biểu đồ đường */
+  --dl-analytics-bar-normal-top: #38bdf8;        /* Cột biểu đồ thường — Đầu trên */
+  --dl-analytics-bar-normal-bottom: #0284c7;     /* Cột biểu đồ thường — Chân dưới */
+  --dl-analytics-bar-risk-top: #fb7185;          /* Cột biểu đồ nguy cơ cao — Đầu trên */
+  --dl-analytics-bar-risk-bottom: #e11d48;       /* Cột biểu đồ nguy cơ cao — Chân dưới */
+
+  /* --------------------------------------------------------------------------
+   * 7. TRANG ĐỐI TÁC & HỢP ĐỒNG (/contracts & /create-contract)
+   * -------------------------------------------------------------------------- */
+  --dl-contract-btn-bg: #0ea5e9;                 /* Nút "Tạo hợp đồng mới" */
+  --dl-contract-btn-hover: #0284c7;              /* Nút "Tạo hợp đồng mới" khi rê chuột */
+  --dl-contract-submit-bg: #1e293b;              /* Nút Xác nhận / Xem bản in hợp đồng */
+  --dl-contract-submit-hover: #0f172a;           /* Nút Xác nhận hợp đồng khi rê chuột */
+
+  /* --------------------------------------------------------------------------
+   * 8. TRANG DUYỆT ĐƠN GIÁ (/approvals)
+   * -------------------------------------------------------------------------- */
+  --dl-approval-process-bg: #0ea5e9;             /* Nút "Xử lý" yêu cầu duyệt giá */
+  --dl-approval-process-hover: #0284c7;          /* Nút "Xử lý" khi rê chuột */
+  --dl-approval-approve-bg: #10b981;             /* Nút "Phê duyệt & Cập nhật" */
+  --dl-approval-approve-hover: #059669;          /* Nút "Phê duyệt & Cập nhật" khi rê chuột */
+  --dl-approval-reject-bg: #fff1f2;              /* Nút "Từ chối" — Nền */
+  --dl-approval-reject-text: #e11d48;            /* Nút "Từ chối" — Chữ */
+  --dl-approval-reject-hover: #f43f5e;           /* Nút "Từ chối" khi rê chuột */
+
+  /* --------------------------------------------------------------------------
+   * 9. TRANG CÀI ĐẶT (/settings)
+   * -------------------------------------------------------------------------- */
+  --dl-settings-tab-active-bg: #0f172a;          /* Nền tab đang chọn trong Cài đặt */
+  --dl-settings-tab-active-text: #ffffff;        /* Chữ tab đang chọn trong Cài đặt */
+  --dl-settings-btn-bg: #0f172a;                 /* Nút Lưu cài đặt / Lưu mã bảo mật */
+  --dl-settings-btn-hover: #1e293b;              /* Nút Lưu cài đặt khi rê chuột */
+  --dl-settings-toggle-on: #0ea5e9;              /* Màu công tắc dịch vụ khi Đang bật */
+
+  /* --------------------------------------------------------------------------
+   * 10. TRANG CAMERA TÀI XẾ (/driver-camera)
+   * -------------------------------------------------------------------------- */
+  --dl-camera-page-bg: #f8fafc;                  /* Nền trang Camera Tài xế */
+  --dl-camera-header-bg: #ffffff;                /* Nền thanh Header trang Camera */
+  --dl-camera-start-bg: #2563eb;                 /* Nút "Bật camera" */
+  --dl-camera-start-hover: #1d4ed8;              /* Nút "Bật camera" khi rê chuột */
+  --dl-camera-stop-bg: #dc2626;                  /* Nút "Tắt camera" */
+  --dl-camera-stop-hover: #b91c1c;               /* Nút "Tắt camera" khi rê chuột */
+  --dl-camera-alarm-bg: #e11d48;                 /* Banner cảnh báo còi khẩn cấp từ quản lý */
+
+  /* --------------------------------------------------------------------------
+   * 11. CỔNG SYSTEM ADMIN (/overview/admin & /overview/admin/login)
+   * -------------------------------------------------------------------------- */
+  --dl-admin-login-bg: #0b1324;                  /* Trang Đăng nhập Admin — Nền tối & nút Đăng nhập */
+  --dl-admin-login-btn-hover: #1e293b;           /* Trang Đăng nhập Admin — Nút Đăng nhập khi rê chuột */
+  --dl-admin-sidebar-bg: #0f172a;                /* Cổng Admin — Nền thanh Menu trái (Desktop & Mobile) */
+  --dl-admin-page-bg: #f8fafc;                   /* Cổng Admin — Nền tổng các trang Admin */
+  --dl-admin-header-bg: #ffffff;                 /* Cổng Admin — Nền thanh Header trên cùng */
+  --dl-admin-primary: #0284c7;                   /* Cổng Admin — Màu toàn bộ nút chính (Thêm DN, Đăng ký gói...) */
+  --dl-admin-primary-hover: #0369a1;             /* Cổng Admin — Màu nút chính khi rê chuột */
+}
