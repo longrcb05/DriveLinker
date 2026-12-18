@@ -662,6 +662,19 @@ const parseInitialLastSeenMs = (lastSeen: string, baseNow: number): number => {
   return baseNow;
 };
 
+const appendEvidenceAuthToken = (url: string): string => {
+  if (!url || !url.includes('/api/tracking/ai-evidence/file')) return url;
+  if (/[?&]token=/.test(url)) return url;
+  try {
+    const token = localStorage.getItem('token')?.trim();
+    if (!token || token.startsWith('local-fallback-')) return url;
+    const sep = url.includes('?') ? '&' : '?';
+    return `${url}${sep}token=${encodeURIComponent(token)}`;
+  } catch {
+    return url;
+  }
+};
+
 /**
  * Chuyển đổi linh hoạt đường dẫn ảnh sang URL hợp lệ hướng về Backend Next.js
  * (FE-M1: chuẩn hóa mapping NGU_GAT / GUC_DAU / NGAP_SAU / UNKNOWN và giữ đúng thư mục con).
@@ -669,10 +682,10 @@ const parseInitialLastSeenMs = (lastSeen: string, baseNow: number): number => {
 const resolveImageUrl = (imgUrl?: string | null): string => {
   if (!imgUrl) return '';
   if (imgUrl.startsWith('http://') || imgUrl.startsWith('https://') || imgUrl.startsWith('data:')) {
-    return imgUrl;
+    return appendEvidenceAuthToken(imgUrl);
   }
   if (imgUrl.startsWith('/api/')) {
-    return `${BACKEND_ORIGIN}${imgUrl}`;
+    return appendEvidenceAuthToken(`${BACKEND_ORIGIN}${imgUrl}`);
   }
   if (imgUrl.startsWith('/bang_chung/')) {
     const subPath = imgUrl.replace(/^\/bang_chung\/+/, '');
@@ -681,7 +694,9 @@ const resolveImageUrl = (imgUrl?: string | null): string => {
     if (parts.length >= 2 && knownFolders.has(parts[0])) {
       const folder = parts[0];
       const fileName = parts.slice(1).join('/');
-      return `${BACKEND_ORIGIN}/api/tracking/ai-evidence/file?folder=${encodeURIComponent(folder)}&file=${encodeURIComponent(fileName)}`;
+      return appendEvidenceAuthToken(
+        `${BACKEND_ORIGIN}/api/tracking/ai-evidence/file?folder=${encodeURIComponent(folder)}&file=${encodeURIComponent(fileName)}`
+      );
     }
     const rawName = parts[parts.length - 1] || subPath;
     const upper = rawName.toUpperCase();
@@ -707,9 +722,11 @@ const resolveImageUrl = (imgUrl?: string | null): string => {
     ) {
       folder = 'CanhBaoCam';
     }
-    return `${BACKEND_ORIGIN}/api/tracking/ai-evidence/file?folder=${encodeURIComponent(folder)}&file=${encodeURIComponent(rawName)}`;
+    return appendEvidenceAuthToken(
+      `${BACKEND_ORIGIN}/api/tracking/ai-evidence/file?folder=${encodeURIComponent(folder)}&file=${encodeURIComponent(rawName)}`
+    );
   }
-  return `${BACKEND_ORIGIN}${imgUrl.startsWith('/') ? '' : '/'}${imgUrl}`;
+  return appendEvidenceAuthToken(`${BACKEND_ORIGIN}${imgUrl.startsWith('/') ? '' : '/'}${imgUrl}`);
 };
 
 const EMPTY_EVIDENCE: AiEvidenceItem = {

@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
 const DEFAULT_ALLOWED_ORIGINS = [
+  'https://drivelinker.online',
+  'https://www.drivelinker.online',
   'https://drive-linker-update.vercel.app',
   'http://localhost:5173',
   'http://localhost:4173',
