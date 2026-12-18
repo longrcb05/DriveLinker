@@ -18,11 +18,17 @@ export interface OrganizationPlanAccess {
  * - Gói Cao cấp (ENTERPRISE / PRO): Định vị GPS + Camera AI.
  */
 export class PlanGuard {
+  /**
+   * Kiểm tra tên gói dịch vụ có thuộc nhóm Cao cấp được bật tính năng Camera AI hay không.
+   */
   public static isAiEnabledPlan(plan?: string | null): boolean {
     const normalized = String(plan || '').trim().toUpperCase();
     return AI_ENABLED_PLANS.has(normalized);
   }
 
+  /**
+   * Truy vấn thông tin gói cước và trạng thái hiện tại của doanh nghiệp từ PostgreSQL.
+   */
   public static async getOrganizationPlanAccess(
     organizationId: number
   ): Promise<OrganizationPlanAccess> {

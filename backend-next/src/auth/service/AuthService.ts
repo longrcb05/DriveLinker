@@ -41,6 +41,11 @@ const DEMO_USER_ACCESS: Record<string, { codes: string[]; role: 'ADMIN' | 'STAFF
 };
 
 export class AuthService {
+  /**
+   * Xử lý đăng nhập người dùng doanh nghiệp (Tenant):
+   * - Kiểm tra doanh nghiệp ACTIVE, chống Brute-Force 2 lớp (LoginRateLimiter), so khớp bcrypt mật khẩu.
+   * - Ghi AuditLog, cập nhật thiết bị truy cập (UserAccessDevice) và cấp JWT Token (hạn 24h).
+   */
   static async login(request: LoginRequest, clientMeta?: LoginClientMeta): Promise<AuthResponse> {
     const { companyCode, username, password } = request;
 
@@ -434,6 +439,9 @@ export class AuthService {
     return new AuthResponse(jwtToken, user.username, user.role.name, org.id, accessibleTenants);
   }
 
+  /**
+   * Lấy thông tin hồ sơ phiên đăng nhập hiện tại (/api/auth/me) kèm danh sách doanh nghiệp được phép chuyển đổi.
+   */
   static async getMe(userId: number, organizationId?: number, role?: string): Promise<UserMeResponse> {
     if (role === 'SUPER_ADMIN_VIEW' && organizationId) {
       const [coreAdmin, org] = await Promise.all([

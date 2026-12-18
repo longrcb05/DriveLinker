@@ -45,6 +45,11 @@ function buildCorsHeaders(origin: string | null): Record<string, string> {
   return headers;
 }
 
+/**
+ * Middleware toàn cục xử lý CORS cho toàn bộ API (/api/:path*):
+ * - Chặn và trả 204 No Content cho request thăm dò OPTIONS (Preflight).
+ * - Chỉ gắn Access-Control-Allow-Origin cho các domain trong Whitelist (drivelinker.online, Vercel, localhost).
+ */
 export function middleware(request: NextRequest) {
   const corsHeaders = buildCorsHeaders(request.headers.get('origin'));
 

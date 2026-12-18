@@ -116,6 +116,9 @@ let lastRequestSentAt = 0;
 let lastNominatimSentAt = 0;
 let queueTail: Promise<void> = Promise.resolve();
 
+/**
+ * Kiểm tra cặp tọa độ GPS (latitude, longitude) có nằm trong phạm vi hợp lệ và khác (0, 0) hay không.
+ */
 export function isValidGpsCoord(lat: unknown, lng: unknown): boolean {
   if (typeof lat !== 'number' || typeof lng !== 'number') return false;
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
@@ -124,10 +127,16 @@ export function isValidGpsCoord(lat: unknown, lng: unknown): boolean {
   return true;
 }
 
+/**
+ * Tạo khóa cache theo ô lưới ~11m (làm tròn tọa độ xuống 4 chữ số thập phân) để tái sử dụng địa chỉ O(1).
+ */
 export function getCoordGridKey(lat: number, lng: number): string {
   return `${lat.toFixed(4)},${lng.toFixed(4)}`;
 }
 
+/**
+ * Tính khoảng cách đường cong (km) giữa 2 tọa độ GPS trên bề mặt hình cầu Trái Đất bằng công thức Haversine.
+ */
 export function haversineDistanceKm(
   lat1: number,
   lng1: number,
@@ -215,6 +224,9 @@ function formatVietnameseAddress(addr?: NominatimAddress, displayName?: string):
 }
 
 export class ReverseGeocodeService {
+  /**
+   * Lấy địa chỉ đã lưu trong bộ nhớ đệm theo ô lưới ~11m (trả về null nếu chưa có hoặc đã hết TTL).
+   */
   public static getCached(lat: number, lng: number): string | null {
     if (!isValidGpsCoord(lat, lng)) return null;
     const key = getCoordGridKey(lat, lng);
@@ -225,6 +237,9 @@ export class ReverseGeocodeService {
     return null;
   }
 
+  /**
+   * Chuyển đổi tọa độ GPS (lat, lng) sang địa chỉ tiếng Việt thực tế (ưu tiên cache -> ArcGIS -> fallback Nominatim).
+   */
   public static async resolve(lat: number, lng: number): Promise<string | null> {
     if (!isValidGpsCoord(lat, lng)) return null;
     const key = getCoordGridKey(lat, lng);

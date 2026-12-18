@@ -47,6 +47,9 @@ if (!globalForRateLimit.__dlLoginRateLimitStore) {
 }
 
 export class LoginRateLimiter {
+  /**
+   * Định dạng thời gian còn lại (giây) sang chuỗi tiếng Việt dễ đọc (VD: "14 phút 30 giây").
+   */
   public static formatRemainingVi(totalSeconds: number): string {
     const safeSec = Math.max(1, Math.ceil(totalSeconds));
     const mins = Math.floor(safeSec / 60);

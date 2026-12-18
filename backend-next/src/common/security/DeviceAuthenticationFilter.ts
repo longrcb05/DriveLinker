@@ -21,6 +21,9 @@ export class DeviceAuthenticationFilter {
   private static readonly AUTH_CACHE_TTL_MS = 60_000;
   private static readonly MAX_CACHE_ENTRIES = 500;
 
+  /**
+   * Xóa cache xác thực thiết bị (toàn bộ hoặc theo deviceCode) ngay khi Admin tháo/khóa/sửa thiết bị.
+   */
   static invalidateCache(deviceCode?: string): void {
     if (!deviceCode) {
       this.authCache.clear();
@@ -34,6 +37,9 @@ export class DeviceAuthenticationFilter {
     }
   }
 
+  /**
+   * Xác thực thiết bị phần cứng IoT qua cặp header X-Device-Code và X-Device-Token (đối chiếu bcrypt secretHash, có cache 60s).
+   */
   static async authenticate(request: NextRequest): Promise<AuthenticatedDeviceContext> {
     const deviceCode = (
       request.headers.get('x-device-code') ||

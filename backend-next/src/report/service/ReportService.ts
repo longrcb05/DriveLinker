@@ -6,6 +6,9 @@ import { ReportAnalyticsResponse } from '@/report/dto/ReportAnalyticsResponse';
  * Tương ứng 1:1 với com.drivelinker.report.service.ReportService trong Java.
  */
 export class ReportService {
+  /**
+   * Tổng hợp số liệu báo cáo phân tích hành vi và thống kê cảnh báo an toàn của doanh nghiệp.
+   */
   public static async getAnalytics(orgId: number): Promise<ReportAnalyticsResponse> {
     const response = new ReportAnalyticsResponse();
 

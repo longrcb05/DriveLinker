@@ -23,6 +23,9 @@ function isPlaceholder(val: string): boolean {
   );
 }
 
+/**
+ * Đọc và kiểm tra cấu hình Cloudinary từ biến môi trường (CLOUDINARY_CLOUD_NAME, API_KEY, API_SECRET).
+ */
 export function getCloudinaryConfig(): CloudinaryConfig | null {
   const cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
   const apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
@@ -38,6 +41,9 @@ export function getCloudinaryConfig(): CloudinaryConfig | null {
   return { cloudName, apiKey, apiSecret, baseFolder };
 }
 
+/**
+ * Trả về true nếu hệ thống đã cấu hình đầy đủ khóa Cloudinary hợp lệ.
+ */
 export function isCloudinaryConfigured(): boolean {
   return getCloudinaryConfig() !== null;
 }
